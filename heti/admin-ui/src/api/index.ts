@@ -1,0 +1,201 @@
+import http from './http'
+import type {
+  AdminLoginResult,
+  ApiConnector,
+  DbAudit,
+  DbTemplate,
+  DeviceItem,
+  ModelPreset,
+  NotificationItem,
+  OverviewStats,
+  PageResult,
+  SystemSettings,
+  TaskDetail,
+  TaskItem,
+  UserItem,
+  WeChatConfig,
+} from './types'
+
+export interface PageParams {
+  page?: number
+  size?: number
+  keyword?: string
+  status?: string
+}
+
+function normalizePage<T>(data: any, page: number, size: number): PageResult<T> {
+  if (Array.isArray(data)) {
+    return { items: data, total: data.length, page, size }
+  }
+  if (data && Array.isArray(data.items)) {
+    return {
+      items: data.items,
+      total: Number(data.total ?? data.items.length),
+      page: Number(data.page ?? page),
+      size: Number(data.size ?? size),
+    }
+  }
+  // some backends use {records,total}
+  if (data && Array.isArray(data.records)) {
+    return {
+      items: data.records,
+      total: Number(data.total ?? data.records.length),
+      page: Number(data.page ?? page),
+      size: Number(data.size ?? size),
+    }
+  }
+  return { items: [], total: 0, page, size }
+}
+
+export const authApi = {
+  login(data: { username: string; password: string }) {
+    return http.post<AdminLoginResult>('/api/admin/auth/login', data).then((r) => r.data)
+  },
+  me() {
+    return http.get('/api/admin/auth/me').then((r) => r.data)
+  },
+  changePassword(data: { oldPassword: string; newPassword: string }) {
+    return http.post('/api/admin/auth/password', data).then((r) => r.data)
+  },
+}
+
+export const statsApi = {
+  overview() {
+    return http.get<OverviewStats>('/api/admin/stats/overview').then((r) => r.data)
+  },
+}
+
+export const usersApi = {
+  async list(params: PageParams): Promise<PageResult<UserItem>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 20
+    const { data } = await http.get('/api/admin/users', { params: { page, size, keyword: params.keyword || undefined, status: params.status || undefined } })
+    return normalizePage<UserItem>(data, page, size)
+  },
+  get(id: string) {
+    return http.get<UserItem>(`/api/admin/users/${id}`).then((r) => r.data)
+  },
+  update(id: string, payload: { nickname?: string; status?: string }) {
+    return http.put(`/api/admin/users/${id}`, payload).then((r) => r.data)
+  },
+}
+
+export const devicesApi = {
+  async list(params: PageParams): Promise<PageResult<DeviceItem>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 20
+    const { data } = await http.get('/api/admin/devices', { params: { page, size, keyword: params.keyword || undefined, status: params.status || undefined } })
+    return normalizePage<DeviceItem>(data, page, size)
+  },
+  update(id: string, payload: { name?: string; enabled?: boolean }) {
+    return http.put(`/api/admin/devices/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/devices/${id}`).then((r) => r.data)
+  },
+}
+
+export const tasksApi = {
+  async list(params: PageParams): Promise<PageResult<TaskItem>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 20
+    const { data } = await http.get('/api/admin/tasks', { params: { page, size, keyword: params.keyword || undefined, status: params.status || undefined } })
+    return normalizePage<TaskItem>(data, page, size)
+  },
+  get(id: string) {
+    return http.get<TaskDetail>(`/api/admin/tasks/${id}`).then((r) => r.data)
+  },
+  stop(id: string) {
+    return http.post(`/api/admin/tasks/${id}/stop`).then((r) => r.data)
+  },
+}
+
+export const notificationsApi = {
+  async list(params: PageParams): Promise<PageResult<NotificationItem>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 20
+    const { data } = await http.get('/api/admin/notifications', { params: { page, size } })
+    return normalizePage<NotificationItem>(data, page, size)
+  },
+  create(payload: { title: string; content: string; scope?: string; userIds?: string[] }) {
+    return http.post('/api/admin/notifications', payload).then((r) => r.data)
+  },
+}
+
+export const wechatApi = {
+  get() {
+    return http.get<WeChatConfig>('/api/admin/settings/wechat').then((r) => r.data)
+  },
+  save(payload: WeChatConfig) {
+    return http.put('/api/admin/settings/wechat', payload).then((r) => r.data)
+  },
+}
+
+export const modelPresetsApi = {
+  async list(): Promise<ModelPreset[]> {
+    const { data } = await http.get('/api/admin/model-presets')
+    if (Array.isArray(data)) return data
+    if (data && Array.isArray(data.items)) return data.items
+    return []
+  },
+  create(payload: ModelPreset) {
+    return http.post('/api/admin/model-presets', payload).then((r) => r.data)
+  },
+  update(id: string, payload: ModelPreset) {
+    return http.put(`/api/admin/model-presets/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/model-presets/${id}`).then((r) => r.data)
+  },
+}
+
+export const apiConnectorsApi = {
+  async list(): Promise<ApiConnector[]> {
+    const { data } = await http.get('/api/admin/api-connectors')
+    if (Array.isArray(data)) return data
+    if (data && Array.isArray(data.items)) return data.items
+    return []
+  },
+  create(payload: ApiConnector) {
+    return http.post('/api/admin/api-connectors', payload).then((r) => r.data)
+  },
+  update(id: string, payload: ApiConnector) {
+    return http.put(`/api/admin/api-connectors/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/api-connectors/${id}`).then((r) => r.data)
+  },
+}
+
+export const dbTemplatesApi = {
+  async list(): Promise<DbTemplate[]> {
+    const { data } = await http.get('/api/admin/db-templates')
+    if (Array.isArray(data)) return data
+    if (data && Array.isArray(data.items)) return data.items
+    return []
+  },
+  create(payload: DbTemplate) {
+    return http.post('/api/admin/db-templates', payload).then((r) => r.data)
+  },
+  update(id: string, payload: DbTemplate) {
+    return http.put(`/api/admin/db-templates/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/db-templates/${id}`).then((r) => r.data)
+  },
+  async audits(params: PageParams): Promise<PageResult<DbAudit>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 20
+    const { data } = await http.get('/api/admin/db-audits', { params: { page, size } })
+    return normalizePage<DbAudit>(data, page, size)
+  },
+}
+
+export const settingsApi = {
+  get() {
+    return http.get<SystemSettings>('/api/admin/settings').then((r) => r.data)
+  },
+  save(payload: SystemSettings) {
+    return http.put('/api/admin/settings', payload).then((r) => r.data)
+  },
+}

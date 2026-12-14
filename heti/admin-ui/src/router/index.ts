@@ -1,0 +1,52 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { getToken } from '@/api/http'
+
+const router = createRouter({
+  history: createWebHistory('/admin/'),
+  routes: [
+    {
+      path: '/login',
+      name: 'Login',
+      component: () => import('@/views/LoginView.vue'),
+      meta: { public: true, title: '登录' },
+    },
+    {
+      path: '/',
+      component: () => import('@/layouts/AdminLayout.vue'),
+      children: [
+        { path: '', redirect: '/dashboard' },
+        { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '仪表盘', icon: 'DataBoard' } },
+        { path: 'users', name: 'Users', component: () => import('@/views/UsersView.vue'), meta: { title: '用户管理', icon: 'User' } },
+        { path: 'devices', name: 'Devices', component: () => import('@/views/DevicesView.vue'), meta: { title: '智能体客户端', icon: 'Monitor' } },
+        { path: 'tasks', name: 'Tasks', component: () => import('@/views/TasksView.vue'), meta: { title: '任务管理', icon: 'List' } },
+        { path: 'notifications', name: 'Notifications', component: () => import('@/views/NotificationsView.vue'), meta: { title: '通知管理', icon: 'Bell' } },
+        { path: 'models', name: 'Models', component: () => import('@/views/ModelsView.vue'), meta: { title: '模型预设', icon: 'Cpu' } },
+        { path: 'api-integrations', name: 'ApiIntegrations', component: () => import('@/views/ApiIntegrationsView.vue'), meta: { title: 'API 集成', icon: 'Connection' } },
+        { path: 'db-integrations', name: 'DbIntegrations', component: () => import('@/views/DbIntegrationsView.vue'), meta: { title: '数据库集成', icon: 'Coin' } },
+        { path: 'settings', name: 'Settings', component: () => import('@/views/SettingsView.vue'), meta: { title: '系统设置', icon: 'Setting' } },
+      ],
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/dashboard',
+    },
+  ],
+})
+
+router.beforeEach((to) => {
+  const token = getToken()
+  if (!to.meta.public && !token) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  if (to.path === '/login' && token) {
+    return { path: '/dashboard' }
+  }
+  return true
+})
+
+router.afterEach((to) => {
+  const base = '核体 HeTi 管理后台'
+  document.title = to.meta.title ? `${to.meta.title} - ${base}` : base
+})
+
+export default router

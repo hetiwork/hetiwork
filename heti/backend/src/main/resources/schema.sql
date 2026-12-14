@@ -1,0 +1,163 @@
+CREATE TABLE IF NOT EXISTS admin_user (
+  id            VARCHAR(36) PRIMARY KEY,
+  username      VARCHAR(64) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  name          VARCHAR(64) NOT NULL,
+  role          VARCHAR(32) NOT NULL DEFAULT 'admin',
+  status        VARCHAR(16) NOT NULL DEFAULT 'active',
+  created_at    BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_user (
+  id            VARCHAR(36) PRIMARY KEY,
+  phone         VARCHAR(20) NOT NULL UNIQUE,
+  password_hash VARCHAR(255),
+  nickname      VARCHAR(64) NOT NULL,
+  avatar        VARCHAR(500),
+  status        VARCHAR(16) NOT NULL DEFAULT 'active',
+  notify_json   TEXT,
+  created_at    BIGINT NOT NULL,
+  last_login_at BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS sms_code (
+  id         VARCHAR(36) PRIMARY KEY,
+  phone      VARCHAR(20) NOT NULL,
+  code       VARCHAR(8) NOT NULL,
+  purpose    VARCHAR(16) NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used       BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sms_phone ON sms_code(phone, purpose);
+
+CREATE TABLE IF NOT EXISTS device (
+  id          VARCHAR(36) PRIMARY KEY,
+  user_id     VARCHAR(36) NOT NULL,
+  device_id   VARCHAR(64) NOT NULL UNIQUE,
+  name        VARCHAR(128) NOT NULL,
+  platform    VARCHAR(32) NOT NULL,
+  app_version VARCHAR(32) NOT NULL,
+  public_key  TEXT,
+  token_hash  VARCHAR(128) NOT NULL,
+  status      VARCHAR(16) NOT NULL DEFAULT 'offline',
+  enabled     BOOLEAN NOT NULL DEFAULT TRUE,
+  last_seen   BIGINT,
+  created_at  BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_user ON device(user_id);
+
+CREATE TABLE IF NOT EXISTS task (
+  id             VARCHAR(36) PRIMARY KEY,
+  user_id        VARCHAR(36) NOT NULL,
+  device_id      VARCHAR(64),
+  title          VARCHAR(300) NOT NULL,
+  prompt         TEXT,
+  status         VARCHAR(24) NOT NULL DEFAULT 'Pending',
+  model          VARCHAR(128),
+  pinned         BOOLEAN NOT NULL DEFAULT FALSE,
+  artifacts_json TEXT,
+  source         VARCHAR(16) NOT NULL DEFAULT 'mobile',
+  created_at     BIGINT NOT NULL,
+  updated_at     BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_user ON task(user_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_task_status ON task(status);
+
+CREATE TABLE IF NOT EXISTS message (
+  id         VARCHAR(36) PRIMARY KEY,
+  task_id    VARCHAR(36) NOT NULL,
+  role       VARCHAR(16) NOT NULL,
+  content    TEXT NOT NULL,
+  tools_json TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_message_task ON message(task_id, created_at);
+
+CREATE TABLE IF NOT EXISTS notification (
+  id         VARCHAR(36) PRIMARY KEY,
+  user_id    VARCHAR(36),
+  title      VARCHAR(200) NOT NULL,
+  content    TEXT NOT NULL,
+  type       VARCHAR(32) NOT NULL DEFAULT 'system',
+  channel    VARCHAR(32) NOT NULL DEFAULT 'inbox',
+  status     VARCHAR(16) NOT NULL DEFAULT 'sent',
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_preset (
+  id            VARCHAR(36) PRIMARY KEY,
+  provider      VARCHAR(32) NOT NULL,
+  name          VARCHAR(64) NOT NULL,
+  base_url      VARCHAR(500),
+  default_model VARCHAR(128),
+  api_key_mask  VARCHAR(64),
+  enabled       BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at    BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_connector (
+  id           VARCHAR(36) PRIMARY KEY,
+  name         VARCHAR(128) NOT NULL,
+  base_url     VARCHAR(500) NOT NULL,
+  auth_type    VARCHAR(16) NOT NULL DEFAULT 'none',
+  auth_mask    VARCHAR(64),
+  endpoints    TEXT,
+  enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at   BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS db_template (
+  id            VARCHAR(36) PRIMARY KEY,
+  name          VARCHAR(128) NOT NULL,
+  db_type       VARCHAR(16) NOT NULL,
+  host          VARCHAR(255),
+  port          INTEGER,
+  database_name VARCHAR(128),
+  username      VARCHAR(128),
+  read_only     BOOLEAN NOT NULL DEFAULT TRUE,
+  enabled       BOOLEAN NOT NULL DEFAULT TRUE,
+  note          VARCHAR(500),
+  created_at    BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS db_audit (
+  id              VARCHAR(36) PRIMARY KEY,
+  user_id         VARCHAR(36),
+  device_id       VARCHAR(64),
+  connection_id   VARCHAR(36),
+  connection_name VARCHAR(128),
+  action          VARCHAR(16) NOT NULL,
+  sql_digest      VARCHAR(500),
+  duration_ms     BIGINT,
+  status          VARCHAR(16) NOT NULL,
+  row_count       INTEGER,
+  created_at      BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON db_audit(created_at);
+
+CREATE TABLE IF NOT EXISTS device_command (
+  id         VARCHAR(36) PRIMARY KEY,
+  device_id  VARCHAR(64) NOT NULL,
+  user_id    VARCHAR(36) NOT NULL,
+  task_id    VARCHAR(36),
+  payload    TEXT NOT NULL,
+  status     VARCHAR(16) NOT NULL DEFAULT 'pending',
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_command_device ON device_command(device_id, status);
+
+CREATE TABLE IF NOT EXISTS wechat_binding (
+  id         VARCHAR(36) PRIMARY KEY,
+  user_id    VARCHAR(36) NOT NULL,
+  openid     VARCHAR(128) NOT NULL UNIQUE,
+  unionid    VARCHAR(128),
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS system_setting (
+  setting_key   VARCHAR(64) PRIMARY KEY,
+  setting_value TEXT NOT NULL,
+  updated_at    BIGINT NOT NULL
+);

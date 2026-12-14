@@ -1,0 +1,106 @@
+/* 全局样式 - 基于 contracts/design-tokens.md */
+page {
+  background: #F5F5F5;
+  color: #191919;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-size: 28rpx;
+  line-height: 1.6;
+  box-sizing: border-box;
+  --brand: #07C160;
+  --brand-hover: #06AD56;
+  --brand-soft: rgba(7, 193, 96, 0.10);
+  --bg-app: #F5F5F5;
+  --bg-card: #FFFFFF;
+  --bg-sidebar: #EDEDED;
+  --text-primary: #191919;
+  --text-secondary: #888888;
+  --text-tertiary: #B2B2B2;
+  --border: #E5E5E5;
+  --danger: #FA5151;
+  --warn: #FF9F0A;
+  --bubble-user: #95EC69;
+  --bubble-assistant: #FFFFFF;
+}
+
+.container {
+  min-height: 100vh;
+  background: #F5F5F5;
+  box-sizing: border-box;
+}
+
+.card {
+  background: #FFFFFF;
+  border-radius: 20rpx;
+  padding: 24rpx;
+  margin: 20rpx 24rpx;
+  box-shadow: 0 2rpx 8rpx rgba(0,0,0,0.03);
+}
+
+.btn-primary {
+  background: #07C160;
+  color: #FFFFFF;
+  border: none;
+  border-radius: 12rpx;
+  font-size: 30rpx;
+  font-weight: 500;
+  padding: 20rpx 0;
+  text-align: center;
+}
+.btn-primary::after { border: none; }
+.btn-primary-hover { background: #06AD56; }
+
+.btn-plain {
+  background: #FFFFFF;
+  color: #191919;
+  border: 1rpx solid #E5E5E5;
+  border-radius: 12rpx;
+  font-size: 28rpx;
+}
+.btn-plain::after { border: none; }
+
+.muted { color: #888888; }
+.small { font-size: 24rpx; }
+
+.section-title {
+  font-size: 26rpx;
+  color: #888888;
+  padding: 24rpx 32rpx 8rpx;
+}
+
+.empty-state {
+  padding: 120rpx 48rpx;
+  text-align: center;
+  color: #888888;
+}
+.empty-state .empty-icon {
+  font-size: 72rpx;
+  margin-bottom: 24rpx;
+  opacity: 0.5;
+}
+.empty-state .empty-title {
+  font-size: 30rpx;
+  color: #191919;
+  margin-bottom: 12rpx;
+}
+.empty-state .empty-desc {
+  font-size: 26rpx;
+  color: #888888;
+}
+
+.safe-bottom {
+  padding-bottom: constant(safe-area-inset-bottom);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.divider {
+  height: 1rpx;
+  background: #E5E5E5;
+  margin: 0 24rpx;
+}
+
+.badge-dot {
+  width: 16rpx;
+  height: 16rpx;
+  border-radius: 50%;
+  display: inline-block;
+}

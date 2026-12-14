@@ -1,0 +1,158 @@
+.drawer-root {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1000;
+  visibility: hidden;
+  pointer-events: none;
+}
+.drawer-root.open {
+  visibility: visible;
+  pointer-events: auto;
+}
+.drawer-mask {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.35);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.drawer-mask.show {
+  opacity: 1;
+}
+.drawer-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 560rpx;
+  background: #FFFFFF;
+  transform: translateX(-100%);
+  transition: transform 0.25s ease;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 8rpx 0 32rpx rgba(0,0,0,0.08);
+}
+.drawer-panel.show {
+  transform: translateX(0);
+}
+.drawer-safe-top {
+  height: constant(safe-area-inset-top);
+  height: env(safe-area-inset-top);
+  min-height: 40rpx;
+  background: #FFFFFF;
+}
+.drawer-header {
+  padding: 48rpx 40rpx 40rpx;
+  display: flex;
+  align-items: center;
+  background: #F7F7F7;
+  border-bottom: 1rpx solid #EDEDED;
+}
+.avatar {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 16rpx;
+  background: #07C160;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 24rpx;
+  flex-shrink: 0;
+}
+.avatar-text {
+  color: #FFFFFF;
+  font-size: 40rpx;
+  font-weight: 600;
+}
+.user-info { flex: 1; overflow: hidden; }
+.user-name {
+  font-size: 34rpx;
+  color: #191919;
+  font-weight: 600;
+  margin-bottom: 8rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-phone {
+  font-size: 24rpx;
+  color: #888888;
+}
+
+.drawer-section {
+  padding: 16rpx 0;
+  flex: 1;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  padding: 28rpx 40rpx;
+  color: #191919;
+}
+.menu-item.active {
+  background: rgba(7, 193, 96, 0.08);
+  color: #07C160;
+}
+.menu-icon {
+  width: 48rpx;
+  height: 48rpx;
+  margin-right: 24rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.menu-text {
+  font-size: 30rpx;
+}
+
+/* simple css icons */
+.icon-list { width: 36rpx; }
+.icon-list-line {
+  height: 4rpx;
+  background: currentColor;
+  margin: 6rpx 0;
+  border-radius: 2rpx;
+}
+.icon-plus { width: 32rpx; height: 32rpx; position: relative; }
+.icon-plus-h, .icon-plus-v { position: absolute; background: currentColor; border-radius: 2rpx; }
+.icon-plus-h { width: 32rpx; height: 4rpx; top: 14rpx; left: 0; }
+.icon-plus-v { width: 4rpx; height: 32rpx; left: 14rpx; top: 0; }
+
+.icon-device { width: 36rpx; text-align: center; }
+.icon-device-screen { width: 36rpx; height: 26rpx; border: 3rpx solid currentColor; border-radius: 4rpx; box-sizing: border-box; }
+.icon-device-base { width: 16rpx; height: 4rpx; background: currentColor; margin: 4rpx auto 0; border-radius: 2rpx; }
+
+.icon-bell { width: 30rpx; text-align: center; }
+.icon-bell-top { width: 6rpx; height: 6rpx; background: currentColor; border-radius: 50%; margin: 0 auto 2rpx; }
+.icon-bell-body { width: 26rpx; height: 22rpx; border: 3rpx solid currentColor; border-bottom: none; border-radius: 14rpx 14rpx 0 0; margin: 0 auto; box-sizing: border-box; }
+
+.icon-user { width: 32rpx; text-align: center; }
+.icon-user-head { width: 16rpx; height: 16rpx; border: 3rpx solid currentColor; border-radius: 50%; margin: 0 auto 2rpx; box-sizing: border-box; }
+.icon-user-body { width: 28rpx; height: 14rpx; border: 3rpx solid currentColor; border-bottom: none; border-radius: 14rpx 14rpx 0 0; margin: 0 auto; box-sizing: border-box; }
+
+.icon-info { width: 32rpx; text-align: center; }
+.icon-info-dot { width: 6rpx; height: 6rpx; background: currentColor; border-radius: 50%; margin: 0 auto 4rpx; }
+.icon-info-line { width: 4rpx; height: 18rpx; background: currentColor; border-radius: 2rpx; margin: 0 auto; }
+
+.drawer-footer {
+  padding: 24rpx 40rpx 48rpx;
+  padding-bottom: calc(48rpx + constant(safe-area-inset-bottom));
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+  border-top: 1rpx solid #EDEDED;
+}
+.logout-btn {
+  text-align: center;
+  padding: 20rpx 0;
+  color: #FA5151;
+  font-size: 28rpx;
+}
+.drawer-version {
+  text-align: center;
+  font-size: 22rpx;
+  color: #B2B2B2;
+  margin-top: 8rpx;
+}

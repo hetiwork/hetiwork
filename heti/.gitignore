@@ -1,0 +1,28 @@
+# build
+**/build/
+**/dist/
+**/node_modules/
+**/.gradle/
+**/.idea/
+**/*.iml
+**/.DS_Store
+
+# runtime
+data/
+*.log
+*.log.*
+logs/
+*.pid
+
+# secrets
+.env
+.env.*
+!.env.example
+*.p12
+*.jks
+*.keystore
+
+# tooling
+.opencode/
+.kotlin/
+local.properties

@@ -1,0 +1,85 @@
+<view class="drawer-root {{open ? 'open' : ''}}" catchtouchmove="noop">
+  <view class="drawer-mask {{open ? 'show' : ''}}" bindtap="onMaskTap"></view>
+  <view class="drawer-panel {{open ? 'show' : ''}}">
+    <view class="drawer-safe-top"></view>
+    <view class="drawer-header">
+      <view class="avatar">
+        <text class="avatar-text">{{(user && (user.nickname || user.phone)) ? (user.nickname || user.phone).charAt(0) : '核'}}</text>
+      </view>
+      <view class="user-info">
+        <view class="user-name">{{(user && user.nickname) ? user.nickname : '未登录'}}</view>
+        <view class="user-phone">{{maskedPhone || '登录后同步你的任务'}}</view>
+      </view>
+    </view>
+
+    <view class="drawer-section">
+      <view class="menu-item {{active === 'tasks' ? 'active' : ''}}" data-page="tasks" bindtap="go">
+        <view class="menu-icon">
+          <view class="icon-list">
+            <view class="icon-list-line"></view>
+            <view class="icon-list-line"></view>
+            <view class="icon-list-line"></view>
+          </view>
+        </view>
+        <text class="menu-text">任务列表</text>
+      </view>
+
+      <view class="menu-item {{active === 'new-task' ? 'active' : ''}}" data-page="new-task" bindtap="go">
+        <view class="menu-icon">
+          <view class="icon-plus">
+            <view class="icon-plus-h"></view>
+            <view class="icon-plus-v"></view>
+          </view>
+        </view>
+        <text class="menu-text">新建任务</text>
+      </view>
+
+      <view class="menu-item {{active === 'devices' ? 'active' : ''}}" data-page="devices" bindtap="go">
+        <view class="menu-icon">
+          <view class="icon-device">
+            <view class="icon-device-screen"></view>
+            <view class="icon-device-base"></view>
+          </view>
+        </view>
+        <text class="menu-text">智能体客户端</text>
+      </view>
+
+      <view class="menu-item {{active === 'notify' ? 'active' : ''}}" data-page="notify" bindtap="go">
+        <view class="menu-icon">
+          <view class="icon-bell">
+            <view class="icon-bell-top"></view>
+            <view class="icon-bell-body"></view>
+          </view>
+        </view>
+        <text class="menu-text">通知设置</text>
+      </view>
+
+      <view class="menu-item {{active === 'account' ? 'active' : ''}}" data-page="account" bindtap="go">
+        <view class="menu-icon">
+          <view class="icon-user">
+            <view class="icon-user-head"></view>
+            <view class="icon-user-body"></view>
+          </view>
+        </view>
+        <text class="menu-text">账户与安全</text>
+      </view>
+
+      <view class="menu-item {{active === 'about' ? 'active' : ''}}" data-page="about" bindtap="go">
+        <view class="menu-icon">
+          <view class="icon-info">
+            <view class="icon-info-dot"></view>
+            <view class="icon-info-line"></view>
+          </view>
+        </view>
+        <text class="menu-text">关于</text>
+      </view>
+    </view>
+
+    <view class="drawer-footer">
+      <view class="logout-btn" bindtap="onLogout">
+        <text>退出登录</text>
+      </view>
+      <view class="drawer-version">核体 HeTi · v1.0.0</view>
+    </view>
+  </view>
+</view>

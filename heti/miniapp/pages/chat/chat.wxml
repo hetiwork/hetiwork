@@ -1,0 +1,110 @@
+<view class="page">
+  <view class="task-header">
+    <view class="task-header-top">
+      <view class="task-title">{{task.title || task.prompt || '任务详情'}}</view>
+      <status-badge status="{{task.status}}"></status-badge>
+    </view>
+    <view class="task-sub">
+      <text>{{task.deviceName || '未指定客户端'}}</text>
+      <text class="sub-dot">·</text>
+      <text>{{task.model || '默认模型'}}</text>
+    </view>
+    <view class="task-actions">
+      <view class="task-action-btn" bindtap="onRefresh">刷新</view>
+      <view class="task-action-btn warn" bindtap="onStopTask" wx:if="{{task.status === 'running' || task.status === 'waiting' || task.status === 'pending'}}">停止任务</view>
+      <view class="task-action-btn" bindtap="onCopyTaskId">复制任务ID</view>
+    </view>
+  </view>
+
+  <scroll-view class="message-list" scroll-y="true" scroll-into-view="{{scrollIntoView}}" scroll-with-animation="true">
+    <view wx:if="{{loading && messages.length === 0}}" class="loading-wrap">
+      <text class="muted">加载中...</text>
+    </view>
+
+    <view wx:if="{{!loading && messages.length === 0}}" class="empty-chat">
+      <view class="empty-chat-title">暂无消息</view>
+      <view class="empty-chat-desc">你可以发送一条消息，或使用下方快捷指令。</view>
+    </view>
+
+    <block wx:for="{{messages}}" wx:key="id">
+      <view class="msg-time" wx:if="{{item.showTime}}">{{item.displayTime}}</view>
+
+      <!-- Permission/approval card -->
+      <view wx:if="{{item.kind === 'permission'}}" class="permission-wrap" id="msg-{{item.id}}">
+        <view class="permission-card">
+          <view class="permission-title">需要你的确认</view>
+          <view class="permission-desc">{{item.content || '智能体请求执行一项操作，请确认是否允许。'}}</view>
+          <view wx:if="{{item.permissionDetail}}" class="permission-detail">{{item.permissionDetail}}</view>
+          <view class="permission-actions" wx:if="{{!item.resolved}}">
+            <button class="perm-btn allow" size="mini" data-id="{{item.id}}" data-action="allow" bindtap="onPermissionAction">允许</button>
+            <button class="perm-btn deny" size="mini" data-id="{{item.id}}" data-action="deny" bindtap="onPermissionAction">拒绝</button>
+          </view>
+          <view wx:else class="permission-resolved {{item.resolvedAction === 'allow' ? 'ok' : 'no'}}">
+            {{item.resolvedAction === 'allow' ? '已允许' : '已拒绝'}}
+          </view>
+        </view>
+      </view>
+
+      <!-- Normal message -->
+      <view wx:else class="msg-row {{item.role === 'user' ? 'user' : 'assistant'}}" id="msg-{{item.id}}">
+        <view wx:if="{{item.role !== 'user'}}" class="avatar assistant-avatar">H</view>
+        <view class="bubble-wrap">
+          <view class="sender-name" wx:if="{{item.role !== 'user'}}">{{item.senderName || 'HeTi 智能体'}}</view>
+          <view class="bubble {{item.role === 'user' ? 'bubble-user' : 'bubble-assistant'}}">
+            <!-- rich text / simple markdown rendering -->
+            <block wx:if="{{item.blocks && item.blocks.length}}">
+              <block wx:for="{{item.blocks}}" wx:for-item="b" wx:key="idx">
+                <view wx:if="{{b.type === 'heading'}}" class="md-heading">{{b.text}}</view>
+                <view wx:elif="{{b.type === 'code'}}" class="md-code"><text user-select="true">{{b.text}}</text></view>
+                <view wx:elif="{{b.type === 'li'}}" class="md-li">
+                  <text class="md-li-dot">•</text>
+                  <text class="md-li-text" user-select="true">{{b.text}}</text>
+                </view>
+                <view wx:elif="{{b.type === 'quote'}}" class="md-quote"><text user-select="true">{{b.text}}</text></view>
+                <view wx:else class="md-p">
+                  <block wx:for="{{b.inlines}}" wx:for-item="sp" wx:key="i">
+                    <text wx:if="{{sp.bold}}" class="md-bold" user-select="true">{{sp.text}}</text>
+                    <text wx:elif="{{sp.code}}" class="md-inline-code" user-select="true">{{sp.text}}</text>
+                    <text wx:else user-select="true">{{sp.text}}</text>
+                  </block>
+                  <text wx:if="{{!b.inlines || b.inlines.length === 0}}" user-select="true">{{b.text}}</text>
+                </view>
+              </block>
+            </block>
+            <text wx:else user-select="true">{{item.content}}</text>
+          </view>
+
+          <view wx:if="{{item.artifacts && item.artifacts.length}}" class="artifacts">
+            <artifact-card wx:for="{{item.artifacts}}" wx:for-item="art" wx:key="id" artifact="{{art}}" />
+          </view>
+        </view>
+        <view wx:if="{{item.role === 'user'}}" class="avatar user-avatar">我</view>
+      </view>
+    </block>
+
+    <view id="bottom-anchor" class="bottom-anchor"></view>
+  </scroll-view>
+
+  <view class="bottom-panel safe-bottom">
+    <view class="quick-cmds">
+      <view class="quick-cmd" data-cmd="继续" bindtap="onQuickCmd">继续</view>
+      <view class="quick-cmd" data-cmd="停止" bindtap="onQuickCmd">停止</view>
+      <view class="quick-cmd" data-cmd="查看状态" bindtap="onQuickCmd">查看状态</view>
+    </view>
+    <view class="input-bar">
+      <textarea
+        class="msg-input"
+        placeholder="输入消息..."
+        value="{{inputValue}}"
+        bindinput="onInput"
+        auto-height
+        maxlength="2000"
+        cursor-spacing="16"
+        confirm-type="send"
+        bindconfirm="onSend"
+        show-confirm-bar="{{false}}"
+      ></textarea>
+      <view class="send-btn {{inputValue ? '' : 'disabled'}}" bindtap="onSend">发送</view>
+    </view>
+  </view>
+</view>

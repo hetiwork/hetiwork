@@ -1,0 +1,75 @@
+<view class="page">
+  <drawer open="{{drawerOpen}}" user="{{user}}" active="tasks" bind:close="onCloseDrawer" bind:navigate="onDrawerNavigate" bind:logout="onLogout" />
+
+  <view class="header">
+    <view class="menu-btn" bindtap="onOpenDrawer">
+      <view class="menu-dot"></view>
+      <view class="menu-dot"></view>
+      <view class="menu-dot"></view>
+    </view>
+    <view class="header-title-wrap">
+      <view class="header-title">任务</view>
+      <view class="header-sub">随时掌握智能体进展</view>
+    </view>
+    <view class="new-btn" bindtap="goNewTask">
+      <view class="new-btn-plus-h"></view>
+      <view class="new-btn-plus-v"></view>
+    </view>
+  </view>
+
+  <scroll-view class="filter-scroll" scroll-x="true" show-scrollbar="false" enhanced="true">
+    <view class="filter-row">
+      <view class="chip {{selectedDeviceId === '' ? 'active' : ''}}" data-id="" bindtap="onSelectDevice">全部</view>
+      <view
+        wx:for="{{devices}}"
+        wx:key="id"
+        class="chip {{selectedDeviceId === item.id ? 'active' : ''}}"
+        data-id="{{item.id}}"
+        bindtap="onSelectDevice"
+      >
+        <view class="chip-dot {{(item.status === 'online' || item.online) ? 'online' : 'offline'}}"></view>
+        <text class="chip-text">{{item.name || item.deviceName || '未命名客户端'}}</text>
+      </view>
+    </view>
+  </scroll-view>
+
+  <view class="task-list">
+    <view wx:if="{{loading && tasks.length === 0}}" class="loading-wrap">
+      <view class="loading-text">正在加载任务...</view>
+    </view>
+
+    <view wx:if="{{!loading && tasks.length === 0}}" class="empty-state">
+      <view class="empty-icon">☰</view>
+      <view class="empty-title">还没有任务</view>
+      <view class="empty-desc">点击右上角“+”创建一个新任务，或在电脑端开始后在此查看进展。</view>
+      <view class="empty-action" bindtap="goNewTask">新建任务</view>
+    </view>
+
+    <view
+      wx:for="{{tasks}}"
+      wx:key="id"
+      class="task-card"
+      data-id="{{item.id}}"
+      bindtap="openTask"
+    >
+      <view class="task-card-top">
+        <view class="task-title">{{item.title || item.prompt || '未命名任务'}}</view>
+        <status-badge status="{{item.status}}"></status-badge>
+      </view>
+      <view class="task-summary">{{item.summary || item.lastMessage || item.prompt || '暂无消息摘要'}}</view>
+      <view class="task-meta">
+        <view class="task-meta-left">
+          <text class="meta-device">{{item.deviceName || item.device_name || '未指定客户端'}}</text>
+          <text class="meta-dot">·</text>
+          <text class="meta-model">{{item.model || '默认模型'}}</text>
+        </view>
+        <text class="meta-time">{{item.displayTime}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{loadingMore}}" class="list-footer">加载中...</view>
+    <view wx:if="{{!hasMore && tasks.length > 0}}" class="list-footer muted">没有更多了</view>
+  </view>
+
+  <view class="safe-bottom-space"></view>
+</view>

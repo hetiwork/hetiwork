@@ -1,0 +1,71 @@
+<view class="page">
+  <view class="hero">
+    <view class="logo">H</view>
+    <view class="name">核体 HeTi</view>
+    <view class="version">版本 {{version}}</view>
+    <view class="tagline">把智能体装进口袋，随时掌握任务进展</view>
+  </view>
+
+  <view class="card">
+    <view class="row">
+      <text class="label">产品名称</text>
+      <text class="value">核体 HeTi</text>
+    </view>
+    <view class="divider"></view>
+    <view class="row">
+      <text class="label">版本号</text>
+      <text class="value">{{version}}</text>
+    </view>
+    <view class="divider"></view>
+    <view class="row">
+      <text class="label">构建类型</text>
+      <text class="value">微信小程序（原生）</text>
+    </view>
+  </view>
+
+  <view class="section-title">开源与许可</view>
+  <view class="card">
+    <view class="para">
+      <text>本产品基于 </text>
+      <text class="strong">OpenCode</text>
+      <text> 构建。OpenCode 采用 MIT License 开源许可。</text>
+    </view>
+    <view class="para muted">
+      Copyright (c) OpenCode contributors.
+    </view>
+    <view class="para muted">
+      Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software...
+    </view>
+    <view class="link-row" bindtap="copyLicense">
+      <text class="link-text">复制 MIT 声明摘要</text>
+    </view>
+  </view>
+
+  <view class="section-title">隐私说明</view>
+  <view class="card">
+    <view class="para muted">
+      核体 HeTi 小程序仅作为任务查看与操作入口。你的任务数据通过你配置的网关服务传输与存储；小程序不直连电脑端 OpenCode，不在本地持久化消息内容（仅保留登录凭据用于会话）。
+    </view>
+    <view class="para muted">
+      账号使用手机号登录。验证码仅用于身份验证。请勿在任务中输入不必要的敏感信息。
+    </view>
+  </view>
+
+  <view class="section-title">联系与支持</view>
+  <view class="card">
+    <view class="row">
+      <text class="label">服务端地址</text>
+      <text class="value url">{{baseUrl}}</text>
+    </view>
+    <view class="divider"></view>
+    <view class="row link" bindtap="copyBaseUrl">
+      <text class="label">复制服务端地址</text>
+      <text class="arrow">›</text>
+    </view>
+  </view>
+
+  <view class="footer safe-bottom">
+    <view>© 2026 核体 HeTi</view>
+    <view class="footer-sub">Powered by OpenCode (MIT)</view>
+  </view>
+</view>

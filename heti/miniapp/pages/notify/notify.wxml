@@ -1,0 +1,52 @@
+<view class="page">
+  <view class="section-title">任务通知</view>
+  <view class="card">
+    <view class="row">
+      <view class="row-left">
+        <view class="row-title">任务完成通知</view>
+        <view class="row-desc">当任务执行完成时通知我</view>
+      </view>
+      <switch checked="{{settings.taskCompleted}}" color="#07C160" data-key="taskCompleted" bindchange="onToggle" />
+    </view>
+    <view class="divider"></view>
+    <view class="row">
+      <view class="row-left">
+        <view class="row-title">需要确认通知</view>
+        <view class="row-desc">当智能体需要你确认操作时通知我</view>
+      </view>
+      <switch checked="{{settings.needApproval}}" color="#07C160" data-key="needApproval" bindchange="onToggle" />
+    </view>
+    <view class="divider"></view>
+    <view class="row">
+      <view class="row-left">
+        <view class="row-title">任务失败通知</view>
+        <view class="row-desc">当任务执行失败或异常中断时通知我</view>
+      </view>
+      <switch checked="{{settings.taskFailed}}" color="#07C160" data-key="taskFailed" bindchange="onToggle" />
+    </view>
+  </view>
+
+  <view class="section-title">智能体客户端与系统通知</view>
+  <view class="card">
+    <view class="row">
+      <view class="row-left">
+        <view class="row-title">智能体客户端离线通知</view>
+        <view class="row-desc">当已绑定的智能体客户端离线时通知我</view>
+      </view>
+      <switch checked="{{settings.deviceOffline}}" color="#07C160" data-key="deviceOffline" bindchange="onToggle" />
+    </view>
+    <view class="divider"></view>
+    <view class="row">
+      <view class="row-left">
+        <view class="row-title">运营通知</view>
+        <view class="row-desc">接收产品更新与服务通知</view>
+      </view>
+      <switch checked="{{settings.marketing}}" color="#07C160" data-key="marketing" bindchange="onToggle" />
+    </view>
+  </view>
+
+  <view class="save-wrap safe-bottom">
+    <button class="save-btn" bindtap="onSave" loading="{{saving}}" disabled="{{saving}}">保存设置</button>
+    <view class="save-tip">通知将通过服务号消息或站内消息送达，具体以实际配置为准。</view>
+  </view>
+</view>

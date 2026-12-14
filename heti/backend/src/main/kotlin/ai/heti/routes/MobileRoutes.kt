@@ -1,0 +1,439 @@
+package ai.heti.routes
+
+import ai.heti.Cfg
+import ai.heti.db.Db
+import ai.heti.security.Security
+import ai.heti.security.requireDevice
+import ai.heti.security.requireUser
+import ai.heti.service.GatewayHub
+import ai.heti.service.SmsService
+import ai.heti.service.WeChatService
+import ai.heti.util.*
+import io.ktor.http.*
+import io.ktor.server.application.*
+import io.ktor.server.response.*
+import io.ktor.server.routing.*
+import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
+import java.security.SecureRandom
+
+private val log = LoggerFactory.getLogger("HeTi.Mobile")
+private val phoneRegex = Regex("^1[3-9]\\d{9}$")
+private val random = SecureRandom()
+
+private fun token(bytes: Int = 32): String {
+    val b = ByteArray(bytes)
+    random.nextBytes(b)
+    return b.joinToString("") { "%02x".format(it) }
+}
+
+private fun artifactsOf(json: String?): JsonArray =
+    try {
+        (J.parseToJsonElement(json ?: "[]") as? JsonArray) ?: JsonArray(emptyList())
+    } catch (_: Exception) {
+        JsonArray(emptyList())
+    }
+
+private fun tags(arts: JsonArray): List<String> {
+    if (arts.isEmpty()) return emptyList()
+    val counts = arts.groupingBy { (it as? JsonObject)?.str("type") ?: "File" }.eachCount()
+    return counts.map { (type, n) ->
+        val label = when (type) {
+            "OfficeDocument" -> "文档"; "Report" -> "报告"; "Dataset" -> "数据集"
+            "Image" -> "图片"; "Code" -> "代码"; else -> "文件"
+        }
+        "$n 个$label"
+    }
+}
+
+private fun issueLogin(userId: String, phone: String, nickname: String): JsonObject =
+    obj(
+        "token" to Security.sign(userId, "user"),
+        "refreshToken" to Security.sign(userId, "user", 24 * 30),
+        "user" to obj("id" to userId, "phone" to phone, "nickname" to nickname)
+    )
+
+private fun verifySms(phone: String, code: String, purpose: String): Boolean {
+    val row = Db.one(
+        "SELECT id FROM sms_code WHERE phone=? AND code=? AND purpose=? AND used=FALSE AND expires_at>? ORDER BY created_at DESC",
+        phone, code, purpose, Db.now()
+    ) { it.getString(1) } ?: return false
+    Db.exec("UPDATE sms_code SET used=TRUE WHERE id=?", row)
+    return true
+}
+
+private fun createUser(phone: String): Triple<String, String, String> {
+    val id = Db.uuid()
+    val nickname = "用户${phone.takeLast(4)}"
+    Db.exec(
+        "INSERT INTO app_user(id,phone,nickname,status,created_at) VALUES(?,?,?,?,?)",
+        id, phone, nickname, "active", Db.now()
+    )
+    return Triple(id, phone, nickname)
+}
+
+private fun resolveUser(phone: String): Triple<String, String, String> =
+    Db.one("SELECT id, phone, nickname FROM app_user WHERE phone=?", phone) {
+        Triple(it.getString(1), it.getString(2), it.getString(3))
+    } ?: createUser(phone)
+
+fun Route.mobileRoutes() {
+    route("/mobile") {
+
+        post("/auth/sms/send") {
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val phone = b.str("phone")?.trim().orEmpty()
+            val purpose = b.str("purpose") ?: "login"
+            if (!phoneRegex.matches(phone)) return@post call.badRequest("手机号格式不正确")
+            if (purpose !in setOf("login", "reset", "bind")) return@post call.badRequest("验证码用途不合法")
+            val recent = Db.count(
+                "SELECT COUNT(*) FROM sms_code WHERE phone=? AND created_at>?",
+                phone, Db.now() - 60_000
+            )
+            if (recent > 0) return@post call.respond(HttpStatusCode.TooManyRequests, obj("error" to "too_frequent", "message" to "发送过于频繁，请 60 秒后重试"))
+            val providerConfigured = Db.setting("smsProvider", Cfg.smsProvider) == "aliyun" &&
+                Db.setting("aliyunSmsKeyId", Cfg.aliSmsKeyId).isNotBlank()
+            val code = if (providerConfigured) random.nextInt(100000, 999999).toString() else "123456"
+            Db.exec(
+                "INSERT INTO sms_code(id,phone,code,purpose,expires_at,used,created_at) VALUES(?,?,?,?,?,FALSE,?)",
+                Db.uuid(), phone, code, purpose, Db.now() + 5 * 60_000L, Db.now()
+            )
+            val realSent = SmsService.send(phone, code)
+            call.respond(
+                obj(
+                    "message" to if (realSent) "验证码已发送" else "开发模式：验证码为 123456",
+                    "devCode" to if (realSent) null else code,
+                    "expiresIn" to 300
+                )
+            )
+        }
+
+        post("/auth/login") {
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val phone = b.str("phone")?.trim().orEmpty()
+            if (!phoneRegex.matches(phone)) return@post call.badRequest("手机号格式不正确")
+            val code = b.str("code")?.trim()
+            val password = b.str("password")
+            val user = Db.one("SELECT id, phone, nickname, password_hash, status FROM app_user WHERE phone=?", phone) {
+                listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5))
+            }
+
+            if (!code.isNullOrEmpty()) {
+                if (!verifySms(phone, code, "login")) return@post call.badRequest("验证码错误或已过期")
+            } else if (!password.isNullOrEmpty()) {
+                if (user == null || user[3] == null || !Security.check(password, user[3]!!)) {
+                    return@post call.respond(HttpStatusCode.Unauthorized, obj("error" to "invalid_credentials", "message" to "手机号或密码错误"))
+                }
+            } else return@post call.badRequest("请输入验证码或密码")
+
+            val u = if (user != null) Triple(user[0], user[1], user[2]) else createUser(phone)
+            if (user != null && user[4] == "disabled") {
+                return@post call.respond(HttpStatusCode.Forbidden, obj("error" to "disabled", "message" to "账号已停用"))
+            }
+            Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), u.first)
+            call.respond(issueLogin(u.first, u.second, u.third))
+        }
+
+        get("/auth/me") {
+            val uid = call.requireUser() ?: return@get
+            val row = Db.one("SELECT id,phone,nickname,status,created_at FROM app_user WHERE id=?", uid) {
+                listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getLong(5))
+            } ?: return@get call.notFound("用户不存在")
+            val deviceCount = Db.count("SELECT COUNT(*) FROM device WHERE user_id=?", uid)
+            val wxBound = Db.count("SELECT COUNT(*) FROM wechat_binding WHERE user_id=?", uid) > 0
+            call.respond(
+                obj(
+                    "id" to row[0], "phone" to row[1], "nickname" to row[2], "status" to row[3],
+                    "createdAt" to row[4], "deviceCount" to deviceCount, "wechatBound" to wxBound
+                )
+            )
+        }
+
+        post("/auth/bind-wechat") {
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val code = b.str("code")?.trim().orEmpty()
+            if (code.isEmpty()) return@post call.badRequest("缺少微信登录 code")
+            val session = WeChatService.code2Session(code)
+                ?: return@post call.respond(HttpStatusCode.BadGateway, obj("error" to "wechat_failed", "message" to "微信登录失败"))
+            val openid = session.first
+            val bound = Db.one(
+                "SELECT u.id,u.phone,u.nickname FROM wechat_binding w JOIN app_user u ON u.id=w.user_id WHERE w.openid=?",
+                openid
+            ) { Triple(it.getString(1), it.getString(2), it.getString(3)) }
+            if (bound != null) {
+                Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), bound.first)
+                return@post call.respond(issueLogin(bound.first, bound.second, bound.third))
+            }
+            val phone = b.str("phone")?.trim().orEmpty()
+            val smsCode = b.str("smsCode")?.trim().orEmpty()
+            if (!phoneRegex.matches(phone)) return@post call.badRequest("首次绑定请输入手机号")
+            if (!verifySms(phone, smsCode, "bind")) return@post call.badRequest("验证码错误或已过期")
+            val user = resolveUser(phone)
+            Db.exec(
+                "INSERT INTO wechat_binding(id,user_id,openid,unionid,created_at) VALUES(?,?,?,?,?)",
+                Db.uuid(), user.first, openid, session.second, Db.now()
+            )
+            Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), user.first)
+            call.respond(issueLogin(user.first, user.second, user.third))
+        }
+
+        get("/devices") {
+            val uid = call.requireUser() ?: return@get
+            val rows = Db.list(
+                "SELECT id,device_id,name,platform,app_version,status,enabled,last_seen FROM device WHERE user_id=? ORDER BY created_at DESC",
+                uid
+            ) {
+                val devId = it.getString(2)
+                obj(
+                    "id" to it.getString(1), "deviceId" to devId, "name" to it.getString(3),
+                    "platform" to it.getString(4), "appVersion" to it.getString(5),
+                    "status" to GatewayHub.statusOf(devId), "enabled" to it.getBoolean(7),
+                    "lastSeen" to (it.getObject(8) as? Long)
+                )
+            }
+            call.respond(arr(rows))
+        }
+
+        put("/devices/{id}") {
+            val uid = call.requireUser() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少设备 ID")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            val name = b.str("name")?.trim()
+            if (name.isNullOrEmpty()) return@put call.badRequest("名称不能为空")
+            val n = Db.exec("UPDATE device SET name=? WHERE id=? AND user_id=?", name, id, uid)
+            if (n == 0) return@put call.notFound("设备不存在")
+            call.ok("message" to "已更新")
+        }
+
+        get("/models") {
+            call.requireUser() ?: return@get
+            val rows = Db.list(
+                "SELECT id,provider,name,default_model,base_url FROM model_preset WHERE enabled=TRUE ORDER BY created_at ASC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "provider" to it.getString(2), "name" to it.getString(3),
+                    "defaultModel" to it.getString(4), "baseUrl" to it.getString(5)
+                )
+            }
+            call.respond(arr(rows))
+        }
+
+        get("/tasks") {
+            val uid = call.requireUser() ?: return@get
+            val page = call.qInt("page", 1).coerceAtLeast(1)
+            val size = call.qInt("size", 20).coerceIn(1, 100)
+            val deviceId = call.q("deviceId")
+            val where = StringBuilder(" WHERE t.user_id=?")
+            val args = mutableListOf<Any?>(uid)
+            if (deviceId.isNotBlank()) { where.append(" AND t.device_id=?"); args.add(deviceId) }
+            val total = Db.count("SELECT COUNT(*) FROM task t$where", *args.toTypedArray())
+            val rows = Db.list(
+                "SELECT t.id,t.title,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.device_id,d.name" +
+                    " FROM task t LEFT JOIN device d ON d.device_id=t.device_id$where" +
+                    " ORDER BY t.updated_at DESC LIMIT ? OFFSET ?",
+                *args.toTypedArray(), size, (page - 1) * size
+            ) {
+                val arts = artifactsOf(it.getString(6))
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "status" to it.getString(3),
+                    "model" to it.getString(4), "pinned" to it.getBoolean(5),
+                    "artifacts" to arts, "artifactTags" to tags(arts),
+                    "createdAt" to it.getLong(7), "updatedAt" to it.getLong(8),
+                    "deviceId" to it.getString(9), "deviceName" to (it.getString(10) ?: "未绑定设备")
+                )
+            }
+            call.respond(paged(rows, total, page, size))
+        }
+
+        post("/tasks") {
+            val uid = call.requireUser() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val title = b.str("title")?.trim().orEmpty()
+            val prompt = b.str("prompt")?.trim().orEmpty()
+            if (title.isEmpty() || prompt.isEmpty()) return@post call.badRequest("任务名称与描述不能为空")
+            var deviceId = b.str("deviceId")?.trim().orEmpty()
+            if (deviceId.isEmpty()) {
+                deviceId = Db.one(
+                    "SELECT device_id FROM device WHERE user_id=? AND enabled=TRUE ORDER BY status='online' DESC, created_at DESC",
+                    uid
+                ) { it.getString(1) } ?: ""
+            }
+            if (deviceId.isEmpty()) return@post call.badRequest("请先在桌面端注册智能体客户端")
+            val device = Db.one(
+                "SELECT name,enabled FROM device WHERE device_id=? AND user_id=?", deviceId, uid
+            ) { it.getString(1) to it.getBoolean(2) } ?: return@post call.badRequest("设备不存在或不属于当前账号")
+            if (!device.second) return@post call.badRequest("设备已停用")
+            val id = Db.uuid()
+            val model = b.str("model")
+            Db.exec(
+                "INSERT INTO task(id,user_id,device_id,title,prompt,status,model,pinned,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,FALSE,?,?,?)",
+                id, uid, deviceId, title, prompt, "Pending", model, "mobile", Db.now(), Db.now()
+            )
+            Db.exec(
+                "INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)",
+                Db.uuid(), id, "user", prompt, Db.now()
+            )
+            val online = GatewayHub.enqueue(deviceId, uid, id, buildJsonObject {
+                put("type", "command")
+                put("command", buildJsonObject {
+                    put("action", "task.create")
+                    put("taskId", id)
+                    put("title", title)
+                    put("prompt", prompt)
+                    if (model != null) put("model", model)
+                })
+            })
+            if (online) Db.exec("UPDATE task SET status='Running', updated_at=? WHERE id=?", Db.now(), id)
+            call.ok("id" to id, "status" to if (online) "Running" else "Pending", "deviceName" to device.first)
+        }
+
+        get("/tasks/{id}") {
+            val uid = call.requireUser() ?: return@get
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少任务 ID")
+            val task = Db.one(
+                "SELECT t.id,t.title,t.prompt,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.device_id,d.name" +
+                    " FROM task t LEFT JOIN device d ON d.device_id=t.device_id WHERE t.id=? AND t.user_id=?",
+                id, uid
+            ) {
+                val arts = artifactsOf(it.getString(7))
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "prompt" to it.getString(3),
+                    "status" to it.getString(4), "model" to it.getString(5), "pinned" to it.getBoolean(6),
+                    "artifacts" to arts, "artifactTags" to tags(arts),
+                    "createdAt" to it.getLong(8), "updatedAt" to it.getLong(9),
+                    "deviceId" to it.getString(10), "deviceName" to (it.getString(11) ?: "未绑定设备")
+                )
+            } ?: return@get call.notFound("任务不存在")
+            val messages = Db.list(
+                "SELECT id,role,content,tools_json,created_at FROM message WHERE task_id=? ORDER BY created_at ASC", id
+            ) {
+                obj(
+                    "id" to it.getString(1), "role" to it.getString(2), "content" to it.getString(3),
+                    "tools" to (it.getString(4)?.let { t -> runCatching { J.parseToJsonElement(t) }.getOrNull() }),
+                    "createdAt" to it.getLong(5)
+                )
+            }
+            call.respond(obj("task" to task, "messages" to arr(messages)))
+        }
+
+        post("/tasks/{id}/messages") {
+            val uid = call.requireUser() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val content = b.str("content")?.trim().orEmpty()
+            if (content.isEmpty()) return@post call.badRequest("消息内容不能为空")
+            val task = Db.one("SELECT device_id,status FROM task WHERE id=? AND user_id=?", id, uid) {
+                it.getString(1) to it.getString(2)
+            } ?: return@post call.notFound("任务不存在")
+            if (task.second in setOf("Completed", "Cancelled")) return@post call.badRequest("任务已结束，请新建任务")
+            Db.exec("INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)",
+                Db.uuid(), id, "user", content, Db.now())
+            Db.exec("UPDATE task SET updated_at=? WHERE id=?", Db.now(), id)
+            val online = task.first != null && GatewayHub.enqueue(task.first!!, uid, id, buildJsonObject {
+                put("type", "command")
+                put("command", buildJsonObject {
+                    put("action", "task.message")
+                    put("taskId", id)
+                    put("content", content)
+                })
+            })
+            if (online) Db.exec("UPDATE task SET status='Running', updated_at=? WHERE id=?", Db.now(), id)
+            call.ok("message" to if (online) "已发送" else "设备离线，指令将在上线后送达", "delivered" to online)
+        }
+
+        post("/tasks/{id}/stop") {
+            val uid = call.requireUser() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val deviceId = Db.one("SELECT device_id FROM task WHERE id=? AND user_id=?", id, uid) { it.getString(1) }
+                ?: return@post call.notFound("任务不存在")
+            val online = deviceId != null && GatewayHub.enqueue(deviceId!!, uid, id, buildJsonObject {
+                put("type", "command")
+                put("command", buildJsonObject {
+                    put("action", "task.stop"); put("taskId", id)
+                })
+            })
+            Db.exec("UPDATE task SET status='Cancelled', updated_at=? WHERE id=?", Db.now(), id)
+            call.ok("message" to if (online) "已停止" else "设备离线，指令将在上线后送达")
+        }
+
+        get("/notifications/settings") {
+            val uid = call.requireUser() ?: return@get
+            val raw = Db.one("SELECT notify_json FROM app_user WHERE id=?", uid) { it.getString(1) }
+            val defaults = obj(
+                "taskDone" to true, "approval" to true, "taskFailed" to true,
+                "offline" to true, "ops" to true
+            )
+            val merged = if (raw.isNullOrBlank()) defaults else {
+                val parsed = runCatching { J.parseToJsonElement(raw).jsonObject }.getOrNull()
+                if (parsed == null) defaults else buildJsonObject {
+                    defaults.forEach { (k, v) -> put(k, (parsed[k] ?: v)) }
+                }
+            }
+            call.respond(merged)
+        }
+
+        put("/notifications/settings") {
+            val uid = call.requireUser() ?: return@put
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            val allowed = setOf("taskDone", "approval", "taskFailed", "offline", "ops")
+            val map = buildJsonObject {
+                b.forEach { (k, v) -> if (k in allowed && v is JsonPrimitive) put(k, v.booleanOrNull ?: true) }
+            }
+            Db.exec("UPDATE app_user SET notify_json=? WHERE id=?", map.toString(), uid)
+            call.ok("message" to "通知设置已保存")
+        }
+    }
+
+    // ---------------------------------------------------------- 智能体客户端注册与事件上报
+    route("/gateway") {
+        post("/devices/register") {
+            val uid = call.requireUser() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val deviceId = b.str("deviceId")?.trim().orEmpty()
+            val platform = b.str("platform")?.trim().orEmpty()
+            val appVersion = b.str("appVersion")?.trim().orEmpty().ifEmpty { "1.0.0" }
+            if (deviceId.isEmpty() || platform.isEmpty()) return@post call.badRequest("deviceId 与 platform 不能为空")
+            val deviceToken = token(32)
+            val hash = Db.sha256(deviceToken)
+            val name = b.str("deviceName")?.trim()?.takeIf { it.isNotEmpty() } ?: "智能体客户端"
+            val existing = Db.one("SELECT id FROM device WHERE device_id=?", deviceId) { it.getString(1) }
+            if (existing != null) {
+                Db.exec(
+                    "UPDATE device SET user_id=?,name=?,platform=?,app_version=?,token_hash=?,enabled=TRUE,status='offline' WHERE id=?",
+                    uid, name, platform, appVersion, hash, existing
+                )
+                Db.exec("DELETE FROM device_command WHERE device_id=? AND status='pending'", deviceId)
+            } else {
+                Db.exec(
+                    "INSERT INTO device(id,user_id,device_id,name,platform,app_version,public_key,token_hash,status,enabled,last_seen,created_at) VALUES(?,?,?,?,?,?,?,?,?,TRUE,?,?)",
+                    Db.uuid(), uid, deviceId, name, platform, appVersion, b.str("publicKey"),
+                    hash, "offline", Db.now(), Db.now()
+                )
+            }
+            val base = Db.setting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}").trimEnd('/')
+            call.respond(
+                obj(
+                    "deviceId" to deviceId,
+                    "deviceToken" to deviceToken,
+                    "wsUrl" to "$base/ws/device?deviceId=$deviceId&token=$deviceToken",
+                    "heartbeatSeconds" to 30
+                )
+            )
+        }
+
+        post("/tasks/{id}/result") {
+            val deviceId = call.requireDevice() ?: return@post
+            val taskId = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val owner = Db.one("SELECT device_id FROM task WHERE id=?", taskId) { it.getString(1) }
+            if (owner == null || owner != deviceId) return@post call.notFound("任务不存在")
+            val body = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val payload = buildJsonObject {
+                put("type", body.str("type") ?: "message")
+                put("taskId", taskId)
+                body.forEach { (k, v) -> if (k != "taskId" && k != "type") put(k, v) }
+            }
+            GatewayHub.onFrame(deviceId, payload.toString())
+            call.ok("message" to "ok")
+        }
+    }
+}

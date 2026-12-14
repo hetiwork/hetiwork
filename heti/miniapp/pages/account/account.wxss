@@ -1,0 +1,14 @@
+.page { min-height: 100vh; background: #F5F5F5; padding-bottom: 24rpx; }
+.section-title { font-size: 26rpx; color: #888; padding: 28rpx 32rpx 12rpx; }
+.card { background: #FFFFFF; margin: 0 24rpx; border-radius: 20rpx; overflow: hidden; }
+.row { display: flex; align-items: center; justify-content: space-between; padding: 30rpx 28rpx; gap: 20rpx; }
+.row.link { min-height: 40rpx; }
+.row-left { flex: 1; }
+.label { font-size: 30rpx; color: #191919; }
+.value { font-size: 28rpx; color: #888; text-align: right; word-break: break-all; }
+.value.id { font-size: 24rpx; color: #B2B2B2; max-width: 380rpx; }
+.desc { font-size: 24rpx; color: #999; margin-top: 8rpx; line-height: 1.6; }
+.arrow { color: #C8C8C8; font-size: 36rpx; margin-left: 12rpx; }
+.divider { height: 1rpx; background: #F0F0F0; margin: 0 28rpx; }
+.danger { color: #FA5151; }
+.foot-note { padding: 40rpx 40rpx; font-size: 24rpx; color: #B2B2B2; text-align: center; line-height: 1.7; }

@@ -1,0 +1,167 @@
+package ai.heti.service
+
+import ai.heti.db.Db
+import ai.heti.util.J
+import ai.heti.util.int
+import ai.heti.util.str
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.websocket.Frame
+import io.ktor.websocket.send
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
+
+private val log = LoggerFactory.getLogger("HeTi.Gateway")
+
+/**
+ * 设备长连接中心：智能体客户端注册后通过出站 WebSocket 接入，
+ * 网关把小程序指令路由到对应设备；离线时进入命令队列，上线后补发。
+ */
+object GatewayHub {
+    private class Conn(val session: DefaultWebSocketServerSession, val userId: String?)
+
+    private val conns = ConcurrentHashMap<String, Conn>()
+    private val online: Set<String> get() = conns.keys
+
+    fun isOnline(deviceId: String) = conns.containsKey(deviceId)
+    fun onlineCount() = conns.size
+    fun onlineDevices(): Set<String> = online
+
+    suspend fun onConnect(deviceId: String, session: DefaultWebSocketServerSession) {
+        val userId = Db.one("SELECT user_id FROM device WHERE device_id = ?", deviceId) { it.getString(1) }
+        conns[deviceId] = Conn(session, userId)
+        Db.exec("UPDATE device SET status = 'online', last_seen = ? WHERE device_id = ?", Db.now(), deviceId)
+        log.info("智能体客户端上线: {}（当前在线 {}）", deviceId, conns.size)
+        session.send(Frame.Text(buildJsonObject {
+            put("type", "hello")
+            put("serverTime", Db.now())
+            put("heartbeatSeconds", 30)
+        }.toString()))
+        flushPending(deviceId, session)
+    }
+
+    fun onClose(deviceId: String) {
+        if (conns.remove(deviceId) != null) {
+            Db.exec("UPDATE device SET status = 'offline', last_seen = ? WHERE device_id = ?", Db.now(), deviceId)
+            log.info("智能体客户端离线: {}（当前在线 {}）", deviceId, conns.size)
+        }
+    }
+
+    suspend fun onFrame(deviceId: String, text: String) {
+        val payload = try { J.parseToJsonElement(text) as? JsonObject } catch (_: Exception) { null } ?: return
+        Db.exec("UPDATE device SET last_seen = ? WHERE device_id = ?", Db.now(), deviceId)
+        when (payload.str("type")) {
+            "heartbeat", "ping" -> conns[deviceId]?.session?.send(Frame.Text("""{"type":"pong","serverTime":${Db.now()}}"""))
+            "task.status" -> handleStatus(deviceId, payload)
+            "message" -> handleMessage(payload)
+            "artifact", "artifacts" -> handleArtifacts(payload)
+            "permission" -> handlePermission(payload)
+            "command_ack" -> payload.str("commandId")?.let {
+                Db.exec("UPDATE device_command SET status = 'acked' WHERE id = ?", it)
+            }
+            else -> log.debug("未知设备事件: {}", text.take(200))
+        }
+    }
+
+    private fun handleStatus(deviceId: String, p: JsonObject) {
+        val taskId = p.str("taskId") ?: return
+        val status = p.str("status") ?: return
+        if (status !in setOf("Pending", "Running", "WaitingApproval", "Completed", "Failed", "Cancelled")) return
+        val task = Db.one("SELECT user_id, title FROM task WHERE id = ?", taskId) { it.getString(1) to it.getString(2) } ?: return
+        Db.exec("UPDATE task SET status = ?, updated_at = ? WHERE id = ?", status, Db.now(), taskId)
+        when (status) {
+            "Completed" -> Notifier.create(
+                task.first, "任务完成：${task.second}", "任务已完成，可查看交付物。", "task_done", "task_done", taskId
+            )
+            "Failed" -> Notifier.create(
+                task.first, "任务失败：${task.second}", p.str("error") ?: "任务执行异常，请查看详情。", "task_failed", "task_failed", taskId
+            )
+            "WaitingApproval" -> Notifier.create(
+                task.first, "需要审批：${task.second}", p.str("detail") ?: "智能体请求权限，请确认。", "approval", "approval", taskId
+            )
+            else -> {}
+        }
+        log.info("任务 {} 状态 -> {}", taskId, status)
+    }
+
+    private fun handleMessage(p: JsonObject) {
+        val taskId = p.str("taskId") ?: return
+        val content = p.str("content") ?: return
+        val role = p.str("role") ?: "assistant"
+        Db.exec(
+            "INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)",
+            Db.uuid(), taskId, role, content, Db.now()
+        )
+        Db.exec("UPDATE task SET updated_at = ? WHERE id = ?", Db.now(), taskId)
+    }
+
+    private fun handleArtifacts(p: JsonObject) {
+        val taskId = p.str("taskId") ?: return
+        val artifacts = p["artifacts"] ?: return
+        Db.exec("UPDATE task SET artifacts_json = ?, updated_at = ? WHERE id = ?", artifacts.toString(), Db.now(), taskId)
+    }
+
+    private fun handlePermission(p: JsonObject) {
+        val taskId = p.str("taskId") ?: return
+        val title = p.str("title") ?: "需要审批"
+        val detail = p.str("detail") ?: "智能体请求执行敏感操作"
+        Db.exec("UPDATE task SET status = 'WaitingApproval', updated_at = ? WHERE id = ?", Db.now(), taskId)
+        val task = Db.one("SELECT user_id, title FROM task WHERE id = ?", taskId) { it.getString(1) to it.getString(2) } ?: return
+        Notifier.create(task.first, "需要审批：${task.second}", "$title · $detail", "approval", "approval", taskId)
+    }
+
+    /** 下发指令：在线立即发送，离线落库等待。返回是否即时送达。 */
+    fun enqueue(deviceId: String, userId: String, taskId: String?, payload: JsonObject): Boolean {
+        val id = Db.uuid()
+        val now = Db.now()
+        Db.exec(
+            "INSERT INTO device_command(id,device_id,user_id,task_id,payload,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
+            id, deviceId, userId, taskId, payload.toString(), "pending", now, now + 24 * 3600_000L
+        )
+        val conn = conns[deviceId] ?: return false
+        return try {
+            kotlinx.coroutines.runBlocking {
+                conn.session.send(Frame.Text(payload.toString()))
+                Db.exec("UPDATE device_command SET status = 'sent' WHERE id = ?", id)
+            }
+            true
+        } catch (e: Exception) {
+            log.warn("指令即时下发失败: {}", e.message)
+            false
+        }
+    }
+
+    suspend fun sendToDevice(deviceId: String, payload: JsonObject): Boolean {
+        val conn = conns[deviceId] ?: return false
+        return try {
+            conn.session.send(Frame.Text(payload.toString()))
+            true
+        } catch (e: Exception) {
+            log.warn("下发失败 device={}: {}", deviceId, e.message)
+            false
+        }
+    }
+
+    private suspend fun flushPending(deviceId: String, session: DefaultWebSocketServerSession) {
+        val now = Db.now()
+        Db.exec("DELETE FROM device_command WHERE expires_at < ? AND status = 'pending'", now)
+        val pending = Db.list(
+            "SELECT id, payload FROM device_command WHERE device_id = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 50",
+            deviceId
+        ) { it.getString(1) to it.getString(2) }
+        pending.forEach { (id, payload) ->
+            try {
+                session.send(Frame.Text(payload))
+                Db.exec("UPDATE device_command SET status = 'sent' WHERE id = ?", id)
+            } catch (e: Exception) {
+                log.warn("补发指令失败: {}", e.message)
+            }
+        }
+        if (pending.isNotEmpty()) log.info("已补发 {} 条离线指令到 {}", pending.size, deviceId)
+    }
+
+    /** 管理端/移动端可见的在线状态。 */
+    fun statusOf(deviceId: String): String = if (isOnline(deviceId)) "online" else "offline"
+}

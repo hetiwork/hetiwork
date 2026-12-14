@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="核体 HeTi logo">
+  <defs>
+    <clipPath id="r">
+      <rect x="0" y="0" width="1024" height="1024" rx="225.28" ry="225.28"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#r)">
+    <rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF"/>
+    <circle cx="512" cy="512" r="476.15999999999997" fill="#07C160" opacity="0.04"/>
+    
+  <g>
+    <!-- orbital rings -->
+    <ellipse cx="512" cy="512" rx="282.624" ry="116.73599999999999" fill="none" stroke="#07C160" stroke-width="16.896" transform="rotate(-25 512 512)" opacity="0.9"/>
+    <ellipse cx="512" cy="512" rx="282.624" ry="116.73599999999999" fill="none" stroke="#07C160" stroke-width="16.896" transform="rotate(65 512 512)" opacity="0.9"/>
+    <ellipse cx="512" cy="512" rx="175.22688000000002" ry="72.37631999999999" fill="none" stroke="#07C160" stroke-width="14.361600000000001" transform="rotate(-90 512 512)" opacity="0.55"/>
+    <!-- core nucleus -->
+    <circle cx="512" cy="512" r="86.016" fill="#07C160"/>
+    <circle cx="512" cy="512" r="38.7072" fill="#FFFFFF" opacity="0.35"/>
+    <!-- electrons / nodes -->
+    <circle cx="693.52" cy="353.48" r="33.792" fill="#07C160"/>
+    <circle cx="330.48" cy="670.52" r="25.344" fill="#07C160" opacity="0.75"/>
+    <circle cx="562.54" cy="758.49" r="33.792" fill="#07C160"/>
+    <circle cx="461.46" cy="265.51" r="25.344" fill="#07C160" opacity="0.75"/>
+    <circle cx="628.74" cy="512.00" r="28.723200000000002" fill="#07C160" opacity="0.85"/>
+  </g>
+    
+  </g>
+  
+</svg>

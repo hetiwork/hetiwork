@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "任务详情",
+  "enablePullDownRefresh": true,
+  "backgroundTextStyle": "dark",
+  "usingComponents": {
+    "artifact-card": "/components/artifact-card/artifact-card",
+    "status-badge": "/components/status-badge/status-badge"
+  }
+}

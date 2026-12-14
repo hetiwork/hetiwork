@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>核体 HeTi — 品牌 Logo</title>
+  <style>
+    :root {
+      --brand: #07C160;
+      --bg: #f6f8f7;
+      --ink: #1a1a1a;
+      --muted: #5f6a64;
+      --card: #ffffff;
+      --border: #e3e8e5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    header {
+      padding: 28px 24px 10px;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    header h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: 0.02em; }
+    header p { margin: 0; color: var(--muted); font-size: 14px; }
+    .wrap {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 16px 24px 40px;
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 24px;
+    }
+    @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    .preview-row {
+      display: flex;
+      gap: 24px;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: center;
+    }
+    .preview-item { text-align: center; }
+    .preview-item .label {
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    canvas.logo {
+      width: 320px;
+      height: 320px;
+      border-radius: 22%;
+      display: block;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.08);
+    }
+    canvas.logo.dark { box-shadow: 0 6px 24px rgba(0,0,0,0.25); }
+    .controls h2 { margin: 0 0 14px; font-size: 16px; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+    .field input[type="text"], .field select {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid #d5ddd9;
+      border-radius: 8px;
+      font-size: 14px;
+      font-family: inherit;
+      background: #fff;
+    }
+    .field input[type="color"] {
+      width: 56px; height: 36px; padding: 2px; border: 1px solid #d5ddd9; border-radius: 8px; background: #fff;
+    }
+    .row { display: flex; gap: 12px; align-items: center; }
+    .row .field { flex: 1; margin-bottom: 0; }
+    .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    button {
+      appearance: none;
+      border: 1px solid #cfd8d3;
+      background: #fff;
+      color: var(--ink);
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--brand);
+      color: #fff;
+      border-color: var(--brand);
+      font-weight: 600;
+    }
+    button:hover { filter: brightness(0.98); }
+    button.primary:hover { filter: brightness(0.96); }
+    .note {
+      margin-top: 18px;
+      padding: 12px 14px;
+      background: #f4fbf7;
+      border: 1px solid #d7efe3;
+      border-radius: 10px;
+      font-size: 12px;
+      color: #3f5a4d;
+    }
+    .note code { background: #eaf6ef; padding: 1px 5px; border-radius: 4px; }
+    footer {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 24px 30px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .swatch {
+      display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: middle;
+      border: 1px solid rgba(0,0,0,0.08); margin-right: 6px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>核体 HeTi · 品牌 Logo</h1>
+    <p>正方形圆角底 · 原子核意象 · 品牌绿 <span class="swatch" style="background:#07C160"></span>#07C160。下方 Canvas 实时绘制（非贴图），可调参导出。</p>
+  </header>
+
+  <div class="wrap">
+    <div class="card">
+      <div class="preview-row">
+        <div class="preview-item">
+          <canvas id="canvasLight" class="logo light" width="1024" height="1024"></canvas>
+          <div class="label">浅色底（主版）</div>
+        </div>
+        <div class="preview-item">
+          <canvas id="canvasDark" class="logo dark" width="1024" height="1024"></canvas>
+          <div class="label">深色底（反白版）</div>
+        </div>
+      </div>
+      <div class="note">
+        <strong>导出说明：</strong>点击下方按钮可导出当前参数下的 PNG。SVG 矢量源文件见同目录
+        <code>logo.svg</code> / <code>logo-dark.svg</code> / <code>logo-mark.svg</code>。
+        批量导出脚本：<code>node generate.mjs</code>（依赖 <code>@resvg/resvg-js</code>，使用本机 Noto Sans CJK 字体真实渲染中文）。
+      </div>
+    </div>
+
+    <div class="card controls">
+      <h2>参数</h2>
+      <div class="field">
+        <label>中文名</label>
+        <input type="text" id="nameCn" value="核体" />
+      </div>
+      <div class="field">
+        <label>英文名</label>
+        <input type="text" id="nameEn" value="HeTi" />
+      </div>
+      <div class="row" style="margin-bottom:14px;">
+        <div class="field">
+          <label>品牌主色</label>
+          <input type="color" id="brandColor" value="#07C160" />
+        </div>
+        <div class="field">
+          <label>圆角比例（%）</label>
+          <input type="text" id="radiusPct" value="22" />
+        </div>
+      </div>
+      <div class="field">
+        <label>导出尺寸（px，正方形）</label>
+        <select id="exportSize">
+          <option value="1024" selected>1024 × 1024</option>
+          <option value="512">512 × 512</option>
+          <option value="256">256 × 256</option>
+          <option value="180">180 × 180（Apple Touch Icon）</option>
+          <option value="128">128 × 128</option>
+          <option value="64">64 × 64</option>
+          <option value="48">48 × 48</option>
+          <option value="32">32 × 32</option>
+          <option value="16">16 × 16</option>
+        </select>
+      </div>
+
+      <div class="btns">
+        <button class="primary" id="btnExportLight">导出浅色 PNG</button>
+        <button class="primary" id="btnExportDark" style="background:#1a3a2a;border-color:#1a3a2a;">导出深色 PNG</button>
+        <button id="btnExportBoth">导出两版 PNG</button>
+        <button id="btnExportMark">导出图形标（无字）</button>
+        <button id="btnExportSVG">导出当前浅色 SVG</button>
+      </div>
+
+      <div class="note" style="margin-top:16px;">
+        <strong>字体说明：</strong>画布使用 <code>"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif</code>。
+        为确保中文不缺字，系统需安装 Noto Sans CJK（本项目环境已安装）。导出 PNG 时浏览器使用当前可用字体渲染。
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    HeTi / 核体 品牌资产 · 生成于本仓库 <code>brand/</code> 目录。配色与用法见 <code>BRAND.md</code>。
+  </footer>
+
+<script>
+/**
+ * HeTi Logo — Canvas renderer
+ * All geometry is parameterized so the mark can be reproduced at any size.
+ */
+const CONFIG = {
+  brand: '#07C160',
+  lightBg: '#FFFFFF',
+  darkBg: '#141A17',
+  lightText: '#1A1A1A',
+  lightSub: '#4A4A4A',
+  darkText: '#F2F5F3',
+  darkSub: '#B7C2BC',
+  nameCn: '核体',
+  nameEn: 'HeTi',
+  radiusPct: 22, // % of size
+};
+
+function lerp(a,b,t){ return a + (b-a)*t; }
+
+function roundedRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w/2, h/2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function drawNucleusMark(ctx, cx, cy, r, color, accentColor) {
+  const core = r * 0.28;
+  const orbitRx = r * 0.92;
+  const orbitRy = r * 0.38;
+  const stroke = Math.max(2, r * 0.055);
+  const dotR = r * 0.11;
+
+  function dotPos(angleDeg, rotationDeg) {
+    const a = (angleDeg * Math.PI) / 180;
+    const rot = (rotationDeg * Math.PI) / 180;
+    const x0 = orbitRx * Math.cos(a);
+    const y0 = orbitRy * Math.sin(a);
+    return {
+      x: cx + x0 * Math.cos(rot) - y0 * Math.sin(rot),
+      y: cy + x0 * Math.sin(rot) + y0 * Math.cos(rot),
+    };
+  }
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = stroke;
+  ctx.globalAlpha = 0.9;
+
+  // Orbit 1: rotated -25deg
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-25 * Math.PI / 180);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, orbitRx, orbitRy, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Orbit 2: rotated 65deg
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(65 * Math.PI / 180);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, orbitRx, orbitRy, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Orbit 3: inner, rotated -90deg
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = stroke * 0.85;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-90 * Math.PI / 180);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, orbitRx * 0.62, orbitRy * 0.62, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.globalAlpha = 1;
+
+  // Core
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(cx, cy, core, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Core inner highlight
+  ctx.fillStyle = accentColor;
+  ctx.globalAlpha = 0.35;
+  ctx.beginPath();
+  ctx.arc(cx, cy, core * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Electrons
+  const dots = [
+    { p: dotPos(-35, -25),  r: dotR,        a: 1.0 },
+    { p: dotPos(145, -25),  r: dotR * 0.75, a: 0.75 },
+    { p: dotPos(30, 65),    r: dotR,        a: 1.0 },
+    { p: dotPos(210, 65),   r: dotR * 0.75, a: 0.75 },
+    { p: dotPos(90, -90),   r: dotR * 0.85, a: 0.85 },
+  ];
+  for (const d of dots) {
+    ctx.globalAlpha = d.a;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(d.p.x, d.p.y, d.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function drawLogo(canvas, options = {}) {
+  const {
+    theme = 'light',
+    size = canvas.width,
+    nameCn = CONFIG.nameCn,
+    nameEn = CONFIG.nameEn,
+    brand = CONFIG.brand,
+    radiusPct = CONFIG.radiusPct,
+    markOnly = false,
+  } = options;
+
+  // handle high-res export by drawing on an offscreen-sized canvas
+  const s = size;
+  const ctx = canvas.getContext('2d');
+  canvas.width = s;
+  canvas.height = s;
+
+  const isDark = theme === 'dark';
+  const bg = isDark ? CONFIG.darkBg : CONFIG.lightBg;
+  const textMain = isDark ? CONFIG.darkText : CONFIG.lightText;
+  const textSub = isDark ? CONFIG.darkSub : CONFIG.lightSub;
+  const markAccent = isDark ? '#D6FFE9' : '#FFFFFF';
+  const radius = s * (radiusPct / 100);
+
+  ctx.clearRect(0, 0, s, s);
+
+  // Background with rounded corners
+  ctx.save();
+  roundedRect(ctx, 0, 0, s, s, radius);
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.clip();
+
+  // Subtle glow behind mark
+  let markCx, markCy, markR;
+  if (markOnly) {
+    markCx = s / 2; markCy = s / 2; markR = s * 0.30;
+  } else {
+    markCx = s / 2; markCy = s * 0.40; markR = s * 0.185;
+  }
+
+  const glow = ctx.createRadialGradient(markCx, markCy, markR * 0.2, markCx, markCy, markR * 1.7);
+  glow.addColorStop(0, isDark ? 'rgba(7,193,96,0.10)' : 'rgba(7,193,96,0.06)');
+  glow.addColorStop(1, 'rgba(7,193,96,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, s, s);
+
+  // Mark
+  drawNucleusMark(ctx, markCx, markCy, markR, brand, markAccent);
+
+  // Wordmark
+  if (!markOnly) {
+    const cnY = s * 0.69;
+    const enY = s * 0.80;
+    const cnSize = s * 0.115;
+    const enSize = s * 0.058;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+
+    ctx.fillStyle = textMain;
+    ctx.font = `700 ${cnSize}px "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
+    // manual letter spacing for Chinese
+    drawSpacedText(ctx, nameCn, s / 2, cnY, cnSize * 0.08);
+
+    ctx.fillStyle = textSub;
+    ctx.font = `500 ${enSize}px "Noto Sans CJK SC", "Noto Sans", "Helvetica Neue", Arial, sans-serif`;
+    drawSpacedText(ctx, nameEn, s / 2, enY, enSize * 0.18);
+  }
+
+  ctx.restore();
+
+  // Border for dark variant (subtle)
+  if (isDark) {
+    ctx.save();
+    roundedRect(ctx, 1, 1, s-2, s-2, Math.max(0, radius-1));
+    ctx.strokeStyle = '#2A332E';
+    ctx.lineWidth = Math.max(1, s * 0.002);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawSpacedText(ctx, text, x, y, spacing) {
+  const chars = Array.from(text);
+  const totalWidth = chars.reduce((acc, ch, i) => {
+    const w = ctx.measureText(ch).width;
+    return acc + w + (i < chars.length - 1 ? spacing : 0);
+  }, 0);
+  let curX = x - totalWidth / 2;
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const w = ctx.measureText(ch).width;
+    ctx.fillText(ch, curX + w / 2, y);
+    curX += w + spacing;
+  }
+}
+
+function getOptions() {
+  return {
+    nameCn: document.getElementById('nameCn').value || '核体',
+    nameEn: document.getElementById('nameEn').value || 'HeTi',
+    brand: document.getElementById('brandColor').value || '#07C160',
+    radiusPct: Math.min(50, Math.max(0, parseFloat(document.getElementById('radiusPct').value) || 22)),
+  };
+}
+
+function renderAll() {
+  const opt = getOptions();
+  const light = document.getElementById('canvasLight');
+  const dark = document.getElementById('canvasDark');
+  drawLogo(light, { ...opt, theme: 'light', size: 1024 });
+  drawLogo(dark, { ...opt, theme: 'dark', size: 1024 });
+}
+
+function downloadCanvas(canvas, filename) {
+  const a = document.createElement('a');
+  a.download = filename;
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+}
+
+function exportPNG(theme, size, markOnly = false) {
+  const opt = getOptions();
+  const c = document.createElement('canvas');
+  drawLogo(c, { ...opt, theme, size, markOnly });
+  const suffix = markOnly ? 'mark' : theme;
+  downloadCanvas(c, `heti-logo-${suffix}-${size}.png`);
+}
+
+function exportSVG() {
+  const opt = getOptions();
+  const s = 1024;
+  const brand = opt.brand;
+  const nameCn = opt.nameCn;
+  const nameEn = opt.nameEn;
+  const radius = s * (opt.radiusPct / 100);
+  const markCx = s/2, markCy = s*0.40, markR = s*0.185;
+  const cnY = s*0.69, enY = s*0.80, cnSize = s*0.115, enSize = s*0.058;
+  // Build mark
+  const orbitRx = markR*0.92, orbitRy = markR*0.38, stroke = Math.max(2, markR*0.055), dotR = markR*0.11, core = markR*0.28;
+  function dotPos(angleDeg, rotationDeg) {
+    const a = (angleDeg * Math.PI) / 180;
+    const rot = (rotationDeg * Math.PI) / 180;
+    const x0 = orbitRx * Math.cos(a);
+    const y0 = orbitRy * Math.sin(a);
+    return { x: markCx + x0 * Math.cos(rot) - y0 * Math.sin(rot), y: markCy + x0 * Math.sin(rot) + y0 * Math.cos(rot) };
+  }
+  const p1=dotPos(-35,-25), p2=dotPos(145,-25), p3=dotPos(30,65), p4=dotPos(210,65), p5=dotPos(90,-90);
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" role="img" aria-label="${nameCn} ${nameEn} logo">
+  <defs><clipPath id="r"><rect x="0" y="0" width="${s}" height="${s}" rx="${radius}" ry="${radius}"/></clipPath></defs>
+  <g clip-path="url(#r)">
+    <rect width="${s}" height="${s}" fill="#FFFFFF"/>
+    <circle cx="${markCx}" cy="${markCy}" r="${markR*1.55}" fill="${brand}" opacity="0.04"/>
+    <g>
+      <ellipse cx="${markCx}" cy="${markCy}" rx="${orbitRx}" ry="${orbitRy}" fill="none" stroke="${brand}" stroke-width="${stroke}" transform="rotate(-25 ${markCx} ${markCy})" opacity="0.9"/>
+      <ellipse cx="${markCx}" cy="${markCy}" rx="${orbitRx}" ry="${orbitRy}" fill="none" stroke="${brand}" stroke-width="${stroke}" transform="rotate(65 ${markCx} ${markCy})" opacity="0.9"/>
+      <ellipse cx="${markCx}" cy="${markCy}" rx="${(orbitRx*0.62).toFixed(2)}" ry="${(orbitRy*0.62).toFixed(2)}" fill="none" stroke="${brand}" stroke-width="${(stroke*0.85).toFixed(2)}" transform="rotate(-90 ${markCx} ${markCy})" opacity="0.55"/>
+      <circle cx="${markCx}" cy="${markCy}" r="${core}" fill="${brand}"/>
+      <circle cx="${markCx}" cy="${markCy}" r="${(core*0.45).toFixed(2)}" fill="#FFFFFF" opacity="0.35"/>
+      <circle cx="${p1.x.toFixed(2)}" cy="${p1.y.toFixed(2)}" r="${dotR}" fill="${brand}"/>
+      <circle cx="${p2.x.toFixed(2)}" cy="${p2.y.toFixed(2)}" r="${(dotR*0.75).toFixed(2)}" fill="${brand}" opacity="0.75"/>
+      <circle cx="${p3.x.toFixed(2)}" cy="${p3.y.toFixed(2)}" r="${dotR}" fill="${brand}"/>
+      <circle cx="${p4.x.toFixed(2)}" cy="${p4.y.toFixed(2)}" r="${(dotR*0.75).toFixed(2)}" fill="${brand}" opacity="0.75"/>
+      <circle cx="${p5.x.toFixed(2)}" cy="${p5.y.toFixed(2)}" r="${(dotR*0.85).toFixed(2)}" fill="${brand}" opacity="0.85"/>
+    </g>
+    <g font-family="'Noto Sans CJK SC','Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" text-anchor="middle">
+      <text x="${s/2}" y="${cnY}" font-size="${cnSize}" font-weight="700" fill="#1A1A1A" letter-spacing="${(s*0.01).toFixed(1)}">${escapeXml(nameCn)}</text>
+      <text x="${s/2}" y="${enY}" font-size="${enSize}" font-weight="500" fill="#4A4A4A" letter-spacing="${(s*0.018).toFixed(1)}" font-family="'Noto Sans CJK SC','Noto Sans','Helvetica Neue',Arial,sans-serif">${escapeXml(nameEn)}</text>
+    </g>
+  </g>
+</svg>`;
+  const blob = new Blob([svg], {type: 'image/svg+xml'});
+  const a = document.createElement('a');
+  a.download = 'heti-logo-light.svg';
+  a.href = URL.createObjectURL(blob);
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function escapeXml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Wire up
+['nameCn','nameEn','brandColor','radiusPct'].forEach(id => {
+  document.getElementById(id).addEventListener('input', renderAll);
+});
+document.getElementById('btnExportLight').addEventListener('click', () => {
+  exportPNG('light', parseInt(document.getElementById('exportSize').value, 10));
+});
+document.getElementById('btnExportDark').addEventListener('click', () => {
+  exportPNG('dark', parseInt(document.getElementById('exportSize').value, 10));
+});
+document.getElementById('btnExportBoth').addEventListener('click', () => {
+  const size = parseInt(document.getElementById('exportSize').value, 10);
+  exportPNG('light', size);
+  setTimeout(() => exportPNG('dark', size), 250);
+});
+document.getElementById('btnExportMark').addEventListener('click', () => {
+  const size = parseInt(document.getElementById('exportSize').value, 10);
+  exportPNG('light', size, true);
+});
+document.getElementById('btnExportSVG').addEventListener('click', exportSVG);
+
+// Initial render (wait a tick for fonts)
+window.addEventListener('load', () => {
+  renderAll();
+  // re-render after fonts load to ensure CJK glyphs use correct font
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(renderAll);
+  }
+});
+</script>
+</body>
+</html>

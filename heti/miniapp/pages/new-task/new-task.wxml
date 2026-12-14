@@ -1,0 +1,111 @@
+<view class="page">
+  <view class="form-card">
+    <view class="field">
+      <view class="label">任务描述 <text class="req">*</text></view>
+      <textarea class="textarea" placeholder="请描述你希望智能体完成的任务，例如：帮我整理本周会议纪要并输出行动项" value="{{prompt}}" bindinput="onPromptInput" maxlength="2000" auto-height />
+      <view class="field-hint">{{prompt.length}}/2000</view>
+    </view>
+
+    <view class="field">
+      <view class="label">任务标题（可选）</view>
+      <input class="input" placeholder="不填将自动根据描述生成" value="{{title}}" bindinput="onTitleInput" maxlength="60" />
+    </view>
+
+    <view class="field">
+      <view class="label">选择智能体客户端 <text class="req">*</text></view>
+      <view class="picker-field" bindtap="openDevicePicker">
+        <view class="picker-value {{selectedDevice ? '' : 'placeholder'}}">
+          <block wx:if="{{selectedDevice}}">
+            <view class="status-dot {{selectedDevice.online ? 'online' : 'offline'}}"></view>
+            <text>{{selectedDevice.name}}</text>
+            <text class="picker-sub">{{selectedDevice.online ? '在线' : '离线'}}</text>
+          </block>
+          <text wx:else>请选择要执行任务的客户端</text>
+        </view>
+        <view class="picker-arrow">›</view>
+      </view>
+      <view class="field-hint" wx:if="{{devices.length === 0 && !loadingDevices}}">暂无可用客户端，请先在电脑端登录并注册客户端。</view>
+    </view>
+
+    <view class="field">
+      <view class="label">选择模型</view>
+      <view class="picker-field" bindtap="openModelPicker">
+        <view class="picker-value {{selectedModel ? '' : 'placeholder'}}">
+          {{selectedModel ? selectedModel.label : '默认模型（推荐）'}}
+        </view>
+        <view class="picker-arrow">›</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="submit-wrap safe-bottom">
+    <button class="submit-btn" bindtap="onSubmit" loading="{{submitting}}" disabled="{{submitting}}">创建并发送</button>
+    <view class="submit-tip">任务将通过网关下发到所选智能体客户端执行。</view>
+  </view>
+
+  <!-- Device picker -->
+  <view class="picker-mask {{showDevicePicker ? 'show' : ''}}" bindtap="closeDevicePicker">
+    <view class="picker-panel" catchtap="noop">
+      <view class="picker-panel-header">
+        <text class="picker-panel-title">选择智能体客户端</text>
+        <text class="picker-panel-close" bindtap="closeDevicePicker">完成</text>
+      </view>
+      <scroll-view class="picker-list" scroll-y="true">
+        <view wx:if="{{loadingDevices}}" class="picker-empty">加载中...</view>
+        <view wx:if="{{!loadingDevices && devices.length === 0}}" class="picker-empty">暂无客户端</view>
+        <view
+          wx:for="{{devices}}"
+          wx:key="id"
+          class="picker-item {{selectedDeviceId === item.id ? 'selected' : ''}}"
+          data-id="{{item.id}}"
+          bindtap="onPickDevice"
+        >
+          <view class="picker-item-left">
+            <view class="status-dot {{item.online ? 'online' : 'offline'}}"></view>
+            <view class="picker-item-main">
+              <view class="picker-item-name">{{item.name}}</view>
+              <view class="picker-item-sub">{{item.platform || '未知平台'}} · {{item.online ? '在线' : '离线'}}</view>
+            </view>
+          </view>
+          <view class="check-mark" wx:if="{{selectedDeviceId === item.id}}">✓</view>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+
+  <!-- Model picker -->
+  <view class="picker-mask {{showModelPicker ? 'show' : ''}}" bindtap="closeModelPicker">
+    <view class="picker-panel" catchtap="noop">
+      <view class="picker-panel-header">
+        <text class="picker-panel-title">选择模型</text>
+        <text class="picker-panel-close" bindtap="closeModelPicker">完成</text>
+      </view>
+      <scroll-view class="picker-list" scroll-y="true">
+        <view class="picker-item {{selectedModelId === '' ? 'selected' : ''}}" data-id="" bindtap="onPickModel">
+          <view class="picker-item-left">
+            <view class="picker-item-main">
+              <view class="picker-item-name">默认模型（推荐）</view>
+              <view class="picker-item-sub">使用客户端当前默认配置</view>
+            </view>
+          </view>
+          <view class="check-mark" wx:if="{{selectedModelId === ''}}">✓</view>
+        </view>
+        <view
+          wx:for="{{models}}"
+          wx:key="id"
+          class="picker-item {{selectedModelId === item.id ? 'selected' : ''}}"
+          data-id="{{item.id}}"
+          bindtap="onPickModel"
+        >
+          <view class="picker-item-left">
+            <view class="picker-item-main">
+              <view class="picker-item-name">{{item.label}}</view>
+              <view class="picker-item-sub">{{item.provider || ''}} {{item.defaultModel ? ('· ' + item.defaultModel) : ''}}</view>
+            </view>
+          </view>
+          <view class="check-mark" wx:if="{{selectedModelId === item.id}}">✓</view>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+</view>

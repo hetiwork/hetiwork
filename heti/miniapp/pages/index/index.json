@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "核体HeTi",
+  "enablePullDownRefresh": true,
+  "backgroundTextStyle": "dark",
+  "usingComponents": {
+    "drawer": "/components/drawer/drawer",
+    "status-badge": "/components/status-badge/status-badge"
+  }
+}

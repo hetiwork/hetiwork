@@ -1,0 +1,676 @@
+package ai.heti.routes
+
+import ai.heti.db.Db
+import ai.heti.security.Security
+import ai.heti.security.requireAdmin
+import ai.heti.service.GatewayHub
+import ai.heti.service.Notifier
+import ai.heti.service.WeChatService
+import ai.heti.util.*
+import io.ktor.http.*
+import io.ktor.server.application.*
+import io.ktor.server.request.*
+import io.ktor.server.response.*
+import io.ktor.server.routing.*
+import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val log = LoggerFactory.getLogger("HeTi.Admin")
+
+private fun artifactsOf(json: String?): JsonArray =
+    try {
+        (J.parseToJsonElement(json ?: "[]") as? JsonArray) ?: JsonArray(emptyList())
+    } catch (_: Exception) {
+        JsonArray(emptyList())
+    }
+
+private fun queryPage(call: ApplicationCall): Pair<Int, Int> {
+    val page = call.qInt("page", 1).coerceAtLeast(1)
+    val size = call.qInt("size", 20).coerceIn(1, 200)
+    return page to size
+}
+
+fun Route.adminRoutes() {
+    route("/admin") {
+
+        // ---------------------------------------------------------- 认证
+        post("/auth/login") {
+            val body = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val username = body.str("username")?.trim().orEmpty()
+            val password = body.str("password").orEmpty()
+            if (username.isEmpty() || password.isEmpty()) return@post call.badRequest("请输入用户名与密码")
+            val row = Db.one(
+                "SELECT id, username, password_hash, name, role, status FROM admin_user WHERE username = ?",
+                username
+            ) { listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), it.getString(6)) }
+                ?: return@post call.respond(HttpStatusCode.Unauthorized, obj("error" to "invalid_credentials", "message" to "用户名或密码错误"))
+            if (row[5] != "active") return@post call.respond(HttpStatusCode.Forbidden, obj("error" to "disabled", "message" to "账号已停用"))
+            if (!Security.check(password, row[2])) {
+                return@post call.respond(HttpStatusCode.Unauthorized, obj("error" to "invalid_credentials", "message" to "用户名或密码错误"))
+            }
+            val token = Security.sign(row[0], "admin")
+            call.respond(
+                obj(
+                    "token" to token,
+                    "user" to obj("id" to row[0], "username" to row[1], "name" to row[3], "role" to row[4])
+                )
+            )
+        }
+
+        get("/auth/me") {
+            val adminId = call.requireAdmin() ?: return@get
+            val row = Db.one(
+                "SELECT id, username, name, role, status FROM admin_user WHERE id = ?", adminId
+            ) { listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) }
+                ?: return@get call.notFound("管理员不存在")
+            call.respond(obj("id" to row[0], "username" to row[1], "name" to row[2], "role" to row[3], "status" to row[4]))
+        }
+
+        post("/auth/password") {
+            val adminId = call.requireAdmin() ?: return@post
+            val body = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val old = body.str("oldPassword").orEmpty()
+            val new = body.str("newPassword").orEmpty()
+            if (new.length < 8) return@post call.badRequest("新密码至少 8 位")
+            val hash = Db.one("SELECT password_hash FROM admin_user WHERE id = ?", adminId) { it.getString(1) }
+            if (hash == null || !Security.check(old, hash)) return@post call.badRequest("原密码不正确")
+            Db.exec("UPDATE admin_user SET password_hash = ? WHERE id = ?", Security.hash(new), adminId)
+            call.ok("message" to "密码已更新")
+        }
+
+        // ---------------------------------------------------------- 仪表盘
+        get("/stats/overview") {
+            call.requireAdmin() ?: return@get
+            val now = System.currentTimeMillis()
+            val zone = ZoneId.systemDefault()
+            val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
+            val since = days.first().atStartOfDay(zone).toInstant().toEpochMilli()
+            val created = Db.list("SELECT created_at FROM task WHERE created_at >= ?", since) { it.getLong(1) }
+            val byDay = created.groupBy {
+                Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+            }
+            val fmt = DateTimeFormatter.ofPattern("MM-dd")
+            call.respond(
+                obj(
+                    "users" to Db.count("SELECT COUNT(*) FROM app_user"),
+                    "devices" to Db.count("SELECT COUNT(*) FROM device"),
+                    "onlineDevices" to GatewayHub.onlineCount(),
+                    "tasks" to Db.count("SELECT COUNT(*) FROM task"),
+                    "runningTasks" to Db.count("SELECT COUNT(*) FROM task WHERE status IN ('Running','WaitingApproval')"),
+                    "notifications" to Db.count("SELECT COUNT(*) FROM notification"),
+                    "apiConnectors" to Db.count("SELECT COUNT(*) FROM api_connector"),
+                    "dbTemplates" to Db.count("SELECT COUNT(*) FROM db_template"),
+                    "taskTrend" to arr(days.map { d ->
+                        obj("date" to d.format(fmt), "count" to (byDay[d]?.size ?: 0))
+                    }),
+                    "devicePlatform" to arr(Db.list(
+                        "SELECT platform, COUNT(*) FROM device GROUP BY platform ORDER BY 2 DESC"
+                    ) { obj("name" to it.getString(1), "value" to it.getInt(2)) }),
+                    "taskStatus" to arr(Db.list(
+                        "SELECT status, COUNT(*) FROM task GROUP BY status ORDER BY 2 DESC"
+                    ) { obj("name" to it.getString(1), "value" to it.getInt(2)) })
+                )
+            )
+        }
+
+        // ---------------------------------------------------------- 用户
+        get("/users") {
+            call.requireAdmin() ?: return@get
+            val (page, size) = queryPage(call)
+            val keyword = call.q("keyword")
+            val status = call.q("status")
+            val where = StringBuilder(" WHERE 1=1")
+            val args = mutableListOf<Any?>()
+            if (keyword.isNotBlank()) {
+                where.append(" AND (u.phone LIKE ? OR u.nickname LIKE ?)")
+                args.add("%$keyword%"); args.add("%$keyword%")
+            }
+            if (status.isNotBlank()) { where.append(" AND u.status = ?"); args.add(status) }
+            val total = Db.count("SELECT COUNT(*) FROM app_user u$where", *args.toTypedArray())
+            val items = Db.list(
+                "SELECT u.id,u.phone,u.nickname,u.status,u.created_at,u.last_login_at," +
+                    " (SELECT COUNT(*) FROM device d WHERE d.user_id=u.id)," +
+                    " (SELECT COUNT(*) FROM task t WHERE t.user_id=u.id)" +
+                    " FROM app_user u$where ORDER BY u.created_at DESC LIMIT ? OFFSET ?",
+                *args.toTypedArray(), size, (page - 1) * size
+            ) {
+                obj(
+                    "id" to it.getString(1),
+                    "phone" to it.getString(2),
+                    "nickname" to it.getString(3),
+                    "status" to it.getString(4),
+                    "createdAt" to it.getLong(5),
+                    "lastLoginAt" to (it.getObject(6) as? Long),
+                    "deviceCount" to it.getInt(7),
+                    "taskCount" to it.getInt(8)
+                )
+            }
+            call.respond(paged(items, total, page, size))
+        }
+
+        get("/users/{id}") {
+            call.requireAdmin() ?: return@get
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少用户 ID")
+            val user = Db.one(
+                "SELECT id,phone,nickname,status,created_at,last_login_at FROM app_user WHERE id=?", id
+            ) {
+                obj(
+                    "id" to it.getString(1), "phone" to it.getString(2), "nickname" to it.getString(3),
+                    "status" to it.getString(4), "createdAt" to it.getLong(5), "lastLoginAt" to (it.getObject(6) as? Long)
+                )
+            } ?: return@get call.notFound("用户不存在")
+            val devices = Db.list(
+                "SELECT device_id,name,platform,app_version,status,last_seen FROM device WHERE user_id=? ORDER BY created_at DESC", id
+            ) {
+                obj(
+                    "deviceId" to it.getString(1), "name" to it.getString(2), "platform" to it.getString(3),
+                    "appVersion" to it.getString(4),
+                    "status" to GatewayHub.statusOf(it.getString(1)), "lastSeen" to (it.getObject(6) as? Long)
+                )
+            }
+            val tasks = Db.list(
+                "SELECT id,title,status,model,created_at,updated_at FROM task WHERE user_id=? ORDER BY updated_at DESC LIMIT 10", id
+            ) {
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "status" to it.getString(3),
+                    "model" to it.getString(4), "createdAt" to it.getLong(5), "updatedAt" to it.getLong(6)
+                )
+            }
+            call.respond(obj("user" to user, "devices" to arr(devices), "tasks" to arr(tasks)))
+        }
+
+        put("/users/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少用户 ID")
+            val body = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            body.str("nickname")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                Db.exec("UPDATE app_user SET nickname=? WHERE id=?", it, id)
+            }
+            body.str("status")?.takeIf { it in setOf("active", "disabled") }?.let {
+                Db.exec("UPDATE app_user SET status=? WHERE id=?", it, id)
+            }
+            call.ok("message" to "已更新")
+        }
+
+        // ---------------------------------------------------------- 智能体客户端
+        get("/devices") {
+            call.requireAdmin() ?: return@get
+            val (page, size) = queryPage(call)
+            val keyword = call.q("keyword")
+            val status = call.q("status")
+            val where = StringBuilder(" WHERE 1=1")
+            val args = mutableListOf<Any?>()
+            if (keyword.isNotBlank()) {
+                where.append(" AND (d.name LIKE ? OR d.device_id LIKE ? OR u.phone LIKE ?)")
+                repeat(3) { args.add("%$keyword%") }
+            }
+            val total = Db.count("SELECT COUNT(*) FROM device d LEFT JOIN app_user u ON u.id=d.user_id$where", *args.toTypedArray())
+            val rows = Db.list(
+                "SELECT d.id,d.device_id,d.name,d.platform,d.app_version,d.status,d.enabled,d.last_seen,d.created_at," +
+                    "u.phone,u.nickname FROM device d LEFT JOIN app_user u ON u.id=d.user_id$where" +
+                    " ORDER BY d.created_at DESC LIMIT ? OFFSET ?",
+                *args.toTypedArray(), size, (page - 1) * size
+            ) { rs ->
+                val devId = rs.getString(2)
+                val realStatus = if (GatewayHub.isOnline(devId)) "online" else "offline"
+                obj(
+                    "id" to rs.getString(1), "deviceId" to devId, "name" to rs.getString(3),
+                    "platform" to rs.getString(4), "appVersion" to rs.getString(5),
+                    "status" to realStatus, "enabled" to rs.getBoolean(7),
+                    "lastSeen" to (rs.getObject(8) as? Long), "lastOnlineAt" to (rs.getObject(8) as? Long), "createdAt" to rs.getLong(9),
+                    "userPhone" to rs.getString(10), "userNickname" to rs.getString(11)
+                )
+            }
+            val filtered = if (status.isBlank()) rows else rows.filter { it.str("status") == status }
+            call.respond(paged(filtered, if (status.isBlank()) total else filtered.size.toLong(), page, size))
+        }
+
+        put("/devices/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少设备 ID")
+            val body = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            body.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                Db.exec("UPDATE device SET name=? WHERE id=?", it, id)
+            }
+            body.bool("enabled")?.let { Db.exec("UPDATE device SET enabled=? WHERE id=?", it, id) }
+            call.ok("message" to "已更新")
+        }
+
+        delete("/devices/{id}") {
+            call.requireAdmin() ?: return@delete
+            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少设备 ID")
+            Db.exec("DELETE FROM device WHERE id=?", id)
+            call.ok("message" to "已删除")
+        }
+
+        // ---------------------------------------------------------- 任务
+        get("/tasks") {
+            call.requireAdmin() ?: return@get
+            val (page, size) = queryPage(call)
+            val keyword = call.q("keyword")
+            val status = call.q("status")
+            val where = StringBuilder(" WHERE 1=1")
+            val args = mutableListOf<Any?>()
+            if (keyword.isNotBlank()) {
+                where.append(" AND (t.title LIKE ? OR t.prompt LIKE ?)")
+                args.add("%$keyword%"); args.add("%$keyword%")
+            }
+            if (status.isNotBlank()) { where.append(" AND t.status=?"); args.add(status) }
+            val total = Db.count("SELECT COUNT(*) FROM task t$where", *args.toTypedArray())
+            val rows = Db.list(
+                "SELECT t.id,t.title,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.source," +
+                    "u.phone,u.nickname,d.name,t.device_id FROM task t" +
+                    " LEFT JOIN app_user u ON u.id=t.user_id LEFT JOIN device d ON d.device_id=t.device_id$where" +
+                    " ORDER BY t.updated_at DESC LIMIT ? OFFSET ?",
+                *args.toTypedArray(), size, (page - 1) * size
+            ) {
+                val arts = artifactsOf(it.getString(6))
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "status" to it.getString(3),
+                    "model" to it.getString(4), "pinned" to it.getBoolean(5),
+                    "artifacts" to arts,
+                    "artifactTags" to artifactTags(arts),
+                    "createdAt" to it.getLong(7), "updatedAt" to it.getLong(8), "source" to it.getString(9),
+                    "userPhone" to it.getString(10), "userNickname" to it.getString(11),
+                    "deviceName" to it.getString(12), "deviceId" to it.getString(13)
+                )
+            }
+            call.respond(paged(rows, total, page, size))
+        }
+
+        get("/tasks/{id}") {
+            call.requireAdmin() ?: return@get
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少任务 ID")
+            val task = Db.one(
+                "SELECT t.id,t.title,t.prompt,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.source," +
+                    "u.phone,u.nickname,d.name,t.device_id FROM task t" +
+                    " LEFT JOIN app_user u ON u.id=t.user_id LEFT JOIN device d ON d.device_id=t.device_id WHERE t.id=?",
+                id
+            ) {
+                val arts = artifactsOf(it.getString(7))
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "prompt" to it.getString(3),
+                    "status" to it.getString(4), "model" to it.getString(5), "pinned" to it.getBoolean(6),
+                    "artifacts" to arts, "artifactTags" to artifactTags(arts),
+                    "createdAt" to it.getLong(8), "updatedAt" to it.getLong(9), "source" to it.getString(10),
+                    "userPhone" to it.getString(11), "userNickname" to it.getString(12),
+                    "deviceName" to it.getString(13), "deviceId" to it.getString(14)
+                )
+            } ?: return@get call.notFound("任务不存在")
+            val messages = Db.list(
+                "SELECT id,role,content,created_at FROM message WHERE task_id=? ORDER BY created_at ASC", id
+            ) {
+                obj(
+                    "id" to it.getString(1), "role" to it.getString(2), "content" to it.getString(3),
+                    "createdAt" to it.getLong(4)
+                )
+            }
+            // 前端按扁平结构消费；保留 task 全字段并补充消息列表。
+            val flat = buildJsonObject {
+                task.forEach { (k, v) -> put(k, v) }
+                put("messages", arr(messages))
+            }
+            call.respond(flat)
+        }
+
+        post("/tasks/{id}/stop") {
+            call.requireAdmin() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val row = Db.one("SELECT user_id, device_id FROM task WHERE id=?", id) { it.getString(1) to it.getString(2) }
+                ?: return@post call.notFound("任务不存在")
+            val cmd = buildJsonObject {
+                put("type", "command")
+                put("command", buildJsonObject {
+                    put("action", "task.stop")
+                    put("taskId", id)
+                })
+            }
+            if (row.second != null) GatewayHub.enqueue(row.second!!, row.first, id, cmd)
+            Db.exec("UPDATE task SET status='Cancelled', updated_at=? WHERE id=?", Db.now(), id)
+            call.ok("message" to "停止指令已下发")
+        }
+
+        // ---------------------------------------------------------- 通知
+        get("/notifications") {
+            call.requireAdmin() ?: return@get
+            val (page, size) = queryPage(call)
+            val total = Db.count("SELECT COUNT(*) FROM notification")
+            val rows = Db.list(
+                "SELECT n.id,n.title,n.content,n.type,n.channel,n.status,n.created_at,u.phone,u.nickname" +
+                    " FROM notification n LEFT JOIN app_user u ON u.id=n.user_id ORDER BY n.created_at DESC LIMIT ? OFFSET ?",
+                size, (page - 1) * size
+            ) {
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "content" to it.getString(3),
+                    "type" to it.getString(4), "channel" to it.getString(5), "status" to it.getString(6),
+                    "createdAt" to it.getLong(7), "userPhone" to it.getString(8), "userNickname" to it.getString(9)
+                )
+            }
+            call.respond(paged(rows, total, page, size))
+        }
+
+        post("/notifications") {
+            call.requireAdmin() ?: return@post
+            val body = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val title = body.str("title")?.trim().orEmpty()
+            val content = body.str("content")?.trim().orEmpty()
+            if (title.isEmpty() || content.isEmpty()) return@post call.badRequest("标题与内容不能为空")
+            val scope = body.str("scope") ?: "all"
+            val userIds = when (scope) {
+                "specific" -> (body["userIds"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+                "online" -> Db.list(
+                    "SELECT DISTINCT user_id FROM device WHERE status='online'"
+                ) { it.getString(1) }
+                else -> Db.list("SELECT id FROM app_user WHERE status='active'") { it.getString(1) }
+            }
+            userIds.forEach { uid ->
+                Notifier.create(uid, title, content, "ops", "ops")
+            }
+            call.ok("message" to "已发送给 ${userIds.size} 位用户", "count" to userIds.size)
+        }
+
+        // ---------------------------------------------------------- 模型预设
+        get("/model-presets") {
+            call.requireAdmin() ?: return@get
+            val rows = Db.list(
+                "SELECT id,provider,name,base_url,default_model,api_key_mask,enabled,created_at FROM model_preset ORDER BY created_at ASC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "provider" to it.getString(2), "name" to it.getString(3),
+                    "baseUrl" to it.getString(4), "defaultModel" to it.getString(5),
+                    "apiKeyMask" to it.getString(6), "apiKey" to it.getString(6),
+                    "enabled" to it.getBoolean(7), "createdAt" to it.getLong(8)
+                )
+            }
+            call.respond(arr(rows))
+        }
+
+        post("/model-presets") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val provider = b.str("provider")?.trim().orEmpty()
+            if (provider.isEmpty()) return@post call.badRequest("提供商不能为空")
+            val apiKey = b.str("apiKey").orEmpty()
+            Db.exec(
+                "INSERT INTO model_preset(id,provider,name,base_url,default_model,api_key_mask,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                Db.uuid(), provider, b.str("name")?.trim().orEmpty().ifEmpty { provider },
+                b.str("baseUrl").orEmpty(), b.str("defaultModel").orEmpty(), maskSecret(apiKey),
+                b.bool("enabled") ?: true, Db.now()
+            )
+            call.ok("message" to "已创建")
+        }
+
+        put("/model-presets/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            b.str("provider")?.let { Db.exec("UPDATE model_preset SET provider=? WHERE id=?", it, id) }
+            b.str("name")?.let { Db.exec("UPDATE model_preset SET name=? WHERE id=?", it, id) }
+            b.str("baseUrl")?.let { Db.exec("UPDATE model_preset SET base_url=? WHERE id=?", it, id) }
+            b.str("defaultModel")?.let { Db.exec("UPDATE model_preset SET default_model=? WHERE id=?", it, id) }
+            b.str("apiKey")?.takeIf { it.isNotBlank() && it != "******" }?.let {
+                Db.exec("UPDATE model_preset SET api_key_mask=? WHERE id=?", maskSecret(it), id)
+            }
+            b.bool("enabled")?.let { Db.exec("UPDATE model_preset SET enabled=? WHERE id=?", it, id) }
+            call.ok("message" to "已更新")
+        }
+
+        delete("/model-presets/{id}") {
+            call.requireAdmin() ?: return@delete
+            call.parameters["id"]?.let { Db.exec("DELETE FROM model_preset WHERE id=?", it) }
+            call.ok("message" to "已删除")
+        }
+
+        // ---------------------------------------------------------- 外部 API 集成
+        get("/api-connectors") {
+            call.requireAdmin() ?: return@get
+            call.respond(arr(Db.list(
+                "SELECT id,name,base_url,auth_type,auth_mask,endpoints,enabled,created_at FROM api_connector ORDER BY created_at DESC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "name" to it.getString(2), "baseUrl" to it.getString(3),
+                    "authType" to it.getString(4), "authMask" to it.getString(5),
+                    "authConfig" to it.getString(5),
+                    "endpoints" to (it.getString(6) ?: "[]"), "enabled" to it.getBoolean(7),
+                    "createdAt" to it.getLong(8)
+                )
+            }))
+        }
+
+        post("/api-connectors") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val name = b.str("name")?.trim().orEmpty()
+            val baseUrl = b.str("baseUrl")?.trim().orEmpty()
+            if (name.isEmpty() || baseUrl.isEmpty()) return@post call.badRequest("名称与 Base URL 不能为空")
+            Db.exec(
+                "INSERT INTO api_connector(id,name,base_url,auth_type,auth_mask,endpoints,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                Db.uuid(), name, baseUrl, b.str("authType") ?: "none",
+                maskSecret(b.str("authConfig").orEmpty()),
+                endpointsText(b["endpoints"]), b.bool("enabled") ?: true, Db.now()
+            )
+            call.ok("message" to "已创建")
+        }
+
+        put("/api-connectors/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            b.str("name")?.let { Db.exec("UPDATE api_connector SET name=? WHERE id=?", it, id) }
+            b.str("baseUrl")?.let { Db.exec("UPDATE api_connector SET base_url=? WHERE id=?", it, id) }
+            b.str("authType")?.let { Db.exec("UPDATE api_connector SET auth_type=? WHERE id=?", it, id) }
+            b.str("authConfig")?.takeIf { it.isNotBlank() && it != "******" }?.let {
+                Db.exec("UPDATE api_connector SET auth_mask=? WHERE id=?", maskSecret(it), id)
+            }
+            b["endpoints"]?.let {
+                Db.exec("UPDATE api_connector SET endpoints=? WHERE id=?", endpointsText(it), id)
+            }
+            b.bool("enabled")?.let { Db.exec("UPDATE api_connector SET enabled=? WHERE id=?", it, id) }
+            call.ok("message" to "已更新")
+        }
+
+        delete("/api-connectors/{id}") {
+            call.requireAdmin() ?: return@delete
+            call.parameters["id"]?.let { Db.exec("DELETE FROM api_connector WHERE id=?", it) }
+            call.ok("message" to "已删除")
+        }
+
+        // ---------------------------------------------------------- 数据库集成
+        get("/db-templates") {
+            call.requireAdmin() ?: return@get
+            call.respond(arr(Db.list(
+                "SELECT id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at" +
+                    " FROM db_template ORDER BY created_at DESC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "name" to it.getString(2), "dbType" to it.getString(3),
+                    "host" to it.getString(4), "port" to (it.getObject(5) as? Int),
+                    "databaseName" to it.getString(6), "username" to it.getString(7),
+                    "readOnly" to it.getBoolean(8), "enabled" to it.getBoolean(9),
+                    "note" to it.getString(10), "createdAt" to it.getLong(11)
+                )
+            }))
+        }
+
+        post("/db-templates") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val name = b.str("name")?.trim().orEmpty()
+            val dbType = b.str("dbType")?.trim().orEmpty()
+            if (name.isEmpty() || dbType.isEmpty()) return@post call.badRequest("名称与数据库类型不能为空")
+            Db.exec(
+                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                Db.uuid(), name, dbType, b.str("host").orEmpty(), b.int("port") ?: defaultPort(dbType),
+                b.str("databaseName").orEmpty(), b.str("username").orEmpty(),
+                b.bool("readOnly") ?: true, b.bool("enabled") ?: true,
+                b.str("note").orEmpty(), Db.now()
+            )
+            call.ok("message" to "已创建")
+        }
+
+        put("/db-templates/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            b.str("name")?.let { Db.exec("UPDATE db_template SET name=? WHERE id=?", it, id) }
+            b.str("dbType")?.let { Db.exec("UPDATE db_template SET db_type=? WHERE id=?", it, id) }
+            b.str("host")?.let { Db.exec("UPDATE db_template SET host=? WHERE id=?", it, id) }
+            b.int("port")?.let { Db.exec("UPDATE db_template SET port=? WHERE id=?", it, id) }
+            b.str("databaseName")?.let { Db.exec("UPDATE db_template SET database_name=? WHERE id=?", it, id) }
+            b.str("username")?.let { Db.exec("UPDATE db_template SET username=? WHERE id=?", it, id) }
+            b.bool("readOnly")?.let { Db.exec("UPDATE db_template SET read_only=? WHERE id=?", it, id) }
+            b.bool("enabled")?.let { Db.exec("UPDATE db_template SET enabled=? WHERE id=?", it, id) }
+            b.str("note")?.let { Db.exec("UPDATE db_template SET note=? WHERE id=?", it, id) }
+            call.ok("message" to "已更新")
+        }
+
+        delete("/db-templates/{id}") {
+            call.requireAdmin() ?: return@delete
+            call.parameters["id"]?.let { Db.exec("DELETE FROM db_template WHERE id=?", it) }
+            call.ok("message" to "已删除")
+        }
+
+        get("/db-audits") {
+            call.requireAdmin() ?: return@get
+            val (page, size) = queryPage(call)
+            val total = Db.count("SELECT COUNT(*) FROM db_audit")
+            val rows = Db.list(
+                "SELECT a.id,a.connection_name,a.action,a.sql_digest,a.duration_ms,a.status,a.row_count,a.created_at," +
+                    "u.phone,a.device_id FROM db_audit a LEFT JOIN app_user u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT ? OFFSET ?",
+                size, (page - 1) * size
+            ) {
+                obj(
+                    "id" to it.getString(1), "connectionName" to it.getString(2), "templateName" to it.getString(2),
+                    "action" to it.getString(3), "sqlDigest" to it.getString(4), "sqlSummary" to it.getString(4),
+                    "durationMs" to (it.getObject(5) as? Long), "status" to it.getString(6), "result" to it.getString(6),
+                    "rowCount" to (it.getObject(7) as? Int), "createdAt" to it.getLong(8),
+                    "userPhone" to it.getString(9), "operator" to it.getString(9), "deviceId" to it.getString(10)
+                )
+            }
+            call.respond(paged(rows, total, page, size))
+        }
+
+        // ---------------------------------------------------------- 系统设置
+        get("/settings") {
+            call.requireAdmin() ?: return@get
+            val secretKeys = setOf(
+                "aliyunSmsKeySecret", "wechat.miniProgramSecret", "wechat.serviceAppSecret",
+                "aliyunSmsKeyId", "wechat.serviceToken"
+            )
+            val all = Db.list("SELECT setting_key, setting_value FROM system_setting") { it.getString(1) to it.getString(2) }
+                .toMap()
+            val out = buildJsonObject {
+                all.forEach { (k, v) ->
+                    put(k, if (k in secretKeys && v.isNotBlank()) maskSecret(v) else v)
+                }
+            }
+            call.respond(out)
+        }
+
+        put("/settings") {
+            call.requireAdmin() ?: return@put
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            val whitelist = setOf(
+                "siteName", "gatewayBaseUrl", "smsProvider", "noticeText",
+                "aliyunSmsKeyId", "aliyunSmsKeySecret", "aliyunSmsSignName", "aliyunSmsTemplateCode",
+                "wechat.miniProgramAppId", "wechat.miniProgramSecret",
+                "wechat.serviceAppId", "wechat.serviceAppSecret", "wechat.serviceToken",
+                "wechat.templateTaskDone", "wechat.templateApproval", "wechat.templateFailed"
+            )
+            var n = 0
+            b.forEach { (k, v) ->
+                if (k in whitelist) {
+                    val text = v.jsonPrimitive.contentOrNull ?: return@forEach
+                    if (text != "******") {
+                        Db.putSetting(k, text)
+                        n++
+                    }
+                }
+            }
+            call.ok("message" to "已保存 $n 项设置")
+        }
+
+        get("/settings/wechat") {
+            call.requireAdmin() ?: return@get
+            call.respond(
+                obj(
+                    "miniProgramAppId" to Db.setting("wechat.miniProgramAppId"),
+                    "miniProgramSecret" to maskSecret(Db.setting("wechat.miniProgramSecret")),
+                    "serviceAppId" to Db.setting("wechat.serviceAppId"),
+                    "serviceAppSecret" to maskSecret(Db.setting("wechat.serviceAppSecret")),
+                    "serviceToken" to Db.setting("wechat.serviceToken"),
+                    "templateTaskDone" to Db.setting("wechat.templateTaskDone"),
+                    "templateApproval" to Db.setting("wechat.templateApproval"),
+                    "templateFailed" to Db.setting("wechat.templateFailed")
+                )
+            )
+        }
+
+        put("/settings/wechat") {
+            call.requireAdmin() ?: return@put
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            val map = mapOf(
+                "miniProgramAppId" to "wechat.miniProgramAppId",
+                "miniProgramSecret" to "wechat.miniProgramSecret",
+                "serviceAppId" to "wechat.serviceAppId",
+                "serviceAppSecret" to "wechat.serviceAppSecret",
+                "serviceToken" to "wechat.serviceToken",
+                "templateTaskDone" to "wechat.templateTaskDone",
+                "templateApproval" to "wechat.templateApproval",
+                "templateFailed" to "wechat.templateFailed"
+            )
+            map.forEach { (field, key) ->
+                b.str(field)?.takeIf { it != "******" }?.let { Db.putSetting(key, it) }
+            }
+            call.ok("message" to "微信配置已保存")
+        }
+
+        post("/wechat/push-test") {
+            call.requireAdmin() ?: return@post
+            val configured = Db.setting("wechat.serviceAppId").isNotBlank() &&
+                Db.setting("wechat.serviceAppSecret").isNotBlank()
+            call.respond(
+                obj(
+                    "configured" to configured,
+                    "message" to if (configured) "服务号已配置，事件发生时将自动推送模板消息"
+                    else "未配置服务号 AppID/Secret，当前推送将静默跳过（开发模式）"
+                )
+            )
+        }
+    }
+}
+
+private fun artifactTags(arts: JsonArray): List<String> {
+    if (arts.isEmpty()) return emptyList()
+    val counts = arts.groupingBy { (it as? JsonObject)?.str("type") ?: "File" }.eachCount()
+    return counts.map { (type, n) ->
+        val label = when (type) {
+            "OfficeDocument" -> "文档"
+            "Report" -> "报告"
+            "Dataset" -> "数据集"
+            "Image" -> "图片"
+            "Code" -> "代码"
+            else -> "文件"
+        }
+        "$n 个$label"
+    }
+}
+
+private fun endpointsText(el: JsonElement?): String = when (el) {
+    null -> "[]"
+    is JsonArray -> el.toString()
+    is JsonPrimitive -> el.content
+    else -> el.toString()
+}
+
+private fun defaultPort(dbType: String): Int = when (dbType) {
+    "postgresql" -> 5432
+    "mysql" -> 3306
+    "sqlserver" -> 1433
+    "oracle" -> 1521
+    else -> 0
+}

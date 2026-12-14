@@ -1,0 +1,32 @@
+.page { min-height: 100vh; background: #F5F5F5; padding-bottom: 24rpx; }
+.section-title {
+  font-size: 26rpx;
+  color: #888888;
+  padding: 28rpx 32rpx 12rpx;
+}
+.card {
+  background: #FFFFFF;
+  margin: 0 24rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 28rpx;
+  gap: 24rpx;
+}
+.row-left { flex: 1; min-width: 0; }
+.row-title { font-size: 30rpx; color: #191919; margin-bottom: 8rpx; }
+.row-desc { font-size: 24rpx; color: #888888; line-height: 1.6; }
+.divider { height: 1rpx; background: #F0F0F0; margin: 0 28rpx; }
+
+.save-wrap { padding: 40rpx 32rpx; }
+.save-btn {
+  background: #07C160; color: #FFFFFF; border: none; border-radius: 14rpx;
+  font-size: 32rpx; padding: 20rpx 0; line-height: 1.5;
+}
+.save-btn::after { border: none; }
+.save-btn[disabled] { background: #A8DBBF; color: #fff; }
+.save-tip { margin-top: 20rpx; font-size: 24rpx; color: #999; text-align: center; line-height: 1.6; }

@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "我的智能体客户端",
+  "enablePullDownRefresh": true,
+  "backgroundTextStyle": "dark",
+  "usingComponents": {
+    "status-badge": "/components/status-badge/status-badge"
+  }
+}

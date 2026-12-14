@@ -1,0 +1,301 @@
+/* HeTi admin design tokens (from contracts/design-tokens.md) */
+:root {
+  --brand-primary: #07C160;
+  --brand-primary-hover: #06AD56;
+  --brand-primary-pressed: #059B4D;
+  --brand-primary-soft: rgba(7, 193, 96, 0.10);
+  --brand-on-primary: #FFFFFF;
+
+  --bg-app: #F5F5F5;
+  --bg-sidebar: #EDEDED;
+  --bg-card: #FFFFFF;
+  --bg-input: #FFFFFF;
+
+  --text-primary: #191919;
+  --text-secondary: #888888;
+  --text-tertiary: #B2B2B2;
+
+  --border-default: #E5E5E5;
+  --border-strong: #D4D4D4;
+
+  --status-running: #07C160;
+  --status-waiting: #FF9F0A;
+  --status-completed: #8E8E93;
+  --status-failed: #FA5151;
+  --status-cancelled: #B2B2B2;
+  --status-pending: #576B95;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+
+  --font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans Mono CJK SC", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --layout-sidebar-width: 220px;
+  --layout-header-height: 56px;
+
+  /* Element Plus theme override */
+  --el-color-primary: #07C160;
+  --el-color-primary-light-3: #4dd48f;
+  --el-color-primary-light-5: #83e0b0;
+  --el-color-primary-light-7: #b4eccd;
+  --el-color-primary-light-8: #cdf3de;
+  --el-color-primary-light-9: #e6f9ef;
+  --el-color-primary-dark-2: #059B4D;
+  --el-border-radius-base: 6px;
+  --el-font-family: var(--font-family);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-family);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: var(--bg-app);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: var(--brand-primary);
+  text-decoration: none;
+}
+
+.page-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 20px;
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 4px 0;
+}
+
+.page-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 0 0 20px 0;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.status-dot.online { background: var(--status-running); box-shadow: 0 0 0 3px rgba(7,193,96,.15); }
+.status-dot.offline { background: #C0C4CC; }
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.muted { color: var(--text-secondary); }
+
+.el-card {
+  border-radius: var(--radius-md) !important;
+}
+
+.el-table {
+  --el-table-border-color: var(--border-default);
+  --el-table-header-bg-color: #FAFAFA;
+  font-size: 13px;
+}
+
+.el-dialog {
+  border-radius: 14px !important;
+}
+
+.el-button--primary {
+  --el-button-bg-color: var(--brand-primary);
+  --el-button-border-color: var(--brand-primary);
+  --el-button-hover-bg-color: var(--brand-primary-hover);
+  --el-button-hover-border-color: var(--brand-primary-hover);
+  --el-button-active-bg-color: var(--brand-primary-pressed);
+  --el-button-active-border-color: var(--brand-primary-pressed);
+}
+
+.el-menu {
+  border-right: none !important;
+}
+
+.empty-block {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+/* ---------- 卡片式数据列表（智能体运营管理后台） ---------- */
+.entity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  margin-top: 4px;
+  min-height: 120px;
+}
+.entity-grid.entity-grid-wide {
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+}
+.entity-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+  min-width: 0;
+}
+.entity-card:hover {
+  border-color: rgba(7, 193, 96, 0.45);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+}
+.entity-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.entity-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.entity-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+.entity-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.entity-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.entity-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+}
+.entity-field {
+  min-width: 0;
+}
+.entity-field.full {
+  grid-column: 1 / -1;
+}
+.entity-field .k {
+  display: block;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-bottom: 1px;
+}
+.entity-field .v {
+  display: block;
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entity-field .v.wrap {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.55;
+}
+.entity-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-default);
+}
+.entity-actions .left {
+  margin-right: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.entity-card .el-button + .el-button {
+  margin-left: 6px;
+}
+.entity-card .status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: #c0c4cc;
+}
+.entity-card .status-dot.online {
+  background: var(--brand-primary);
+}
+.entity-card .status-dot.offline {
+  background: #c0c4cc;
+}

@@ -1,0 +1,75 @@
+const TOKEN_KEY = 'heti_token';
+const REFRESH_KEY = 'heti_refresh_token';
+const USER_KEY = 'heti_user';
+
+function getToken() {
+  return wx.getStorageSync(TOKEN_KEY) || '';
+}
+
+function setToken(token) {
+  wx.setStorageSync(TOKEN_KEY, token || '');
+}
+
+function getRefreshToken() {
+  return wx.getStorageSync(REFRESH_KEY) || '';
+}
+
+function setRefreshToken(token) {
+  wx.setStorageSync(REFRESH_KEY, token || '');
+}
+
+function getUser() {
+  return wx.getStorageSync(USER_KEY) || null;
+}
+
+function setUser(user) {
+  if (user) {
+    wx.setStorageSync(USER_KEY, user);
+  } else {
+    wx.removeStorageSync(USER_KEY);
+  }
+}
+
+function setSession(result) {
+  if (!result) return;
+  if (result.token) setToken(result.token);
+  if (result.refreshToken) setRefreshToken(result.refreshToken);
+  if (result.user) setUser(result.user);
+}
+
+function clearSession() {
+  wx.removeStorageSync(TOKEN_KEY);
+  wx.removeStorageSync(REFRESH_KEY);
+  wx.removeStorageSync(USER_KEY);
+}
+
+function isLoggedIn() {
+  return !!getToken();
+}
+
+function requireLogin() {
+  if (!isLoggedIn()) {
+    wx.redirectTo({ url: '/pages/login/login' });
+    return false;
+  }
+  return true;
+}
+
+function maskPhone(phone) {
+  if (!phone || phone.length < 7) return phone || '';
+  return phone.slice(0, 3) + '****' + phone.slice(-4);
+}
+
+module.exports = {
+  getToken,
+  setToken,
+  getRefreshToken,
+  setRefreshToken,
+  getUser,
+  setUser,
+  setSession,
+  clearSession,
+  isLoggedIn,
+  requireLogin,
+  maskPhone
+};
