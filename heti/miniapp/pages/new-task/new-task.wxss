@@ -1,19 +1,19 @@
 .page {
   min-height: 100vh;
   background: #F5F5F5;
-  padding-bottom: 40rpx;
+  padding-bottom: 30rpx
 }
 .form-card {
   background: #FFFFFF;
-  margin: 24rpx;
+  margin: 18rpx
   border-radius: 20rpx;
-  padding: 8rpx 28rpx 28rpx;
+  padding: 6rpx 22rpx 22rpx
 }
-.field { margin-top: 28rpx; }
+.field { margin-top: 22rpx }
 .label {
   font-size: 28rpx;
   color: #191919;
-  margin-bottom: 14rpx;
+  margin-bottom: 10rpx
   font-weight: 500;
 }
 .req { color: #FA5151; }
@@ -23,7 +23,7 @@
   background: #F7F7F7;
   border: 1rpx solid #ECECEC;
   border-radius: 12rpx;
-  padding: 20rpx;
+  padding: 16rpx
   font-size: 30rpx;
   line-height: 1.7;
   box-sizing: border-box;
@@ -34,12 +34,12 @@
   background: #F7F7F7;
   border: 1rpx solid #ECECEC;
   border-radius: 12rpx;
-  padding: 0 20rpx;
+  padding: 0 16rpx
   font-size: 30rpx;
   box-sizing: border-box;
 }
 .field-hint {
-  margin-top: 10rpx;
+  margin-top: 8rpx
   font-size: 22rpx;
   color: #B2B2B2;
   text-align: right;
@@ -49,7 +49,7 @@
   background: #F7F7F7;
   border: 1rpx solid #ECECEC;
   border-radius: 12rpx;
-  padding: 20rpx;
+  padding: 16rpx
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -60,13 +60,13 @@
   color: #191919;
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 8rpx
   flex: 1;
   overflow: hidden;
 }
 .picker-value.placeholder { color: #B2B2B2; }
-.picker-sub { font-size: 24rpx; color: #888888; margin-left: 8rpx; }
-.picker-arrow { color: #B2B2B2; font-size: 36rpx; margin-left: 16rpx; }
+.picker-sub { font-size: 24rpx; color: #888888; margin-left: 6rpx }
+.picker-arrow { color: #B2B2B2; font-size: 36rpx; margin-left: 12rpx }
 .status-dot {
   width: 14rpx; height: 14rpx; border-radius: 50%; flex-shrink: 0;
 }
@@ -74,7 +74,7 @@
 .status-dot.offline { background: #C8C8C8; }
 
 .submit-wrap {
-  padding: 24rpx 32rpx;
+  padding: 18rpx 24rpx
 }
 .submit-btn {
   background: #07C160;
@@ -83,13 +83,13 @@
   border-radius: 14rpx;
   font-size: 32rpx;
   font-weight: 500;
-  padding: 22rpx 0;
+  padding: 16rpx 0
   line-height: 1.5;
 }
 .submit-btn::after { border: none; }
 .submit-btn[disabled] { background: #A8DBBF; color: #FFFFFF; }
 .submit-tip {
-  margin-top: 20rpx;
+  margin-top: 16rpx
   font-size: 24rpx;
   color: #999999;
   text-align: center;
@@ -114,30 +114,30 @@
   max-height: 70vh;
   display: flex;
   flex-direction: column;
-  padding-bottom: constant(safe-area-inset-bottom);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: constant(safe-area-inset-bottom)
+  padding-bottom: env(safe-area-inset-bottom)
 }
 .picker-panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 28rpx 32rpx;
+  padding: 22rpx 24rpx
   border-bottom: 1rpx solid #F0F0F0;
 }
 .picker-panel-title { font-size: 32rpx; font-weight: 600; color: #191919; }
-.picker-panel-close { font-size: 28rpx; color: #07C160; padding: 8rpx; }
+.picker-panel-close { font-size: 28rpx; color: #07C160; padding: 6rpx }
 .picker-list { max-height: 56vh; }
-.picker-empty { padding: 60rpx 32rpx; text-align: center; color: #999; font-size: 28rpx; }
+.picker-empty { padding: 46rpx 24rpx text-align: center; color: #999; font-size: 28rpx; }
 .picker-item {
-  padding: 24rpx 32rpx;
+  padding: 18rpx 24rpx
   display: flex;
   align-items: center;
   justify-content: space-between;
   border-bottom: 1rpx solid #F7F7F7;
 }
 .picker-item.selected { background: rgba(7,193,96,0.04); }
-.picker-item-left { display: flex; align-items: center; gap: 16rpx; flex: 1; }
+.picker-item-left { display: flex; align-items: center; gap: 12rpx flex: 1; }
 .picker-item-main { flex: 1; }
 .picker-item-name { font-size: 30rpx; color: #191919; }
-.picker-item-sub { font-size: 24rpx; color: #888; margin-top: 6rpx; }
-.check-mark { color: #07C160; font-size: 34rpx; font-weight: 600; margin-left: 16rpx; }
+.picker-item-sub { font-size: 24rpx; color: #888; margin-top: 4rpx }
+.check-mark { color: #07C160; font-size: 34rpx; font-weight: 600; margin-left: 12rpx }

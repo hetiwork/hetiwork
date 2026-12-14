@@ -14,6 +14,12 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -259,7 +265,20 @@ fun Route.adminRoutes() {
                 where.append(" AND (t.title LIKE ? OR t.prompt LIKE ?)")
                 args.add("%$keyword%"); args.add("%$keyword%")
             }
-            if (status.isNotBlank()) { where.append(" AND t.status=?"); args.add(status) }
+            if (status.isNotBlank()) {
+                where.append(" AND LOWER(t.status)=LOWER(?)")
+                args.add(
+                    when (status.trim().lowercase()) {
+                        "pending" -> "Pending"
+                        "running" -> "Running"
+                        "waiting", "waitingapproval", "waiting_approval" -> "WaitingApproval"
+                        "completed" -> "Completed"
+                        "failed" -> "Failed"
+                        "cancelled", "canceled", "stopped" -> "Cancelled"
+                        else -> status.trim()
+                    }
+                )
+            }
             val total = Db.count("SELECT COUNT(*) FROM task t$where", *args.toTypedArray())
             val rows = Db.list(
                 "SELECT t.id,t.title,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.source," +
@@ -629,6 +648,163 @@ fun Route.adminRoutes() {
             call.ok("message" to "微信配置已保存")
         }
 
+        // ---------------------------------------------------------- 数据库模板在线预览（密码仅本次请求使用，不落库）
+        post("/db-templates/{id}/preview") {
+            call.requireAdmin() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少模板 ID")
+            val row = Db.one(
+                "SELECT name, db_type, host, port, database_name, username, read_only FROM db_template WHERE id=?",
+                id
+            ) {
+                listOf(it.getString(1), it.getString(2), it.getString(3) ?: "", (it.getObject(4) as? Int)?.toString() ?: "5432", it.getString(5) ?: "", it.getString(6) ?: "", if (it.getBoolean(7)) "readonly" else "writable")
+            } ?: return@post call.notFound("模板不存在")
+            val b = call.bodyJson() ?: obj()
+            val dbType = row[1].lowercase()
+            val password = b.str("password").orEmpty()
+            val rawSql = b.str("sql")?.trim().orEmpty()
+            if (dbType != "postgresql") {
+                return@post call.respond(obj("success" to false, "error" to "管理后台在线预览当前支持 PostgreSQL 模板；${row[1]} 请在客户端“数据库连接”中测试与查询"))
+            }
+            if (password.isBlank()) return@post call.badRequest("请输入数据库密码（仅本次使用，不会保存）")
+            val start = System.currentTimeMillis()
+            try {
+                Class.forName("org.postgresql.Driver")
+                java.sql.DriverManager.setLoginTimeout(8)
+                val url = "jdbc:postgresql://${row[2]}:${row[3]}/${row[4]}"
+                java.sql.DriverManager.getConnection(url, row[5], password).use { c ->
+                    c.isReadOnly = true
+                    if (rawSql.isBlank()) {
+                        val tables = mutableListOf<JsonObject>()
+                        c.prepareStatement(
+                            "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY table_schema, table_name LIMIT 200"
+                        ).use { ps ->
+                            ps.executeQuery().use { rs ->
+                                while (rs.next()) tables += obj("schema" to rs.getString(1), "name" to rs.getString(2))
+                            }
+                        }
+                        return@post call.respond(obj(
+                            "success" to true, "tables" to arr(tables), "columns" to arr(emptyList<String>()),
+                            "rows" to arr(emptyList<List<String?>>()), "rowCount" to 0,
+                            "elapsedMs" to (System.currentTimeMillis() - start), "message" to "已读取 ${tables.size} 张表"
+                        ))
+                    }
+                    val sql = rawSql.trimEnd().trimEnd(';')
+                    if (sql.length > 10_000) return@post call.badRequest("SQL 超过长度限制（10000 字符）")
+                    if (sql.contains(';')) return@post call.badRequest("禁止多语句拼接")
+                    val head = sql.trimStart().take(12).uppercase()
+                    if (!listOf("SELECT", "WITH", "EXPLAIN", "TABLE").any { head.startsWith(it) }) {
+                        return@post call.badRequest("在线预览仅允许只读查询（SELECT / WITH / EXPLAIN）")
+                    }
+                    val columns = mutableListOf<String>()
+                    val rows = mutableListOf<JsonArray>()
+                    c.createStatement().use { st ->
+                        st.maxRows = 100
+                        st.queryTimeout = 15
+                        st.executeQuery(sql).use { rs ->
+                            val meta = rs.metaData
+                            for (i in 1..meta.columnCount) columns += meta.getColumnLabel(i)
+                            while (rs.next()) {
+                                rows += JsonArray((1..meta.columnCount).map { i -> JsonPrimitive(rs.getString(i)) })
+                            }
+                        }
+                    }
+                    call.respond(obj(
+                        "success" to true, "columns" to arr(columns), "rows" to arr(rows),
+                        "rowCount" to rows.size, "elapsedMs" to (System.currentTimeMillis() - start)
+                    ))
+                }
+            } catch (e: java.sql.SQLException) {
+                call.respond(obj("success" to false, "error" to (e.message ?: "数据库连接失败"), "elapsedMs" to (System.currentTimeMillis() - start)))
+            }
+        }
+
+        // ---------------------------------------------------------- 外部 API 在线测试
+        post("/api-connectors/test") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val baseUrl = b.str("baseUrl")?.trim().orEmpty()
+            if (baseUrl.isEmpty()) return@post call.badRequest("Base URL 不能为空")
+            val path = b.str("path")?.trim().orEmpty().ifEmpty { "/" }
+            val method = (b.str("method") ?: "GET").uppercase()
+            val authType = b.str("authType") ?: "none"
+            val authConfig = b.str("authConfig").orEmpty()
+            val url = baseUrl.trimEnd('/') + "/" + path.trimStart('/')
+            val start = System.currentTimeMillis()
+            try {
+                val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build()
+                val builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(12))
+                when (authType) {
+                    "bearer", "oauth2" -> if (authConfig.isNotBlank()) {
+                        builder.header("Authorization", "Bearer " + extractSecret(authConfig, listOf("token", "accessToken", "access_token", "value")))
+                    }
+                    "apiKey" -> if (authConfig.isNotBlank()) {
+                        val headerName = extractJsonField(authConfig, "header")?.ifBlank { null } ?: "X-API-Key"
+                        builder.header(headerName, extractSecret(authConfig, listOf("value", "key", "apiKey", "api_key")))
+                    }
+                    "basic" -> if (authConfig.isNotBlank()) {
+                        val raw = if (authConfig.trim().startsWith("{")) {
+                            val u = extractJsonField(authConfig, "username") ?: ""
+                            val p = extractJsonField(authConfig, "password") ?: ""
+                            "$u:$p"
+                        } else authConfig.trim()
+                        val token = java.util.Base64.getEncoder().encodeToString(raw.toByteArray())
+                        builder.header("Authorization", "Basic " + token)
+                    }
+                }
+                if (method in setOf("POST", "PUT", "PATCH")) {
+                    val body = b.str("body") ?: "{}"
+                    builder.header("Content-Type", "application/json")
+                    builder.method(method, HttpRequest.BodyPublishers.ofString(body))
+                } else {
+                    builder.method(method, HttpRequest.BodyPublishers.noBody())
+                }
+                val res = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+                val elapsed = System.currentTimeMillis() - start
+                call.respond(
+                    obj(
+                        "success" to (res.statusCode() in 200..399),
+                        "status" to res.statusCode(),
+                        "elapsedMs" to elapsed,
+                        "bodyPreview" to res.body().take(800),
+                        "url" to url
+                    )
+                )
+            } catch (e: Exception) {
+                call.respond(
+                    obj(
+                        "success" to false,
+                        "status" to 0,
+                        "elapsedMs" to (System.currentTimeMillis() - start),
+                        "bodyPreview" to "",
+                        "error" to (e.message ?: "请求失败"),
+                        "url" to url
+                    )
+                )
+            }
+        }
+
+        // ---------------------------------------------------------- 数据库模板推送到用户
+        post("/db-templates/{id}/push") {
+            call.requireAdmin() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少模板 ID")
+            val tpl = Db.one("SELECT name, db_type, host, port, database_name, read_only FROM db_template WHERE id=?", id) {
+                listOf(it.getString(1), it.getString(2), it.getString(3) ?: "", (it.getObject(4) as? Int)?.toString() ?: "", it.getString(5) ?: "", if (it.getBoolean(6)) "只读" else "可写")
+            } ?: return@post call.notFound("模板不存在")
+            val b = call.bodyJson() ?: obj()
+            val raw = b.str("phones")?.trim().orEmpty()
+            val phones = raw.split(',', '，', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+            val userIds = if (phones.isEmpty()) {
+                Db.list("SELECT id FROM app_user WHERE status='active'") { it.getString(1) }
+            } else {
+                phones.mapNotNull { phone -> Db.one("SELECT id FROM app_user WHERE phone=?", phone) { it.getString(1) } }
+            }
+            if (userIds.isEmpty()) return@post call.badRequest("未找到匹配用户")
+            val title = "数据库连接模板：${tpl[0]}"
+            val content = "${tpl[1]} · ${tpl[2]}:${tpl[3]}/${tpl[4]} · ${tpl[5]}。请在客户端“设置 → 数据库连接”中填入密码后使用。"
+            userIds.forEach { uid -> Notifier.create(uid, title, content, "ops", "ops") }
+            call.ok("message" to "已推送给 ${userIds.size} 位用户", "count" to userIds.size)
+        }
+
         post("/wechat/push-test") {
             call.requireAdmin() ?: return@post
             val configured = Db.setting("wechat.serviceAppId").isNotBlank() &&
@@ -673,4 +849,25 @@ private fun defaultPort(dbType: String): Int = when (dbType) {
     "sqlserver" -> 1433
     "oracle" -> 1521
     else -> 0
+}
+
+private fun extractSecret(raw: String, keys: List<String>): String {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("{")) return trimmed
+    return try {
+        val o = J.parseToJsonElement(trimmed).jsonObject
+        keys.firstNotNullOfOrNull { k -> o[k]?.jsonPrimitive?.contentOrNull } ?: trimmed
+    } catch (_: Exception) {
+        trimmed
+    }
+}
+
+private fun extractJsonField(raw: String, key: String): String? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("{")) return null
+    return try {
+        J.parseToJsonElement(trimmed).jsonObject[key]?.jsonPrimitive?.contentOrNull
+    } catch (_: Exception) {
+        null
+    }
 }

@@ -49,6 +49,8 @@
             </div>
           </div>
           <div class="entity-actions">
+            <el-button link type="success" :icon="View" @click="openPreview(row)">在线预览</el-button>
+            <el-button link type="success" :icon="Promotion" @click="openPush(row)">推送模板</el-button>
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
           </div>
@@ -164,13 +166,71 @@
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="pushVisible" title="推送数据库连接模板" width="520px" :close-on-click-modal="false">
+      <el-form label-width="96px" size="small">
+        <el-form-item label="模板">
+          <span class="push-target">{{ pushRow?.name }} · {{ pushRow ? formatConn(pushRow) : '' }}</span>
+        </el-form-item>
+        <el-form-item label="目标用户">
+          <el-input
+            v-model="pushPhones"
+            type="textarea"
+            :rows="3"
+            placeholder="填写手机号，多个用逗号分隔；留空表示推送给全部启用用户"
+          />
+          <div class="field-hint">仅推送连接模板元信息（不含密码），用户需在客户端手动填入密码。</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="pushVisible = false">取消</el-button>
+        <el-button type="primary" :loading="pushing" :icon="Promotion" @click="runPush">确认推送</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="previewVisible" title="数据库模板在线预览" width="760px" :close-on-click-modal="false">
+      <el-form label-width="96px" size="small">
+        <el-form-item label="连接模板">
+          <span class="push-target">{{ previewRow?.name }} · {{ previewRow ? formatConn(previewRow) : '' }}</span>
+        </el-form-item>
+        <el-form-item label="数据库密码">
+          <el-input v-model="previewPassword" type="password" show-password placeholder="仅本次请求使用，不保存、不进入日志" />
+        </el-form-item>
+        <el-form-item label="只读 SQL">
+          <el-input v-model="previewSql" type="textarea" :rows="2" class="mono-input" placeholder="留空点击“读取表列表”；或输入 SELECT ... LIMIT 50" />
+        </el-form-item>
+      </el-form>
+      <div class="preview-actions">
+        <el-button size="small" :loading="previewLoading" @click="runPreview('')">读取表列表</el-button>
+        <el-button size="small" type="primary" :loading="previewLoading" @click="runPreview(previewSql)">执行只读查询</el-button>
+        <span v-if="previewResult?.success" class="preview-meta">耗时 {{ previewResult.elapsedMs }} ms{{ previewResult.message ? ' · ' + previewResult.message : '' }}</span>
+      </div>
+      <div v-if="previewResult && !previewResult.success" class="preview-error">{{ previewResult.error || '预览失败' }}</div>
+      <div v-if="previewResult?.tables?.length" class="preview-tables">
+        <span class="muted">表（点击填入查询）：</span>
+        <el-tag
+          v-for="t in previewResult.tables"
+          :key="t.schema + '.' + t.name"
+          size="small"
+          class="table-tag"
+          @click="previewSql = 'SELECT * FROM ' + t.schema + '.' + t.name + ' LIMIT 50'"
+        >{{ t.schema }}.{{ t.name }}</el-tag>
+      </div>
+      <el-table v-if="previewResult?.columns?.length" :data="previewRows" size="small" border max-height="260" style="width: 100%; margin-top: 8px">
+        <el-table-column v-for="c in previewResult.columns" :key="c" :prop="c" :label="c" min-width="120" show-overflow-tooltip />
+      </el-table>
+      <div v-if="previewResult?.columns?.length" class="preview-meta">返回 {{ previewResult.rowCount }} 行（最多预览 100 行）</div>
+      <template #footer>
+        <el-button @click="previewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Plus, Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh, Promotion, View } from '@element-plus/icons-vue'
 import { dbTemplatesApi } from '@/api'
 import type { DbAudit, DbTemplate } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
@@ -377,6 +437,80 @@ onMounted(() => {
   loadTemplates()
   loadAudits()
 })
+
+const pushVisible = ref(false)
+const pushing = ref(false)
+const pushRow = ref<DbTemplate | null>(null)
+const pushPhones = ref('')
+
+function openPush(row: DbTemplate) {
+  pushRow.value = row
+  pushPhones.value = ''
+  pushVisible.value = true
+}
+
+async function runPush() {
+  if (!pushRow.value?.id) return
+  pushing.value = true
+  try {
+    const res = await dbTemplatesApi.push(pushRow.value.id, pushPhones.value.trim())
+    ElMessage.success(res?.message || '推送成功')
+    pushVisible.value = false
+  } finally {
+    pushing.value = false
+  }
+}
+
+const previewVisible = ref(false)
+const previewLoading = ref(false)
+const previewRow = ref<DbTemplate | null>(null)
+const previewPassword = ref('')
+const previewSql = ref('')
+const previewResult = ref<{
+  success: boolean
+  columns?: string[]
+  rows?: (string | null)[][]
+  tables?: { schema: string; name: string }[]
+  rowCount?: number
+  elapsedMs?: number
+  message?: string
+  error?: string
+} | null>(null)
+
+const previewRows = computed<Record<string, string | null>[]>(() => {
+  const cols = previewResult.value?.columns || []
+  const rows = previewResult.value?.rows || []
+  return rows.map((r) => {
+    const o: Record<string, string | null> = {}
+    cols.forEach((c, i) => { o[c] = r[i] })
+    return o
+  })
+})
+
+function openPreview(row: DbTemplate) {
+  previewRow.value = row
+  previewPassword.value = ''
+  previewSql.value = ''
+  previewResult.value = null
+  previewVisible.value = true
+}
+
+async function runPreview(sql: string) {
+  if (!previewRow.value?.id) return
+  if (!previewPassword.value) {
+    ElMessage.warning('请输入数据库密码（仅本次使用，不会保存）')
+    return
+  }
+  previewLoading.value = true
+  try {
+    previewResult.value = await dbTemplatesApi.preview(previewRow.value.id, previewPassword.value, sql.trim())
+    if (previewResult.value?.success) ElMessage.success('查询成功')
+  } catch {
+    previewResult.value = { success: false, error: '预览请求失败' }
+  } finally {
+    previewLoading.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -388,4 +522,12 @@ onMounted(() => {
 .audit-card { margin-top: 16px; }
 .field-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
 .field-hint.warn { color: #d97706; }
+
+.push-target { font-size: 13px; color: #333; font-weight: 500; word-break: break-all; }
+
+.preview-actions { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px 96px; }
+.preview-meta { font-size: 12px; color: #888; }
+.preview-error { margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: rgba(250,81,81,0.08); color: #d93f3f; font-size: 12px; }
+.preview-tables { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.preview-tables .table-tag { cursor: pointer; }
 </style>

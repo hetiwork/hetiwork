@@ -88,13 +88,13 @@
 | 一 协议适配 | `desktop/…/protocol`、`network` | 已实现；真实 OpenCode v1.19.6 集成测试通过 |
 | 二 网络层 | `KtorOpenCodeApi`、`SseParser` | 已实现并与真实 sidecar 联调通过 |
 | 三 领域/状态 | `domain/**`、ViewModel | 已实现 |
-| 四 客户端 UI | `ui/HetiApp.kt` | 已实现主界面/设置；Xvfb 下实际渲染验证 |
+| 四 客户端 UI | `ui/HetiApp.kt`、`ui/SettingsPanels.kt` | 微信电脑端式聊天：头像气泡、Enter 发送、真实附件/图片缩略图、流式指示、工具折叠、代码复制、右键菜单；设置面板接入真实模型/API/数据库服务 |
 | 五 sidecar | `OpenCodeSidecarManager` | 已实现并内置 v1.19.6 二进制，集成测试通过 |
 | 六 账户/注册 | `auth/**`、`GatewayDevicePort`、移动 API | 已实现 |
 | 七 本地存储 | SQLDelight + SQLite（`SqliteTaskRepository`） | 已接入并测试跨重启持久化 |
 | 八 Office | `PoiOfficeService` | 已实现；DOCX/XLSX/PPTX 生成再解析测试通过 |
-| 九 外部 API | `ApiHubService` | 已实现 |
-| 十 数据库 | `JdbcDatabaseService` | 已实现；只读/多语句防护测试通过，四类驱动已打包 |
+| 九 外部 API | `ApiHubService` + 后台在线测试端点 | 已实现并在线验证（管理后台与客户端均有“在线测试”） |
+| 十 数据库 | `JdbcDatabaseService` + 客户端数据库面板 | 连接测试/SQL 在线预览/表结构/审计已在 UI 实测（PostgreSQL 16.4）；后台支持模板推送 |
 | 十一 麒麟 | `packaging/linux`、deb/rpm/AppImage | x86_64 三种安装包已产出并在 glibc 2.28 上运行；arm64 待真机 |
 | 十二 小程序 | `miniapp/**` | 已实现并通过静态校验 |
 | 十三 服务号 | 网关 `WeChatService` + 配置页 | 已实现；真实模板需配置 |

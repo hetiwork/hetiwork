@@ -322,6 +322,41 @@ paths:
       security: [{ adminBearer: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
       responses: { "200": { description: 删除成功 } }
+  /api/admin/api-connectors/test:
+    post:
+      tags: [ApiConnectors]
+      security: [{ adminBearer: [] }]
+      summary: 外部 API 在线测试（按给定 Base URL/路径/认证方式发起真实请求）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                baseUrl: { type: string }
+                path: { type: string, example: /healthz }
+                method: { type: string, default: GET }
+                authType: { type: string, enum: [none, bearer, apiKey, basic, oauth2] }
+                authConfig: { type: string }
+                body: { type: string }
+      responses:
+        "200":
+          description: 测试结果（success/status/elapsedMs/bodyPreview/url）
+  /api/admin/db-templates/{id}/push:
+    post:
+      tags: [DbTemplates]
+      security: [{ adminBearer: [] }]
+      summary: 推送数据库连接模板到指定用户（留空为全部启用用户；不含密码）
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phones: { type: string, description: 逗号分隔手机号；留空推送全部启用用户 }
+      responses:
+        "200": { description: 推送结果（count） }
   /api/admin/db-audits:
     get:
       tags: [DbTemplates]

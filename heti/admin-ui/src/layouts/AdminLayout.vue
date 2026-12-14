@@ -2,7 +2,7 @@
   <div class="admin-shell">
     <aside class="sidebar" :class="{ collapsed: isCollapse, 'mobile-open': mobileOpen }">
       <div class="sidebar-brand">
-        <BrandMark :show-text="!isCollapse" sub="智能体运营管理后台" light />
+        <BrandMark :show-text="!isCollapse" :name="siteName" sub="智能体运营管理后台" light />
       </div>
       <el-menu
         :default-active="activeMenu"
@@ -128,12 +128,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, reactive, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api'
 import BrandMark from '@/components/BrandMark.vue'
+import { siteName, loadPublicConfig, applyDocumentTitle } from '@/utils/site'
 
 const route = useRoute()
 const router = useRouter()
@@ -145,6 +146,8 @@ const isMobile = ref(false)
 
 const activeMenu = computed(() => route.path)
 const currentTitle = computed(() => (route.meta.title as string) || '')
+watch([currentTitle, siteName], () => applyDocumentTitle(currentTitle.value), { immediate: true })
+loadPublicConfig().then(() => applyDocumentTitle(currentTitle.value))
 const avatarText = computed(() => {
   const name = auth.displayName || 'A'
   return name.slice(0, 1).toUpperCase()
@@ -257,26 +260,26 @@ async function submitPassword() {
   width: 72px;
 }
 .sidebar-brand {
-  height: 72px;
+  height: 52px;
   display: flex;
   align-items: center;
-  padding: 0 16px;
+  padding: 0 12px;
   border-bottom: 1px solid rgba(255,255,255,0.08);
   flex-shrink: 0;
 }
 .side-menu {
   flex: 1;
-  padding: 12px 8px;
+  padding: 8px 6px;
   background: transparent !important;
 }
 .side-menu:not(.el-menu--collapse) {
   width: 100%;
 }
 :deep(.el-menu-item) {
-  border-radius: 8px;
-  margin: 4px 0;
-  height: 44px;
-  line-height: 44px;
+  border-radius: 7px;
+  margin: 2px 0;
+  height: 36px;
+  line-height: 36px;
 }
 :deep(.el-menu-item:hover) {
   background: rgba(255,255,255,0.08) !important;
@@ -290,7 +293,7 @@ async function submitPassword() {
   font-size: 18px;
 }
 .sidebar-footer {
-  padding: 16px 20px 20px;
+  padding: 10px 14px 12px;
   border-top: 1px solid rgba(255,255,255,0.08);
   font-size: 12px;
   color: rgba(255,255,255,0.55);
@@ -314,7 +317,7 @@ async function submitPassword() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
+  padding: 0 14px;
   position: sticky;
   top: 0;
   z-index: 10;
@@ -386,11 +389,11 @@ async function submitPassword() {
 }
 .content {
   flex: 1;
-  padding: 20px;
+  padding: 12px 14px;
   min-width: 0;
 }
 .app-footer {
-  padding: 16px 20px 24px;
+  padding: 8px 16px 12px;
   text-align: center;
   font-size: 12px;
   color: #999;

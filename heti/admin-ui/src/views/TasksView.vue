@@ -68,11 +68,11 @@
           <div class="entity-actions" @click.stop>
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
             <el-button
+              v-if="canStop(row.status)"
               link
               type="danger"
-              :disabled="!canStop(row.status)"
               :loading="!!row._stopping"
-              @click="stopTask(row)"
+              @click.stop="stopTask(row)"
             >停止</el-button>
           </div>
         </div>
@@ -201,7 +201,8 @@ const filters = reactive({
 })
 
 function canStop(status: string) {
-  return ['running', 'pending', 'waiting'].includes(status)
+  const s = String(status || '').trim().toLowerCase().replace(/[\s_-]/g, '')
+  return ['running', 'pending', 'waiting', 'waitingapproval'].includes(s)
 }
 
 async function load() {

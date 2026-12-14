@@ -3,8 +3,9 @@
     <div class="login-bg-decor"></div>
     <div class="login-panel">
       <div class="login-brand">
-        <BrandMark :show-text="true" sub="智能体运营管理后台" />
+        <BrandMark :show-text="true" :name="siteName" sub="智能体运营管理后台" />
         <p class="login-slogan">统一管理用户、智能体客户端、任务与集成配置</p>
+        <p v-if="noticeText" class="login-notice">{{ noticeText }}</p>
       </div>
 
       <el-form
@@ -54,9 +55,11 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import BrandMark from '@/components/BrandMark.vue'
+import { siteName, loadPublicConfig, applyDocumentTitle, noticeText } from '@/utils/site'
 
 const router = useRouter()
 const route = useRoute()
+loadPublicConfig().then(() => applyDocumentTitle('登录'))
 const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
@@ -146,4 +149,6 @@ async function handleLogin() {
     padding: 28px 22px 22px;
   }
 }
+
+.login-notice { margin: 2px 0 0; font-size: 11px; color: #059b4d; }
 </style>

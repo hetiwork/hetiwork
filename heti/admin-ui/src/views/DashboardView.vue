@@ -263,26 +263,26 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 .stat-row {
-  margin-bottom: 4px;
+  margin-bottom: 0;
 }
 .stat-card {
   background: #fff;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  padding: 18px;
+  padding: 11px 12px;
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 16px;
-  min-height: 84px;
+  gap: 10px;
+  margin-bottom: 10px;
+  min-height: 62px;
 }
 .stat-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -294,27 +294,27 @@ onBeforeUnmount(() => {
   margin-bottom: 4px;
 }
 .stat-value {
-  font-size: 26px;
+  font-size: 21px;
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.1;
 }
 .chart-row {
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 .chart-card {
   height: 100%;
-  min-height: 340px;
-  margin-bottom: 16px;
+  min-height: 260px;
+  margin-bottom: 10px;
 }
 .card-title {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
-  margin-bottom: 14px;
+  margin-bottom: 8px;
 }
 .card-sub {
   font-size: 12px;
@@ -332,10 +332,10 @@ onBeforeUnmount(() => {
 }
 .chart-box {
   width: 100%;
-  height: 280px;
+  height: 215px;
 }
 .chart-box-sm {
-  height: 280px;
+  height: 215px;
 }
 .task-title {
   font-weight: 500;
@@ -343,8 +343,8 @@ onBeforeUnmount(() => {
 
 .recent-task-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
 }
 .recent-task-card {
   border: 1px solid var(--border-default);

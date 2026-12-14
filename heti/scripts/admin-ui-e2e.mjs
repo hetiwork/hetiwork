@@ -56,6 +56,34 @@ for (const [path, text] of routes) {
   await page.screenshot({ path: `${SHOTS}/${path.split('/').pop()}.png`, fullPage: true })
 }
 
+// 外部 API 在线测试
+await page.goto(BASE + '/admin/api-integrations', { waitUntil: 'networkidle' })
+await page.waitForTimeout(600)
+await page.getByText('在线测试', { exact: true }).first().click()
+await page.waitForTimeout(500)
+const testDialog = page.locator('.el-dialog').filter({ hasText: '外部 API 在线测试' })
+await testDialog.getByPlaceholder('https://api.example.com').fill(BASE)
+await testDialog.getByPlaceholder('/healthz 或 /v1/models').fill('/healthz')
+await testDialog.getByRole('button', { name: '开始测试' }).click()
+await page.waitForTimeout(1200)
+check('API 在线测试返回成功', (await testDialog.innerText()).includes('测试成功'))
+await page.screenshot({ path: `${SHOTS}/api-online-test.png` })
+await testDialog.getByRole('button', { name: '关闭', exact: true }).click()
+await page.waitForTimeout(300)
+
+// 数据库模板推送
+await page.goto(BASE + '/admin/db-integrations', { waitUntil: 'networkidle' })
+await page.waitForTimeout(600)
+await page.getByText('推送模板', { exact: true }).first().click()
+await page.waitForTimeout(400)
+const pushDialog = page.locator('.el-dialog').filter({ hasText: '推送数据库连接模板' })
+await pushDialog.locator('textarea').fill('13800138000')
+await pushDialog.getByRole('button', { name: '确认推送' }).click()
+await page.waitForTimeout(1000)
+check('数据库模板推送到用户', await page.getByText('已推送', { exact: false }).count() > 0)
+await pushDialog.getByRole('button', { name: '取消' }).click().catch(() => {})
+await page.waitForTimeout(200)
+
 // 任务详情：点击第一行“详情”
 await page.goto(BASE + '/admin/tasks', { waitUntil: 'networkidle' })
 await page.waitForTimeout(1000)

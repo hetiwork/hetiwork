@@ -165,6 +165,9 @@ export const apiConnectorsApi = {
   remove(id: string) {
     return http.delete(`/api/admin/api-connectors/${id}`).then((r) => r.data)
   },
+  test(payload: { baseUrl: string; authType: string; authConfig: string; method?: string; path?: string; body?: string }) {
+    return http.post('/api/admin/api-connectors/test', payload).then((r) => r.data)
+  },
 }
 
 export const dbTemplatesApi = {
@@ -183,6 +186,12 @@ export const dbTemplatesApi = {
   remove(id: string) {
     return http.delete(`/api/admin/db-templates/${id}`).then((r) => r.data)
   },
+  push(id: string, phones: string) {
+    return http.post(`/api/admin/db-templates/${id}/push`, { phones }).then((r) => r.data)
+  },
+  preview(id: string, password: string, sql = '') {
+    return http.post(`/api/admin/db-templates/${id}/preview`, { password, sql }).then((r) => r.data)
+  },
   async audits(params: PageParams): Promise<PageResult<DbAudit>> {
     const page = params.page ?? 1
     const size = params.size ?? 20
@@ -197,5 +206,11 @@ export const settingsApi = {
   },
   save(payload: SystemSettings) {
     return http.put('/api/admin/settings', payload).then((r) => r.data)
+  },
+}
+
+export const publicConfigApi = {
+  get() {
+    return http.get('/api/public/config').then((r) => r.data)
   },
 }

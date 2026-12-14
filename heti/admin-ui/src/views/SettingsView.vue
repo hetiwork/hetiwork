@@ -20,10 +20,11 @@
           <el-form ref="formRef" :model="form" :rules="rules" label-width="140px" class="settings-form" v-loading="loading">
             <el-form-item label="站点名称" prop="siteName">
               <el-input v-model="form.siteName" placeholder="例如：核体 HeTi" maxlength="50" show-word-limit />
+              <div class="field-hint">用于管理后台登录页/侧栏品牌名与浏览器标题。</div>
             </el-form-item>
             <el-form-item label="网关地址" prop="gatewayBaseUrl">
               <el-input v-model="form.gatewayBaseUrl" placeholder="https://your-domain.example.com" />
-              <div class="field-hint">移动端与智能体客户端接入使用的公网/内网基地址。</div>
+              <div class="field-hint">用于智能体客户端注册后下发的网关 WebSocket 地址（ws://…/ws/device）。</div>
             </el-form-item>
 
             <el-divider content-position="left">短信通道</el-divider>
@@ -87,15 +88,6 @@
               <el-button type="primary" :loading="pwdLoading" @click="changePassword">更新密码</el-button>
             </el-form-item>
           </el-form>
-        </div>
-
-        <div class="page-card about-card">
-          <div class="card-title-plain">关于</div>
-          <div class="about-list">
-            <div class="about-row"><span class="k">产品</span><span class="v">核体 HeTi 智能体运营管理后台</span></div>
-            <div class="about-row"><span class="k">版本</span><span class="v">v1.0.0</span></div>
-            <div class="about-row"><span class="k">许可</span><span class="v">基于 OpenCode（MIT License）构建</span></div>
-          </div>
         </div>
       </el-col>
     </el-row>

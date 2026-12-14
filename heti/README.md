@@ -9,11 +9,11 @@
 | --- | --- | --- |
 | `backend/` | 运营后台 + 移动网关 + 微信服务（Ktor，单可执行 JAR，内置前端） | E2E 27/27 通过 |
 | `admin-ui/` | 运营后台前端（Vue3 + Vite + TS + Element Plus + ECharts） | 构建通过 + 13 项浏览器验收通过 |
-| `desktop/` | 桌面客户端（Kotlin 2.2 + Compose Multiplatform 1.7.3，三平台） | 11 项测试通过；deb/rpm/AppImage 已产出 |
+| `desktop/` | 桌面客户端（Kotlin 2.2 + Compose Multiplatform 1.7.3，三平台） | 12 项测试通过；deb/rpm/AppImage 已产出 |
 | `miniapp/` | 原生微信小程序（无 TabBar，抽屉导航） | 结构/语法/绑定静态校验通过 |
 | `brand/` | Logo（Canvas 源 + SVG + PNG/ICO 全尺寸） | 25 项自动校验通过 |
 | `contracts/` | OpenAPI 契约、PostgreSQL DDL、设计令牌 | 基准文档 |
-| `scripts/e2e.mjs` | 端到端冒烟测试（登录/智能体客户端/WS/任务/通知/离线队列） | 27 项通过 |
+| `scripts/e2e.mjs` | 端到端冒烟测试（登录/智能体客户端/WS/任务/通知/离线队列/在线测试） | 31 项通过 |
 | `docs/` | 架构、部署、验收、已知限制 | — |
 
 ## 快速启动（运营后台）
@@ -98,3 +98,18 @@ Linux 安装包产物：`desktop/composeApp/build/compose/binaries/main/{deb,rpm
 ## 许可证
 
 MIT（见 `LICENSE`）。OpenCode 及其衍生部分遵循原 MIT 许可证，见 `THIRD_PARTY_NOTICES.md`。
+
+
+## 第二轮功能细化（已交付）
+
+- **UI 紧凑化**：管理后台侧栏/间距/卡片密度整体收紧；桌面端侧栏 272dp、消息/输入区紧凑布局；小程序全部页面间距压缩。
+- **桌面客户端（参照微信电脑端）**：
+  - 双向头像气泡、助手卡片、流式回复指示（“正在接收智能体流式回复…”/“生成中…”）
+  - 输入框 **Enter 发送、Shift+Enter 换行**，支持多行自适应
+  - 真实文件选择附件（图片/Office 文档/文本），图片在输入区与消息气泡内直接缩略显示；sidecar 未返回上传 URL 时自动以 data URL 内联提交
+  - 工具调用折叠卡（输入/输出/错误）、代码块一键复制、Markdown 粗体/行内代码渲染
+  - 交付物卡片点击预览/打开；任务右键/“⋯”菜单：置顶、重命名、删除、查看交付物；侧栏可折叠
+  - 设置面板真实可用：模型预设新增/编辑/删除/测试连接/设为默认；外部 API 连接器新增/编辑/删除/在线测试/调用；数据库连接新建/编辑/删除、**测试连接**、**SQL 在线预览**、查看表结构、审计记录
+- **管理后台**：API 集成卡片新增“在线测试”（任意 Base URL/路径/认证方式实时请求并显示状态码、耗时、响应预览）；数据库模板新增“推送模板到用户”；全部列表卡片化。
+- **小程序**：全局间距紧凑化；术语统一为“智能体客户端”。
+- 新增截图：`docs/screenshots/desktop-chat.png`、`desktop-image-attachment.png`、`desktop-db-test.png`、`desktop-database-preview.png`、`api-online-test.png`。

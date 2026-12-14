@@ -2,8 +2,8 @@
   background: #F7F8FA;
   border: 1rpx solid #EAEAEA;
   border-radius: 16rpx;
-  padding: 20rpx;
-  margin-top: 16rpx;
+  padding: 16rpx
+  margin-top: 12rpx
 }
 .artifact-header {
   display: flex;
@@ -17,7 +17,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-right: 16rpx;
+  margin-right: 12rpx
   flex-shrink: 0;
 }
 .file-icon {
@@ -48,16 +48,16 @@
 .artifact-desc {
   font-size: 22rpx;
   color: #888888;
-  margin-top: 6rpx;
+  margin-top: 4rpx
 }
 .artifact-actions {
   display: flex;
-  margin-top: 16rpx;
-  gap: 16rpx;
+  margin-top: 12rpx
+  gap: 12rpx
 }
 .action-btn {
   font-size: 24rpx;
-  padding: 10rpx 20rpx;
+  padding: 8rpx 16rpx
   border-radius: 8rpx;
   background: #FFFFFF;
   color: #576B95;
@@ -69,11 +69,11 @@
   background: rgba(7,193,96,0.06);
 }
 .artifact-preview {
-  margin-top: 16rpx;
+  margin-top: 12rpx
   background: #FFFFFF;
   border: 1rpx solid #EDEDED;
   border-radius: 10rpx;
-  padding: 16rpx;
+  padding: 12rpx
   max-height: 400rpx;
   overflow-y: auto;
 }

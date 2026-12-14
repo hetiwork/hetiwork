@@ -40,6 +40,7 @@
             </div>
           </div>
           <div class="entity-actions">
+            <el-button link type="success" :icon="Connection" @click="openTest(row)">在线测试</el-button>
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
           </div>
@@ -66,17 +67,47 @@
             <el-option label="OAuth2" value="oauth2" />
           </el-select>
         </el-form-item>
-        <el-form-item label="认证配置" prop="authConfig">
-          <el-input
-            v-model="form.authConfig"
-            type="textarea"
-            :rows="3"
-            :placeholder="authConfigPlaceholder"
-          />
-          <div class="field-hint">
-            按认证方式填写 JSON 或文本配置。读取时后端会脱敏显示；留空表示不修改已有配置。
-          </div>
+        <template v-if="form.authType === 'bearer'">
+          <el-form-item label="Bearer Token">
+            <el-input v-model="authFields.token" placeholder="请输入 Bearer Token（留空表示不修改已保存凭证）" />
+          </el-form-item>
+        </template>
+        <template v-else-if="form.authType === 'apiKey'">
+          <el-form-item label="Header 名称">
+            <el-input v-model="authFields.header" placeholder="默认 X-API-Key，例如 Authorization / X-Token" />
+          </el-form-item>
+          <el-form-item label="API Key">
+            <el-input v-model="authFields.apiKeyValue" placeholder="请输入 API Key（留空表示不修改）" show-password type="password" />
+          </el-form-item>
+        </template>
+        <template v-else-if="form.authType === 'basic'">
+          <el-form-item label="用户名">
+            <el-input v-model="authFields.username" placeholder="Basic 认证用户名" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="authFields.password" placeholder="Basic 认证密码（留空表示不修改）" type="password" show-password />
+          </el-form-item>
+        </template>
+        <template v-else-if="form.authType === 'oauth2'">
+          <el-form-item label="Access Token">
+            <el-input v-model="authFields.token" placeholder="已获取的 OAuth2 Access Token（留空表示不修改）" />
+          </el-form-item>
+          <el-form-item label="Token URL">
+            <el-input v-model="authFields.tokenUrl" placeholder="https://auth.example.com/oauth/token" />
+          </el-form-item>
+          <el-form-item label="Client ID">
+            <el-input v-model="authFields.clientId" placeholder="OAuth2 Client ID" />
+          </el-form-item>
+          <el-form-item label="Client Secret">
+            <el-input v-model="authFields.clientSecret" placeholder="OAuth2 Client Secret（留空表示不修改）" type="password" show-password />
+          </el-form-item>
+        </template>
+        <el-form-item v-else label="认证配置">
+          <span class="muted">无认证模式无需配置认证参数</span>
         </el-form-item>
+        <div v-if="form.authType !== 'none'" class="field-hint auth-hint">
+          不同认证方式对应不同参数；凭证加密保存，读取时仅显示掩码，留空表示不修改已有凭证。
+        </div>
         <el-form-item label="Endpoints" prop="endpoints">
           <el-input
             v-model="form.endpoints"
@@ -96,13 +127,73 @@
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="testVisible" title="外部 API 在线测试" width="640px" :close-on-click-modal="false">
+      <el-form label-width="90px" size="small">
+        <el-form-item label="连接器">
+          <span class="test-connector-name">{{ testForm.name }}</span>
+        </el-form-item>
+        <el-form-item label="请求方式">
+          <el-select v-model="testForm.method" style="width: 130px">
+            <el-option label="GET" value="GET" />
+            <el-option label="POST" value="POST" />
+            <el-option label="PUT" value="PUT" />
+            <el-option label="DELETE" value="DELETE" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="Base URL">
+          <el-input v-model="testForm.baseUrl" placeholder="https://api.example.com" />
+        </el-form-item>
+        <el-form-item label="请求路径">
+          <el-input v-model="testForm.path" placeholder="/healthz 或 /v1/models" />
+        </el-form-item>
+        <el-form-item label="认证方式">
+          <el-select v-model="testForm.authType" style="width: 160px">
+            <el-option label="无认证" value="none" />
+            <el-option label="Bearer Token" value="bearer" />
+            <el-option label="API Key" value="apiKey" />
+            <el-option label="Basic Auth" value="basic" />
+            <el-option label="OAuth2" value="oauth2" />
+          </el-select>
+        </el-form-item>
+        <template v-if="testForm.authType === 'bearer'">
+          <el-form-item label="Bearer Token"><el-input v-model="testAuthFields.token" placeholder="测试用 Bearer Token" /></el-form-item>
+        </template>
+        <template v-else-if="testForm.authType === 'apiKey'">
+          <el-form-item label="Header 名称"><el-input v-model="testAuthFields.header" placeholder="默认 X-API-Key" /></el-form-item>
+          <el-form-item label="API Key"><el-input v-model="testAuthFields.apiKeyValue" placeholder="测试用 API Key" show-password type="password" /></el-form-item>
+        </template>
+        <template v-else-if="testForm.authType === 'basic'">
+          <el-form-item label="用户名"><el-input v-model="testAuthFields.username" placeholder="Basic 用户名" /></el-form-item>
+          <el-form-item label="密码"><el-input v-model="testAuthFields.password" placeholder="Basic 密码" type="password" show-password /></el-form-item>
+        </template>
+        <template v-else-if="testForm.authType === 'oauth2'">
+          <el-form-item label="Access Token"><el-input v-model="testAuthFields.token" placeholder="OAuth2 Access Token" /></el-form-item>
+        </template>
+        <div v-if="testForm.authType !== 'none'" class="field-hint">在线测试需填写真实认证参数（后台不回显已保存的密钥）。</div>
+        <el-form-item v-if="testForm.method !== 'GET' && testForm.method !== 'DELETE'" label="请求体">
+          <el-input v-model="testForm.body" type="textarea" :rows="3" placeholder='{"key":"value"}' class="mono-input" />
+        </el-form-item>
+      </el-form>
+      <div v-if="testResult" class="test-result" :class="testResult.success ? 'ok' : 'fail'">
+        <div class="test-line">
+          {{ testResult.success ? '测试成功' : '测试失败' }} · HTTP {{ testResult.status || '-' }} · {{ testResult.elapsedMs }} ms
+        </div>
+        <div class="test-url mono">{{ testResult.url }}</div>
+        <pre class="test-body mono">{{ testResult.error || testResult.bodyPreview || '(空响应)' }}</pre>
+      </div>
+      <template #footer>
+        <el-button @click="testVisible = false">关闭</el-button>
+        <el-button type="primary" :loading="testLoading" :icon="Connection" @click="runTest">开始测试</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Connection } from '@element-plus/icons-vue'
 import { apiConnectorsApi } from '@/api'
 import type { ApiConnector } from '@/api/types'
 
@@ -155,15 +246,75 @@ const form = reactive<ApiConnector>({
   enabled: true,
 })
 
-const authConfigPlaceholder = computed(() => {
-  switch (form.authType) {
-    case 'bearer': return '例如：{"token":"your-token"} 或直接填写 token（留空不修改）'
-    case 'apiKey': return '例如：{"header":"X-API-Key","value":"xxx"}'
-    case 'basic': return '例如：{"username":"u","password":"p"}'
-    case 'oauth2': return '例如：{"tokenUrl":"...","clientId":"...","clientSecret":"..."}'
-    default: return 'none 模式无需填写'
-  }
+interface AuthFieldsShape {
+  token: string
+  header: string
+  apiKeyValue: string
+  username: string
+  password: string
+  tokenUrl: string
+  clientId: string
+  clientSecret: string
+}
+const emptyAuthFields = (): AuthFieldsShape => ({
+  token: '', header: 'X-API-Key', apiKeyValue: '', username: '', password: '',
+  tokenUrl: '', clientId: '', clientSecret: '',
 })
+const authFields = reactive<AuthFieldsShape>(emptyAuthFields())
+const testAuthFields = reactive<AuthFieldsShape>(emptyAuthFields())
+
+function parseAuthFields(authType: string, raw: string | undefined): AuthFieldsShape {
+  const f = emptyAuthFields()
+  const text = (raw || '').trim()
+  if (!text || text.includes('*')) return f
+  try {
+    if (text.startsWith('{')) {
+      const o = JSON.parse(text)
+      if (authType === 'apiKey') {
+        f.header = o.header || o.name || 'X-API-Key'
+        f.apiKeyValue = o.value || o.key || o.apiKey || ''
+      } else if (authType === 'basic') {
+        f.username = o.username || ''
+        f.password = o.password || ''
+      } else if (authType === 'oauth2') {
+        f.token = o.token || o.accessToken || ''
+        f.tokenUrl = o.tokenUrl || ''
+        f.clientId = o.clientId || ''
+        f.clientSecret = o.clientSecret || ''
+      } else {
+        f.token = o.token || o.value || ''
+      }
+    } else if (authType === 'apiKey') {
+      f.apiKeyValue = text
+    } else if (authType === 'basic') {
+      const idx = text.indexOf(':')
+      if (idx > 0) { f.username = text.slice(0, idx); f.password = text.slice(idx + 1) }
+    } else if (authType === 'bearer' || authType === 'oauth2') {
+      f.token = text
+    }
+  } catch { /* ignore */ }
+  return f
+}
+
+function composeAuthConfig(authType: string, f: AuthFieldsShape): string {
+  switch (authType) {
+    case 'bearer': return f.token.trim() ? JSON.stringify({ token: f.token.trim() }) : ''
+    case 'apiKey': return f.apiKeyValue.trim() ? JSON.stringify({ header: f.header.trim() || 'X-API-Key', value: f.apiKeyValue.trim() }) : ''
+    case 'basic': return f.username.trim() || f.password ? JSON.stringify({ username: f.username.trim(), password: f.password }) : ''
+    case 'oauth2': {
+      const o: Record<string, string> = {}
+      if (f.token.trim()) o.token = f.token.trim()
+      if (f.tokenUrl.trim()) o.tokenUrl = f.tokenUrl.trim()
+      if (f.clientId.trim()) o.clientId = f.clientId.trim()
+      if (f.clientSecret.trim()) o.clientSecret = f.clientSecret.trim()
+      return Object.keys(o).length ? JSON.stringify(o) : ''
+    }
+    default: return ''
+  }
+}
+
+function resetAuthFields() { Object.assign(authFields, emptyAuthFields()) }
+function resetTestAuthFields() { Object.assign(testAuthFields, emptyAuthFields()) }
 
 function isMasked(v: string | undefined) {
   return !!v && v.includes('*')
@@ -216,6 +367,7 @@ function openCreate() {
   form.authConfig = ''
   form.endpoints = '[]'
   form.enabled = true
+  resetAuthFields()
   dialogVisible.value = true
 }
 
@@ -227,6 +379,7 @@ function openEdit(row: ApiConnector) {
   form.authConfig = row.authConfig || ''
   form.endpoints = normalizeEndpoints(row.endpoints)
   form.enabled = row.enabled !== false
+  Object.assign(authFields, parseAuthFields(form.authType, row.authConfig))
   dialogVisible.value = true
 }
 
@@ -246,9 +399,8 @@ async function save() {
       endpoints,
       enabled: form.enabled,
     }
-    if (form.authConfig && !isMasked(form.authConfig)) {
-      payload.authConfig = form.authConfig
-    }
+    const composed = composeAuthConfig(form.authType, authFields)
+    if (composed) payload.authConfig = composed
     if (editingId.value) {
       await apiConnectorsApi.update(editingId.value, payload)
       ElMessage.success('已更新')
@@ -277,10 +429,103 @@ async function confirmDelete(row: ApiConnector) {
 }
 
 onMounted(load)
+
+const testVisible = ref(false)
+const testLoading = ref(false)
+const testForm = reactive({
+  id: '',
+  name: '',
+  baseUrl: '',
+  method: 'GET',
+  path: '/',
+  authType: 'none',
+  authConfig: '',
+  body: '',
+})
+const testResult = ref<{
+  success: boolean
+  status: number
+  elapsedMs: number
+  bodyPreview: string
+  error?: string
+  url: string
+} | null>(null)
+
+function openTest(row: ApiConnector) {
+  testForm.id = row.id || ''
+  testForm.name = row.name || '未命名连接器'
+  testForm.baseUrl = row.baseUrl || ''
+  testForm.method = 'GET'
+  testForm.path = '/'
+  testForm.authType = row.authType || 'none'
+  testForm.authConfig = ''
+  resetTestAuthFields()
+  testForm.body = ''
+  try {
+    const parsed = JSON.parse(row.endpoints || '[]')
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const first = String(parsed[0]).trim()
+      const m = first.match(/^(GET|POST|PUT|DELETE|PATCH)\s+(.+)$/i)
+      if (m) {
+        testForm.method = m[1].toUpperCase()
+        testForm.path = m[2]
+      } else if (first.startsWith('/')) {
+        testForm.path = first
+      }
+    }
+  } catch { /* ignore */ }
+  testResult.value = null
+  testVisible.value = true
+}
+
+async function runTest() {
+  const baseUrl = testForm.baseUrl.trim()
+  if (!baseUrl) {
+    ElMessage.warning('请输入 Base URL')
+    return
+  }
+  if (!/^https?:\/\//i.test(baseUrl)) {
+    ElMessage.warning('Base URL 需以 http:// 或 https:// 开头')
+    return
+  }
+  testLoading.value = true
+  testResult.value = null
+  try {
+    const res = await apiConnectorsApi.test({
+      baseUrl,
+      authType: testForm.authType,
+      authConfig: composeAuthConfig(testForm.authType, testAuthFields),
+      method: testForm.method,
+      path: testForm.path || '/',
+      body: testForm.body,
+    })
+    testResult.value = res
+    if (res.success) ElMessage.success('连接测试成功')
+    else ElMessage.warning('接口已响应，但状态异常，请查看结果')
+  } catch {
+    testResult.value = {
+      success: false, status: 0, elapsedMs: 0, bodyPreview: '', error: '测试请求失败', url: baseUrl,
+    }
+  } finally {
+    testLoading.value = false
+  }
+}
 </script>
 
 <style scoped>
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .field-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
 .mono-input :deep(textarea) { font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
+
+.test-connector-name { font-size: 13px; color: #333; font-weight: 500; }
+.test-result { margin-top: 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid #e5e5e5; background: #fafafa; }
+.test-result.ok { border-color: rgba(7,193,96,0.4); background: rgba(7,193,96,0.05); }
+.test-result.fail { border-color: rgba(250,81,81,0.35); background: rgba(250,81,81,0.05); }
+.test-line { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.test-result.ok .test-line { color: #059b4d; }
+.test-result.fail .test-line { color: #d93f3f; }
+.test-url { font-size: 11px; color: #888; word-break: break-all; margin-bottom: 6px; }
+.test-body { margin: 0; max-height: 180px; overflow: auto; font-size: 12px; line-height: 1.55; background: #fff; border: 1px solid #eee; border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-all; }
+
+.auth-hint { margin: -6px 0 10px 110px; }
 </style>

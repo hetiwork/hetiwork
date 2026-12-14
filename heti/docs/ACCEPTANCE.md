@@ -15,9 +15,10 @@ BASE=http://127.0.0.1:18080 node scripts/e2e.mjs
 数据库：PostgreSQL 16.4（`192.168.0.14:5432/Heti-Agent`，开发/生产统一，已移除 H2 驱动与配置）。
 首次启动自动建表（21 条 DDL）并写入演示数据；E2E 后库内确认数据落表。
 
-结果：**27/27 通过**：管理员登录/鉴权、仪表盘统计、用户/智能体客户端/任务分页与详情、
+结果：**31/31 通过**：管理员登录/鉴权、仪表盘统计、用户/智能体客户端/任务分页与详情、
 模型预设、数据库模板、系统设置、手机验证码登录、客户端注册、WebSocket 握手、
-任务下发、客户端消息/交付物上报、交付物标签、完成通知、离线指令排队。
+任务下发、客户端消息/交付物上报、交付物标签、完成通知、离线指令排队、
+外部 API 在线测试（成功/失败可感知）、数据库模板推送与通知生成。
 
 ### 浏览器端验收（Playwright + Chromium）
 
@@ -48,7 +49,7 @@ HETI_OPENCODE_BIN=/opt/tools/opencode-v1/opencode ./gradlew :composeApp:desktopT
 bash packaging/linux/build-appimage.sh
 ```
 
-单元/集成测试：**11 项通过、0 失败、0 跳过**：
+单元/集成测试：**12 项通过、0 失败、0 跳过**：
 
 | 测试类 | 数量 | 覆盖 |
 | --- | ---: | --- |
@@ -58,6 +59,7 @@ bash packaging/linux/build-appimage.sh
 | OfficeRoundTripTest | 2 | POI 生成并重新解析 DOCX / XLSX / PPTX |
 | DatabaseGuardTest | 3 | 只读连接拒绝写入、多语句 SQL 拒绝、4 个 Agent 工具定义 |
 | RealSidecarIntegrationTest | 1 | **真实 OpenCode v1.19.6**：启动、健康检查、会话创建/列表/重命名/删除、/event SSE |
+| PostgresServiceIntegrationTest | 1 | 数据库面板链路：真实 PostgreSQL 16.4 连接测试、只读查询、表结构读取、只读写入拦截、审计 |
 
 真实 sidecar 接入：
 
@@ -116,3 +118,18 @@ Linux 安装包产物（x86_64，均自包含裁剪 JRE + sidecar + JDBC 驱动 
 运营后台与网关 27 项 E2E + 13 项浏览器验收通过；桌面端 11 项测试（含真实 sidecar 与 SQLite 持久化）
 通过并成功产出 deb/rpm/AppImage 三种自包含安装包；小程序、品牌资源校验通过。
 剩余项均为需要特定操作系统主机、真实硬件或第三方凭证才能执行的现场验证，已在部署手册中给出步骤。
+
+
+## 7. 第二轮 UI 细化与功能验收（本轮）
+
+- 管理后台 Playwright 验收（`scripts/admin-ui-e2e.mjs`）：全部通过，新增覆盖
+  “API 在线测试返回成功”“数据库模板推送到用户”、紧凑布局与卡片化、无“设备”旧术语、
+  登录页无演示账号、品牌为“智能体运营管理后台”；无控制台错误。
+- 桌面端 Xvfb + Openbox 实际交互验收：
+  - Enter 发送消息并收到流式回复（`docs/screenshots/desktop-chat.png`）
+  - 点击“＋”打开真实文件选择器，选择 PNG 图片附件并发送，气泡内显示图片缩略图（`desktop-image-attachment.png`）
+  - 设置 → 数据库连接：新建 PostgreSQL 连接（192.168.0.14/Heti-Agent）→ 测试连接成功
+    （PostgreSQL 16.4 · 878ms）→ SQL 在线预览执行 `select count(*) as tasks from task`
+    返回 1 行（`desktop-database-preview.png`）
+  - 设置 → 模型配置 / 外部 API：新增预设、测试连接、在线测试、调用等按钮接入真实服务
+- 桌面端构建：12 项测试通过（含真实 PG 集成），deb/rpm/AppImage 已用最新代码重新产出。

@@ -15,7 +15,7 @@
       <ellipse cx="32" cy="32" rx="20" ry="8.5" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="2.2" transform="rotate(120 32 32)"/>
     </svg>
     <div class="brand-text" v-if="showText">
-      <div class="brand-name">核体 HeTi</div>
+      <div class="brand-name">{{ name }}</div>
       <div class="brand-sub" v-if="sub">{{ sub }}</div>
     </div>
   </div>
@@ -27,8 +27,10 @@ const props = withDefaults(defineProps<{
   showText?: boolean
   sub?: string
   light?: boolean
+  name?: string
 }>(), {
   showText: true,
+  name: '核体 HeTi',
   sub: '',
   light: false,
 })

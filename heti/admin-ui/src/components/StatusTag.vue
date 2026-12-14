@@ -14,6 +14,12 @@ const props = withDefaults(defineProps<{
 
 const map: Record<string, { label: string; type: 'success' | 'warning' | 'info' | 'danger' | 'primary' }> = {
   running: { label: '运行中', type: 'success' },
+  WaitingApproval: { label: '等待审批', type: 'warning' },
+  Running: { label: '运行中', type: 'success' },
+  Pending: { label: '排队中', type: 'primary' },
+  Completed: { label: '已完成', type: 'info' },
+  Failed: { label: '失败', type: 'danger' },
+  Cancelled: { label: '已取消', type: 'info' },
   pending: { label: '排队中', type: 'primary' },
   waiting: { label: '等待审批', type: 'warning' },
   completed: { label: '已完成', type: 'info' },
@@ -27,7 +33,18 @@ const map: Record<string, { label: string; type: 'success' | 'warning' | 'info' 
   success: { label: '成功', type: 'success' },
 }
 
-const info = computed(() => map[props.status] || { label: props.status || '-', type: 'info' as const })
+const normalizeStatus = (s: string) => String(s || '').trim().toLowerCase().replace(/[\s_-]/g, '')
+
+const aliases: Record<string, string> = {
+  waitingapproval: 'waiting', waitingforapproval: 'waiting', approval: 'waiting',
+  active: 'active', disabled: 'disabled',
+}
+
+const info = computed(() => {
+  const raw = String(props.status || '')
+  const key = aliases[normalizeStatus(raw)] || normalizeStatus(raw)
+  return map[key] || map[raw.toLowerCase()] || { label: raw || '-', type: 'info' as const }
+})
 const label = computed(() => info.value.label)
 const tagType = computed(() => info.value.type)
 </script>

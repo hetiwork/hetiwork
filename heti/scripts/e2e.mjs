@@ -188,6 +188,30 @@ async function main() {
   })
   ok('离线任务进入 Pending', r.status === 200 && r.data.status === 'Pending')
 
+  console.log('\n[7] 后台在线能力：外部 API 测试 / 数据库模板推送')
+  r = await api('/api/admin/api-connectors/test', {
+    method: 'POST', token: adminToken,
+    body: { baseUrl: BASE, authType: 'none', method: 'GET', path: '/healthz', authConfig: '', body: '' }
+  })
+  ok('外部 API 在线测试', r.status === 200 && r.data.success === true && r.data.status === 200 && String(r.data.bodyPreview).includes('ok'),
+    JSON.stringify(r.data).slice(0, 160))
+
+  r = await api('/api/admin/api-connectors/test', {
+    method: 'POST', token: adminToken,
+    body: { baseUrl: 'http://127.0.0.1:1', authType: 'none', method: 'GET', path: '/' }
+  })
+  ok('外部 API 测试失败可感知', r.status === 200 && r.data.success === false)
+
+  r = await api('/api/admin/db-templates', { token: adminToken })
+  const tplId = r.data?.[0]?.id
+  r = await api(`/api/admin/db-templates/${tplId}/push`, {
+    method: 'POST', token: adminToken, body: { phones: '13800138000' }
+  })
+  ok('数据库模板推送', r.status === 200 && r.data.count === 1, JSON.stringify(r.data).slice(0, 120))
+
+  r = await api('/api/admin/notifications?page=1&size=20', { token: adminToken })
+  ok('推送生成通知记录', r.status === 200 && r.data.items.some((n) => String(n.title).includes('数据库连接模板')))
+
   console.log(`\n===== E2E 结果: ${passed} 通过, ${failures.length} 失败 =====`)
   if (failures.length) {
     console.log(failures.map((f) => ' - ' + f).join('\n'))

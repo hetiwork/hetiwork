@@ -83,6 +83,15 @@ fun Application.module() {
         route("/api") {
             adminRoutes()
             mobileRoutes()
+            get("/public/config") {
+                call.respond(
+                    obj(
+                        "siteName" to Db.setting("siteName", "核体 HeTi"),
+                        "gatewayBaseUrl" to Db.setting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}"),
+                        "noticeText" to Db.setting("noticeText", "")
+                    )
+                )
+            }
             get("/meta") {
                 call.respond(obj("name" to "核体 HeTi API", "version" to "1.0.0", "license" to "MIT (OpenCode derived)"))
             }
