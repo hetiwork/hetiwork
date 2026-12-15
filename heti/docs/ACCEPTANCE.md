@@ -340,3 +340,31 @@ Linux 安装包产物（x86_64，均自包含裁剪 JRE + sidecar + JDBC 驱动 
   - 使用 `-Pheti.sidecarPlatform=macos-arm64`、`windows-x64`、`linux-arm64` 生成 JAR 后校验 `sidecar/opencode` 的 SHA256 分别与对应平台运行时完全一致；Windows 版本为 `MZ` PE 可执行文件，macOS 版本为 Mach-O，Linux arm64 为 ELF aarch64；
   - 六个运行时 `sha256sum -c SHA256SUMS` 全部通过；
   - deb / rpm / AppImage 已重新产出（含对应平台 sidecar 资源）。
+
+
+## 19. 模型下拉数据统一后台配置 + 国内大模型厂商入库
+
+### 19.1 客户端模型下拉统一从后台获取
+- 原因：原 `ChatViewModel` 调用 OpenCode `/config/providers` 接口，显示出 OpenCode 内置免费模型等后台未配置的模型。
+- 修复：
+  - `ChatViewModel` 新增 `configuredModels` 参数，不再调用 `api.listModels()`；聊天顶部模型下拉数据完全来自运营后台同步到本机的模型预设；
+  - 仅展示后台已启用且可用（已配置 API Key 或本机模型地址）的预设；已移除客户端内置默认预设，`IntegrationSyncService` 同步后清理所有后台已不存在的旧预设及其本机密钥；
+  - `OpenCodeConfigWriter` 将同一厂商的多个预设合并到同一个 provider，保证客户端按后台 `providerId + defaultModel` 发送模型选择与 OpenCode 配置一致；
+  - 下拉项显示“后台预设名称 · 模型 ID”，实测截图仅显示后台配置的 `DeepSeek · deepseek-flash`，不再出现 OpenCode 内置模型。
+- 截图：`docs/screenshots/client/model-dropdown.png`。
+
+### 19.2 数据库新增国内常用大模型厂商
+- `Db.kt` 模型预设种子新增并在已有数据库幂等补齐以下厂商名称与接入地址：
+  - 百度千帆（文心一言）`https://qianfan.baidubce.com/v2`（ernie-4.5-turbo-128k）
+  - 字节豆包（火山方舟）`https://ark.cn-beijing.volces.com/api/v3`（doubao-1-5-pro-32k-250115）
+  - 腾讯混元 `https://api.hunyuan.cloud.tencent.com/v1`（hunyuan-turbos-latest）
+  - 讯飞星火 `https://spark-api-open.xf-yun.com/v1`（4.0Ultra）
+  - MiniMax `https://api.minimax.chat/v1`（MiniMax-Text-01）
+  - 阶跃星辰 `https://api.stepfun.com/v1`（step-2-16k）
+  - 百川智能 `https://api.baichuan-ai.com/v1`（Baichuan4）
+  - 零一万物 Yi `https://api.lingyiwanwu.com/v1`（yi-large）
+  - 硅基流动 SiliconFlow `https://api.siliconflow.cn/v1`（deepseek-ai/DeepSeek-V3）
+  - 商汤日日新 `https://api.sensenova.cn/compatible-mode/v1`（SenseChat-5）
+  - 原有 DeepSeek / 通义千问（阿里云百炼）/ Kimi（月之暗面）/ 智谱 GLM（BigModel）保留，并同步到客户端厂商目录与后台新增/编辑模型表单的厂商下拉。
+- 后台实际数据库 `/api/admin/model-presets` 与 `/api/mobile/integrations` 已返回新增厂商（共 19 条预设，启用 16 条）。
+- 桌面端测试补充同厂商多模型合并配置校验，测试 **16/16 通过**；后台 E2E **108/108 通过**；deb / rpm / AppImage 重新产出。

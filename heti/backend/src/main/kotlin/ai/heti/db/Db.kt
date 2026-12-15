@@ -38,6 +38,7 @@ object Db {
         log.info("数据库已连接: {} (profile={})", Cfg.dbUrl.substringBefore('?'), Cfg.profile)
         migrate()
         seed()
+        ensureModelPresets()
     }
 
     private fun migrate() {
@@ -131,6 +132,54 @@ object Db {
         if (exec("UPDATE system_setting SET setting_value = ?, updated_at = ? WHERE setting_key = ?", value, now(), key) == 0) {
             exec("INSERT INTO system_setting(setting_key, setting_value, updated_at) VALUES(?,?,?)", key, value, now())
         }
+    }
+
+    private data class ModelPresetSeed(
+        val provider: String,
+        val name: String,
+        val baseUrl: String,
+        val defaultModel: String,
+        val enabled: Boolean = true,
+    )
+
+    /** 模型预设种子：国际厂商 + 国内常用大模型厂商名称与接入地址。 */
+    private val modelPresetSeeds = listOf(
+        ModelPresetSeed("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4.1"),
+        ModelPresetSeed("anthropic", "Anthropic", "https://api.anthropic.com", "claude-sonnet-4"),
+        ModelPresetSeed("google", "Google Gemini", "https://generativelanguage.googleapis.com", "gemini-2.5-pro"),
+        ModelPresetSeed("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+        ModelPresetSeed("qwen", "通义千问（阿里云百炼）", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-max"),
+        ModelPresetSeed("kimi", "月之暗面 Kimi（Moonshot）", "https://api.moonshot.cn/v1", "kimi-k2", enabled = false),
+        ModelPresetSeed("glm", "智谱 GLM（BigModel）", "https://open.bigmodel.cn/api/paas/v4", "glm-4.5"),
+        ModelPresetSeed("baidu", "百度千帆（文心一言）", "https://qianfan.baidubce.com/v2", "ernie-4.5-turbo-128k"),
+        ModelPresetSeed("doubao", "字节豆包（火山方舟）", "https://ark.cn-beijing.volces.com/api/v3", "doubao-1-5-pro-32k-250115"),
+        ModelPresetSeed("hunyuan", "腾讯混元（Hunyuan）", "https://api.hunyuan.cloud.tencent.com/v1", "hunyuan-turbos-latest"),
+        ModelPresetSeed("spark", "讯飞星火（Spark）", "https://spark-api-open.xf-yun.com/v1", "4.0Ultra"),
+        ModelPresetSeed("minimax", "MiniMax（稀宇科技）", "https://api.minimax.chat/v1", "MiniMax-Text-01"),
+        ModelPresetSeed("stepfun", "阶跃星辰（StepFun）", "https://api.stepfun.com/v1", "step-2-16k"),
+        ModelPresetSeed("baichuan", "百川智能（Baichuan）", "https://api.baichuan-ai.com/v1", "Baichuan4"),
+        ModelPresetSeed("yi", "零一万物（Yi）", "https://api.lingyiwanwu.com/v1", "yi-large"),
+        ModelPresetSeed("siliconflow", "硅基流动（SiliconFlow）", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
+        ModelPresetSeed("sensenova", "商汤日日新（SenseNova）", "https://api.sensenova.cn/compatible-mode/v1", "SenseChat-5"),
+        ModelPresetSeed("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/auto", enabled = false),
+        ModelPresetSeed("ollama", "本地 Ollama", "http://127.0.0.1:11434/v1", "qwen3:8b", enabled = false),
+    )
+
+    /** 对已有数据库幂等补齐缺失的模型厂商预设（不覆盖用户已配置的密钥/模型）。 */
+    private fun ensureModelPresets() {
+        val t = now()
+        var added = 0
+        modelPresetSeeds.forEach { m ->
+            if (count("SELECT COUNT(*) FROM model_preset WHERE provider=?", m.provider) == 0L) {
+                exec(
+                    "INSERT INTO model_preset(id,provider,name,base_url,default_model,api_key_mask,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                    uuid(), m.provider, m.name, m.baseUrl, m.defaultModel,
+                    if (m.provider == "ollama") "" else "sk-****", m.enabled, t
+                )
+                added++
+            }
+        }
+        if (added > 0) log.info("已补充模型预设厂商 {} 个", added)
     }
 
     // ---------------------------------------------------------------- seed
@@ -229,19 +278,9 @@ object Db {
                 listOf("task_done", "approval", "task_failed", "system")[i], "inbox", "sent", t - i * 3600_000L)
         }
 
-        listOf(
-            listOf("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4.1", true),
-            listOf("anthropic", "Anthropic", "https://api.anthropic.com", "claude-sonnet-4", true),
-            listOf("google", "Google Gemini", "https://generativelanguage.googleapis.com", "gemini-2.5-pro", true),
-            listOf("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", true),
-            listOf("qwen", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-max", true),
-            listOf("kimi", "Kimi", "https://api.moonshot.cn/v1", "kimi-k2", false),
-            listOf("glm", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4.5", true),
-            listOf("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/auto", false),
-            listOf("ollama", "本地 Ollama", "http://127.0.0.1:11434/v1", "qwen3:8b", false)
-        ).forEach { m ->
+        modelPresetSeeds.forEach { m ->
             exec("INSERT INTO model_preset(id,provider,name,base_url,default_model,api_key_mask,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                uuid(), m[0], m[1], m[2], m[3], if (m[0] == "ollama") "" else "sk-****", m[4] as Boolean, t)
+                uuid(), m.provider, m.name, m.baseUrl, m.defaultModel, if (m.provider == "ollama") "" else "sk-****", m.enabled, t)
         }
 
         exec("INSERT INTO api_connector(id,name,base_url,auth_type,auth_mask,endpoints,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)",

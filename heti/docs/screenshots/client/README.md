@@ -9,6 +9,7 @@
 | settings-server.png | 登录后 设置 → 账户：服务器地址配置、真实登录账号与在线状态、同步摘要 |
 | main-conversation.png | 新版主界面：左上角姓名与在线状态垂直居中；右上角“已完成 / 默认模型 / 工具”按钮和开关居中对齐；聊天信息流保持在最底显示 |
 | chat-history-scroll.png | 聊天信息流上滑查看历史消息，右下角出现“↓ 回到底部”按钮，点击后回到最新消息底部 |
+| model-dropdown.png | 右上角模型下拉列表统一来自后台同步的模型预设（仅展示已配置可用密钥/本机模型的预设，不再出现 OpenCode 内置模型） |
 | multiline-input.png | 输入框多行上限 10 行并显示上下滚动条（粘贴 16 行时仅显示最后 10 行，右侧出现滚动条） |
 | deepseek-chat.png | 真实 DeepSeek Flash APIKey 对话：任务 Completed、model=deepseek-flash，消息已同步后台 |
 | deepseek-db.png | DeepSeek 调用数据库 MCP 工具：查询运营管理库（只读）`SELECT COUNT(*) FROM task`，返回 task_count |
