@@ -149,7 +149,7 @@ jlink 模块已包含 `java.sql`（JDBC 必需）、`java.desktop`、`java.net.h
 需要重新获取时：
 
 ```bash
-scripts/fetch-opencode.sh            # 下载 v1.19.6 并校验 SHA256，放入 desktop 资源目录
+scripts/fetch-opencode.sh            # 下载/校验多平台 OpenCode v1.19.6 到 desktop/opencode-runtimes/（all 或指定平台）
 cd desktop && ./gradlew :composeApp:createDistributable
 ```
 

@@ -1,0 +1,2 @@
+# 保留多平台 OpenCode sidecar 二进制原样，不做换行符转换
+heti/desktop/opencode-runtimes/** -text

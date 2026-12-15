@@ -64,7 +64,7 @@ bash packaging/linux/build-appimage.sh
 
 真实 sidecar 接入：
 
-- 已下载 OpenCode v1.19.6（MIT）并随安装包分发：`desktop/composeApp/src/desktopMain/resources/sidecar/opencode`
+- 已下载 OpenCode v1.19.6（MIT）多平台运行时并随 Git 仓库保存于 `desktop/opencode-runtimes/`，Gradle 按构建主机自动打包进安装包（详见第 18 节）
 - 首次启动自动释放到 `~/.heti/bin/opencode`，独立数据目录 `~/.heti/opencode-home`（避免与用户其他版本数据库冲突）
 - 启动参数 `serve --hostname 127.0.0.1 --port <随机>`，密码经 `OPENCODE_SERVER_PASSWORD` 注入，`/global/health` Basic Auth 探活
 
@@ -320,3 +320,23 @@ Linux 安装包产物（x86_64，均自包含裁剪 JRE + sidecar + JDBC 驱动 
   - 新增 `SidecarBootstrapTest`：构造 >10MB、具备执行权限但执行即 `exit 126` 的伪 sidecar，验证能自动重新释放并通过 `--version`/启动校验。
 - 实测复现与修复：将 `/root/.heti/bin/opencode` 替换为启动即 `exit 126` 的 11MB 伪文件后启动客户端，日志显示“sidecar 版本校验失败 exit=126 → 检测到失效的 sidecar → 从安装包重新释放 → sidecar 已就绪”，释放后的二进制 SHA256 与安装包内置资源一致（`aab0a58c…1173`，v1.19.6），客户端登录后 sidecar 正常启动并连接运营网关。
 - 桌面端测试：**16/16 通过**；deb / rpm / AppImage 已重新产出。
+
+
+## 18. 多平台 OpenCode 运行时入库 Git（Mac / Windows / Linux 可直接打包运行）
+
+- 已将 OpenCode v1.19.6 全平台运行时放入仓库并纳入 Git 版本管理：
+  - `desktop/opencode-runtimes/linux-x64/opencode`（ELF x86-64）
+  - `desktop/opencode-runtimes/linux-arm64/opencode`（ELF aarch64）
+  - `desktop/opencode-runtimes/macos-arm64/opencode`（Mach-O arm64）
+  - `desktop/opencode-runtimes/macos-x64/opencode`（Mach-O x86_64）
+  - `desktop/opencode-runtimes/windows-x64/opencode.exe`（PE x86-64）
+  - `desktop/opencode-runtimes/windows-arm64/opencode.exe`（PE ARM64）
+  - 附带 `SHA256SUMS`、`README.md` 与 `.gitattributes`（`-text` 防止二进制换行转换）。
+- `desktop/composeApp/build.gradle.kts` 新增 `stageSidecarRuntime` 任务：按当前主机 `os.name/os.arch` 自动选择对应平台运行时并复制为 jar 资源 `/sidecar/opencode`（可用 `-Pheti.sidecarPlatform=macos-arm64` 覆盖）；因此其它电脑 `git clone` 后在 Mac/Windows/Linux 直接 `./gradlew run` / `createDistributable` / 平台打包命令即可，无需本机预置 `~/.heti/bin/opencode`。
+- `SidecarBootstrap` 适配跨平台文件名：Linux/macOS 释放为 `~/.heti/bin/opencode`，Windows 释放为 `~/.heti/bin/opencode.exe`，保留 `--version` 自检与失效自动重新释放修复。
+- `scripts/fetch-opencode.sh` 更新为可下载 `all` 或指定平台到 `desktop/opencode-runtimes/` 并按 `SHA256SUMS` 校验。
+- 实测验证：
+  - 默认 Linux x64 打包/测试通过，`desktopTest` **16/16 通过**；
+  - 使用 `-Pheti.sidecarPlatform=macos-arm64`、`windows-x64`、`linux-arm64` 生成 JAR 后校验 `sidecar/opencode` 的 SHA256 分别与对应平台运行时完全一致；Windows 版本为 `MZ` PE 可执行文件，macOS 版本为 Mach-O，Linux arm64 为 ELF aarch64；
+  - 六个运行时 `sha256sum -c SHA256SUMS` 全部通过；
+  - deb / rpm / AppImage 已重新产出（含对应平台 sidecar 资源）。
