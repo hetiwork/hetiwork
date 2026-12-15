@@ -414,6 +414,28 @@ async function main() {
   r = await api('/api/mobile/tasks?page=1&size=20&deviceId=E2E-DEV-0', { token: mobileToken })
   ok('小程序任务按客户端过滤返回空', r.status === 200 && r.data.items.length === 0)
 
+  console.log('\n[12] 客户端密码登录：短信重置密码并用密码登录')
+  const pwdPhone = '13800138000'
+  r = await api('/api/mobile/auth/sms/send', { method: 'POST', body: { phone: pwdPhone, purpose: 'reset' } })
+  ok('发送重置密码验证码', r.status === 200 && r.data.devCode === '123456', JSON.stringify(r.data).slice(0, 100))
+  r = await api('/api/mobile/auth/password/reset', { method: 'POST', body: { phone: pwdPhone, code: '123456', newPassword: 'HeTi@123456' } })
+  ok('设置新登录密码', r.status === 200, JSON.stringify(r.data).slice(0, 100))
+  r = await api('/api/mobile/auth/login', { method: 'POST', body: { phone: pwdPhone, password: 'HeTi@123456' } })
+  ok('使用密码登录成功', r.status === 200 && !!r.data.token)
+  r = await api('/api/mobile/auth/login', { method: 'POST', body: { phone: pwdPhone, password: 'wrong-password' } })
+  ok('错误密码登录被拒绝', r.status === 401)
+  r = await api('/api/mobile/auth/password/reset', { method: 'POST', body: { phone: pwdPhone, code: '000000', newPassword: 'Another@123' } })
+  ok('错误验证码重置密码被拒绝', r.status === 400)
+
+  console.log('\n[13] Mock 验证码登录（无需先获取验证码）')
+  const mockPhone = '137' + String(Date.now()).slice(-8)
+  r = await api('/api/mobile/auth/login', { method: 'POST', body: { phone: mockPhone, code: '123456' } })
+  ok('Mock 通用验证码 123456 直接登录', r.status === 200 && !!r.data.token)
+  r = await api('/api/mobile/auth/login', { method: 'POST', body: { phone: mockPhone, code: '654321' } })
+  ok('Mock 错误验证码被拒绝', r.status === 400)
+  r = await api('/api/mobile/auth/sms/send', { method: 'POST', body: { phone: mockPhone, purpose: 'login' } })
+  ok('Mock 发送验证码返回 123456 与冷却时间', r.status === 200 && r.data.devCode === '123456' && r.data.cooldownSeconds === 60)
+
   console.log(`\n===== E2E 结果: ${passed} 通过, ${failures.length} 失败 =====`)
   if (failures.length) {
     console.log(failures.map((f) => ' - ' + f).join('\n'))

@@ -60,9 +60,16 @@ private fun verifySms(phone: String, code: String, purpose: String): Boolean {
     val row = Db.one(
         "SELECT id FROM sms_code WHERE phone=? AND code=? AND purpose=? AND used=FALSE AND expires_at>? ORDER BY created_at DESC",
         phone, code, purpose, Db.now()
-    ) { it.getString(1) } ?: return false
-    Db.exec("UPDATE sms_code SET used=TRUE WHERE id=?", row)
-    return true
+    ) { it.getString(1) }
+    if (row != null) {
+        Db.exec("UPDATE sms_code SET used=TRUE WHERE id=?", row)
+        return true
+    }
+    // Mock 模式（未配置阿里云短信通道）：通用验证码 123456，无需先点击“获取验证码”也可直接登录/重置密码
+    val provider = Db.setting("smsProvider", Cfg.smsProvider)
+    val keyId = Db.setting("aliyunSmsKeyId", Cfg.aliSmsKeyId)
+    val configured = provider == "aliyun" && keyId.isNotBlank()
+    return !configured && code == "123456"
 }
 
 private fun createUser(phone: String): Triple<String, String, String> {
@@ -106,6 +113,7 @@ fun Route.mobileRoutes() {
                 obj(
                     "message" to if (realSent) "验证码已发送" else "开发模式：验证码为 123456",
                     "devCode" to if (realSent) null else code,
+                    "cooldownSeconds" to 60,
                     "expiresIn" to 300
                 )
             )
@@ -135,6 +143,20 @@ fun Route.mobileRoutes() {
             }
             Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), u.first)
             call.respond(issueLogin(u.first, u.second, u.third))
+        }
+
+        post("/auth/password/reset") {
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val phone = b.str("phone")?.trim().orEmpty()
+            val code = b.str("code")?.trim().orEmpty()
+            val newPassword = b.str("newPassword").orEmpty()
+            if (!phoneRegex.matches(phone)) return@post call.badRequest("手机号格式不正确")
+            if (newPassword.length < 6) return@post call.badRequest("密码至少 6 位")
+            if (!verifySms(phone, code, "reset")) return@post call.badRequest("验证码错误或已过期")
+            val user = Db.one("SELECT id FROM app_user WHERE phone=?", phone) { it.getString(1) }
+                ?: return@post call.notFound("账号不存在，请先使用验证码登录")
+            Db.exec("UPDATE app_user SET password_hash=? WHERE id=?", Security.hash(newPassword), user)
+            call.ok("message" to "密码已设置，请使用新密码登录")
         }
 
         get("/auth/me") {
