@@ -389,6 +389,13 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+}
 .audit-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .audit-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 8px 0; }
 .audit-stat { background: #fff; border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: 10px 12px; animation: heti-card-in 0.18s ease both; }

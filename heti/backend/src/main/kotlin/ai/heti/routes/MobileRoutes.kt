@@ -56,6 +56,16 @@ private fun issueLogin(userId: String, phone: String, nickname: String): JsonObj
         "user" to obj("id" to userId, "phone" to phone, "nickname" to nickname)
     )
 
+private fun normalizeTaskStatus(value: String?): String = when (value?.trim()?.lowercase()) {
+    "pending" -> "Pending"
+    "running", "busy" -> "Running"
+    "waiting", "waitingapproval", "waiting_approval", "approval" -> "WaitingApproval"
+    "completed", "done", "success", "idle" -> "Completed"
+    "failed", "error" -> "Failed"
+    "cancelled", "canceled", "stopped" -> "Cancelled"
+    else -> "Running"
+}
+
 private fun verifySms(phone: String, code: String, purpose: String): Boolean {
     val row = Db.one(
         "SELECT id FROM sms_code WHERE phone=? AND code=? AND purpose=? AND used=FALSE AND expires_at>? ORDER BY created_at DESC",
@@ -560,6 +570,102 @@ fun Route.mobileRoutes() {
                 count++
             }
             call.ok("message" to "已记录 $count 条审计事件", "count" to count)
+        }
+
+        // 客户端真实数据同步：任务元数据、消息快照、交付物（设备令牌鉴权）
+        post("/tasks/sync") {
+            val deviceId = call.requireDevice() ?: return@post
+            val userId = Db.one("SELECT user_id FROM device WHERE device_id=?", deviceId) { it.getString(1) }
+                ?: return@post call.notFound("设备不存在")
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val id = b.str("id")?.trim().orEmpty()
+            if (!Regex("^[A-Za-z0-9_.:-]{1,64}$").matches(id)) return@post call.badRequest("任务 ID 不合法")
+            val title = b.str("title")?.trim()?.take(300)?.ifEmpty { "未命名任务" } ?: "未命名任务"
+            val prompt = b.str("prompt")?.take(20_000).orEmpty()
+            val status = normalizeTaskStatus(b.str("status"))
+            val model = b.str("model")?.trim()?.take(128)?.takeIf { it.isNotEmpty() }
+            val artifactsJson = (b["artifacts"] ?: JsonArray(emptyList())).toString()
+            val now = Db.now()
+            val createdAt = b.long("createdAt")?.takeIf { it > 0 } ?: now
+            val updatedAt = b.long("updatedAt")?.takeIf { it > 0 } ?: now
+            val existing = Db.one("SELECT user_id,device_id,status,source,prompt FROM task WHERE id=?", id) {
+                listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5) ?: "")
+            }
+            if (existing == null) {
+                Db.exec(
+                    "INSERT INTO task(id,user_id,device_id,title,prompt,status,model,pinned,artifacts_json,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,FALSE,?,?,?,?)",
+                    id, userId, deviceId, title, prompt, status, model, artifactsJson, "desktop", createdAt, updatedAt
+                )
+                AuditLog.record(userId, deviceId, id, "task", "创建任务", title, prompt.take(500), model, createdAt = now)
+            } else {
+                if (existing[1] != null && existing[1] != deviceId) return@post call.notFound("任务不属于当前设备")
+                Db.exec(
+                    "UPDATE task SET title=?, prompt=CASE WHEN ?<>'' THEN ? ELSE prompt END, status=?, model=?, artifacts_json=?, updated_at=? WHERE id=? AND device_id=?",
+                    title, prompt, prompt, status, model, artifactsJson, updatedAt, id, deviceId
+                )
+                if (existing[2] != status) {
+                    val action = when (status) {
+                        "Completed" -> "任务完成"; "Failed" -> "任务失败"; "Cancelled" -> "任务取消"
+                        "Running" -> "任务运行中"; "WaitingApproval" -> "任务等待审批"; else -> "任务状态更新"
+                    }
+                    AuditLog.record(userId, deviceId, id, "task", action, title, "状态：$status", model, createdAt = now)
+                } else if (artifactsJson != "[]") {
+                    AuditLog.record(userId, deviceId, id, "artifact", "同步交付物", title, artifactsJson.take(300), model, createdAt = now)
+                }
+            }
+            call.ok("id" to id, "status" to status)
+        }
+
+        post("/tasks/{id}/messages/sync") {
+            val deviceId = call.requireDevice() ?: return@post
+            val taskId = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val owner = Db.one("SELECT device_id FROM task WHERE id=?", taskId) { it.getString(1) }
+            if (owner == null || owner != deviceId) return@post call.notFound("任务不存在")
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val messages = b["messages"] as? JsonArray ?: return@post call.badRequest("缺少 messages")
+            val seen = HashSet<String>()
+            var count = 0
+            Db.tx { c ->
+                c.prepareStatement("DELETE FROM message WHERE task_id=?").use { ps ->
+                    ps.setString(1, taskId); ps.executeUpdate()
+                }
+                c.prepareStatement("INSERT INTO message(id,task_id,role,content,tools_json,created_at) VALUES(?,?,?,?,?,?)").use { ps ->
+                    messages.forEach { el ->
+                        val o = el as? JsonObject ?: return@forEach
+                        val content = o.str("content")?.take(100_000) ?: return@forEach
+                        val role = when (o.str("role")?.lowercase()) {
+                            "user" -> "user"; "system" -> "system"; else -> "assistant"
+                        }
+                        val rawId = o.str("id")?.trim().orEmpty()
+                        val id = if (Regex("^[A-Za-z0-9_.:-]{1,64}$").matches(rawId) && seen.add(rawId)) rawId else Db.uuid()
+                        val tools = o["tools"]?.takeIf { it !is JsonNull }?.toString()
+                        ps.setString(1, id)
+                        ps.setString(2, taskId)
+                        ps.setString(3, role)
+                        ps.setString(4, content)
+                        ps.setString(5, tools)
+                        ps.setLong(6, o.long("createdAt")?.takeIf { it > 0 } ?: Db.now())
+                        ps.executeUpdate()
+                        count++
+                    }
+                }
+                c.prepareStatement("UPDATE task SET updated_at=? WHERE id=?").use { ps ->
+                    ps.setLong(1, Db.now()); ps.setString(2, taskId); ps.executeUpdate()
+                }
+            }
+            call.ok("count" to count)
+        }
+
+        delete("/tasks/{id}") {
+            val deviceId = call.requireDevice() ?: return@delete
+            val taskId = call.parameters["id"] ?: return@delete call.badRequest("缺少任务 ID")
+            val owner = Db.one("SELECT device_id FROM task WHERE id=?", taskId) { it.getString(1) }
+            if (owner == null || owner != deviceId) return@delete call.notFound("任务不存在")
+            Db.exec("DELETE FROM message WHERE task_id=?", taskId)
+            Db.exec("DELETE FROM artifact_blob WHERE task_id=?", taskId)
+            Db.exec("DELETE FROM device_command WHERE task_id=?", taskId)
+            Db.exec("DELETE FROM task WHERE id=? AND device_id=?", taskId, deviceId)
+            call.ok("message" to "已删除")
         }
 
         post("/tasks/{id}/result") {

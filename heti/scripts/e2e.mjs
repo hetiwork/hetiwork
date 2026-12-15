@@ -436,6 +436,64 @@ async function main() {
   r = await api('/api/mobile/auth/sms/send', { method: 'POST', body: { phone: mockPhone, purpose: 'login' } })
   ok('Mock 发送验证码返回 123456 与冷却时间', r.status === 200 && r.data.devCode === '123456' && r.data.cooldownSeconds === 60)
 
+  console.log('\n[14] 设备真实数据同步（任务/消息/交付物文件）')
+  const syncDeviceId = 'E2E-SYNC-' + Date.now()
+  r = await api('/api/gateway/devices/register', {
+    method: 'POST', token: mobileToken,
+    body: { deviceId: syncDeviceId, deviceName: '同步测试客户端', platform: 'linux-x64', appVersion: '1.0.0' }
+  })
+  const syncDeviceToken = r.data?.deviceToken
+  ok('同步测试客户端注册', r.status === 200 && !!syncDeviceToken)
+  const syncTaskId = 'ses_e2e_sync_' + Date.now()
+  const syncNow = Date.now()
+  r = await api('/api/gateway/tasks/sync', { method: 'POST', body: { id: syncTaskId, title: 'x', status: 'Running' } })
+  ok('设备同步接口需要设备令牌', r.status === 401)
+  r = await api('/api/gateway/tasks/sync', {
+    method: 'POST', token: syncDeviceToken,
+    body: { id: syncTaskId, title: '设备同步验证任务', prompt: '验证同步', status: 'Running', model: 'mockai/mock-model', artifacts: [], createdAt: syncNow, updatedAt: syncNow }
+  })
+  ok('设备同步任务元数据', r.status === 200 && r.data.id === syncTaskId && r.data.status === 'Running')
+  r = await api(`/api/gateway/tasks/${syncTaskId}/messages/sync`, {
+    method: 'POST', token: syncDeviceToken,
+    body: { messages: [
+      { id: 'msg_sync_user_1', role: 'user', content: '请生成文档', createdAt: syncNow },
+      { id: 'msg_sync_assistant_1', role: 'assistant', content: '已完成文档生成', createdAt: syncNow + 1000 }
+    ] }
+  })
+  ok('设备同步消息快照', r.status === 200 && r.data.count === 2)
+  const syncArtifactText = '设备真实交付物内容'
+  const syncArtifactBytes = Buffer.from(syncArtifactText, 'utf8')
+  r = await api(`/api/gateway/tasks/${syncTaskId}/artifacts/upload`, {
+    method: 'POST', token: syncDeviceToken,
+    body: { name: '同步验证.txt', mime: 'text/plain', contentBase64: syncArtifactBytes.toString('base64') }
+  })
+  ok('设备上传真实交付物文件', r.status === 200 && r.data.sizeBytes === syncArtifactBytes.length)
+  r = await api('/api/gateway/tasks/sync', {
+    method: 'POST', token: syncDeviceToken,
+    body: {
+      id: syncTaskId, title: '设备同步验证任务', prompt: '验证同步', status: 'Completed', model: 'mockai/mock-model',
+      artifacts: [{ name: '同步验证.txt', type: 'File', summary: '设备上传', mime: 'text/plain', sizeBytes: syncArtifactBytes.length, createdAt: syncNow }],
+      createdAt: syncNow, updatedAt: syncNow + 2000
+    }
+  })
+  ok('设备同步完成状态与交付物', r.status === 200 && r.data.status === 'Completed')
+  r = await api(`/api/admin/tasks/${syncTaskId}`, { token: adminToken })
+  ok('后台可见设备同步任务详情', r.status === 200 && r.data.status === 'Completed' && r.data.messages.length === 2 && r.data.artifacts.length === 1)
+  r = await api(`/api/admin/tasks/${syncTaskId}/artifacts/0/download`, { token: adminToken })
+  ok('后台可下载设备上传交付物', r.status === 200 && r.data === syncArtifactText)
+  r = await api(`/api/gateway/tasks/${syncTaskId}`, { method: 'DELETE', token: syncDeviceToken })
+  ok('设备删除同步任务', r.status === 200)
+  r = await api(`/api/admin/tasks/${syncTaskId}`, { token: adminToken })
+  ok('后台任务与设备删除同步', r.status === 404)
+
+  // 清理本次测试创建的模型预设与外部 API 连接器，避免污染客户端同步配置
+  try {
+    if (createdModel) await api(`/api/admin/model-presets/${createdModel.id}`, { method: 'DELETE', token: adminToken })
+    const connsEnd = await api('/api/admin/api-connectors', { token: adminToken })
+    const e2eConn = connsEnd.data?.find?.((c) => c.name === 'E2E连接器' + stamp)
+    if (e2eConn) await api(`/api/admin/api-connectors/${e2eConn.id}`, { method: 'DELETE', token: adminToken })
+  } catch (_) { /* 清理失败不影响测试结果 */ }
+
   console.log(`\n===== E2E 结果: ${passed} 通过, ${failures.length} 失败 =====`)
   if (failures.length) {
     console.log(failures.map((f) => ' - ' + f).join('\n'))

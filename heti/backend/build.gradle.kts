@@ -64,9 +64,10 @@ tasks.withType<JavaCompile> {
 
 val adminUiDist = rootProject.file("../admin-ui/dist")
 val syncAdminUi by tasks.registering(Copy::class) {
+    onlyIf { adminUiDist.exists() }
+    doFirst { delete(layout.buildDirectory.dir("generated/admin-ui")) }
     from(adminUiDist)
     into(layout.buildDirectory.dir("generated/admin-ui/static"))
-    onlyIf { adminUiDist.exists() }
 }
 
 sourceSets {

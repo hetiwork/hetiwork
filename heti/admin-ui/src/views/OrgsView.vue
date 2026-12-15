@@ -36,9 +36,18 @@
                 <span class="org-name">{{ data.name }}</span>
                 <span class="org-count">{{ data.userCount ?? 0 }} 人</span>
                 <span class="org-actions" @click.stop>
-                  <el-button link size="small" type="primary" @click="openCreate(data)">新增子级</el-button>
-                  <el-button link size="small" @click="openEdit(data)">编辑</el-button>
-                  <el-button link size="small" type="danger" @click="removeOrg(data)">删除</el-button>
+                  <el-dropdown trigger="click" placement="bottom-end" @command="onOrgCommand($event, data)">
+                    <button type="button" class="org-more-btn" aria-label="更多操作">⋯</button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="add">新增子级</el-dropdown-item>
+                        <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                        <el-dropdown-item command="delete" divided>
+                          <span class="org-delete-text">删除</span>
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </span>
               </div>
             </template>
@@ -183,6 +192,12 @@ function onSelect(data: OrgNode) {
   selectedId.value = selectedId.value === data.id ? null : data.id
 }
 
+function onOrgCommand(command: string, node: OrgNode) {
+  if (command === 'add') openCreate(node)
+  else if (command === 'edit') openEdit(node)
+  else if (command === 'delete') removeOrg(node)
+}
+
 async function updateUserOrg(row: UserItem, val: string) {
   try {
     await usersApi.update(row.id, { orgId: val || '' })
@@ -291,8 +306,21 @@ onMounted(() => { loadTree(); loadUsers() })
 }
 .org-name { color: #191919; font-weight: 500; white-space: nowrap; }
 .org-count { color: #999; font-size: 11px; }
-.org-actions { margin-left: auto; display: inline-flex; gap: 2px; opacity: 0.85; }
-.org-actions .el-button { font-size: 11px; height: 20px; padding: 0 3px; margin-left: 0; }
+.org-actions { margin-left: auto; display: inline-flex; align-items: center; opacity: 0.85; }
+.org-more-btn {
+  border: none;
+  background: transparent;
+  color: #666;
+  cursor: pointer;
+  width: 24px;
+  height: 22px;
+  line-height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  font-size: 16px;
+}
+.org-more-btn:hover { background: rgba(0, 0, 0, 0.06); color: #191919; }
+.org-delete-text { color: var(--el-color-danger); }
 .member-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)) !important; }
 :deep(.el-tree-node__content) { height: 32px; border-radius: 6px; }
 :deep(.el-tree-node__content:hover) { background: rgba(7,193,96,0.08); }

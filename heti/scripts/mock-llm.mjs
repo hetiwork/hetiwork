@@ -94,9 +94,36 @@ const server = http.createServer((req, res) => {
       return
     }
 
-    // 第 1 轮：返回一个工具调用
+    // 第 1 轮：返回一个工具调用（可按提示词触发本地能力 MCP 工具）
     const names = new Set(toolNames)
-    const toolName = ['bash', 'shell'].find((n) => names.has(n)) || toolNames[0]
+    const findTool = (suffix) => toolNames.find((n) => n === suffix || n.endsWith('_' + suffix) || n.includes(suffix))
+    let toolName = ['bash', 'shell'].find((n) => names.has(n)) || toolNames[0]
+    let toolArgs = toolName === 'bash' || toolName === 'shell'
+      ? JSON.stringify({ command: 'echo heti-tool-ok', description: '打印验证标记' })
+      : JSON.stringify({ query: 'heti' })
+    if (userText.includes('生成文档')) {
+      const n = findTool('heti_document_generate')
+      if (n) {
+        toolName = n
+        toolArgs = JSON.stringify({
+          title: '核体MCP能力测试',
+          format: 'docx',
+          lines: ['# 核体 HeTi MCP 文档生成测试', '本文件由本地能力服务生成并交付。', '| 项目 | 结果 |', '| --- | --- |', '| 文档解析 | 正常 |', '| 图片生成 | 正常 |'],
+        })
+      }
+    } else if (userText.includes('生成图片')) {
+      const n = findTool('heti_image_generate')
+      if (n) {
+        toolName = n
+        toolArgs = JSON.stringify({ prompt: '核体 HeTi 企业级智能体工作台能力测试图片', width: 900, height: 520, outputName: 'heti-capability-test.png' })
+      }
+    } else if (userText.includes('数据库连接')) {
+      const n = findTool('heti_db_list_connections')
+      if (n) { toolName = n; toolArgs = '{}' }
+    } else if (userText.includes('外部API')) {
+      const n = findTool('heti_api_list')
+      if (n) { toolName = n; toolArgs = '{}' }
+    }
     if (!toolName) {
       // 没有工具时直接流式文本回复
       const answer = '已收到指令：' + userText.slice(0, 60) + '。这是多轮流式回复。'
@@ -114,10 +141,7 @@ const server = http.createServer((req, res) => {
       }
       return
     }
-    const args = toolName === 'bash' || toolName === 'shell'
-      ? JSON.stringify({ command: 'echo heti-tool-ok', description: '打印验证标记' })
-      : JSON.stringify({ query: 'heti' })
-    const toolCall = { index: 0, id: 'call_heti_1', type: 'function', function: { name: toolName, arguments: args } }
+    const toolCall = { index: 0, id: 'call_heti_1', type: 'function', function: { name: toolName, arguments: toolArgs } }
     if (payload.stream) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
       res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: { role: 'assistant', content: null, tool_calls: [toolCall] }, finish_reason: null }] })}\n\n`)

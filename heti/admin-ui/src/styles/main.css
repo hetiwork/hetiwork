@@ -302,7 +302,7 @@ a {
 
 /* ===== 第三轮细节修正 ===== */
 /* 页头紧凑、标题单行 */
-.page-header { margin-bottom: 4px !important; align-items: center !important; }
+.page-header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 4px !important; align-items: center !important; }
 .page-title { font-size: 17px !important; line-height: 1.3 !important; margin: 0 !important; white-space: nowrap !important; }
 .page-desc { font-size: 11px !important; margin: 2px 0 0 0 !important; line-height: 1.35 !important; }
 .el-dialog__title, .el-message-box__title, .el-drawer__title, .drawer-title, .card-title-plain, .section-title {
@@ -380,6 +380,10 @@ a {
 .el-dialog__header, .el-drawer__header {
   border-bottom: 1px solid var(--divider-color);
   margin-right: 0 !important;
+}
+/* 统一所有弹窗表单顶部间距，保持新增/编辑类表单视觉一致 */
+.el-dialog .el-form {
+  padding-top: 10px;
 }
 .el-pagination.is-background .el-pager li {
   border-radius: 6px !important;

@@ -210,3 +210,101 @@ Linux 安装包产物（x86_64，均自包含裁剪 JRE + sidecar + JDBC 驱动 
 - Mock 验证码：默认 Mock 模式验证码固定 **123456**，即使不先点击“获取验证码”也可直接登录/重置密码；发送验证码接口返回 `devCode=123456` 与 `cooldownSeconds=60`。
 - E2E：98/98 通过（新增 Mock 通用验证码直接登录、错误验证码拒绝、返回 devCode/cooldown 校验）。
 - README.md 已重写并与当前实现保持一致；已清理项目内临时文件、构建中间目录与开发日志。
+
+
+## 14. 第十轮需求验证（真实任务流程、OpenCode 能力、前后台同步与 UI 细节）
+
+### 14.1 真实 OpenCode 运行时（移除演示模式）
+- 删除 `DemoOpenCodeApi` 与所有“演示模式”回退；sidecar 启动失败时显示明确错误页与“重试启动/退出登录”，不再用本地假数据充当对话。
+- 登录后启动顺序：同步后台模型/API/数据库配置 → 启动本地能力 MCP → 生成 `~/.heti/opencode-home/opencode-config.json`（模型 provider + `heti-capabilities` MCP，文件权限 600）→ 启动随包分发 OpenCode v1.19.6 sidecar（`HETI_OPENCODE_BIN` 未设置时使用 `~/.heti/bin/opencode`，SHA256 与安装包内置资源一致）→ 建立网关同步。
+- 实测：删除 `HETI_OPENCODE_BIN` 环境变量后仍以随包 sidecar 启动成功；使用后台配置的本地 OpenAI 兼容模型完成两轮工具调用与流式回复（`scripts/mock-llm.mjs` 日志显示 round=1、round=2，界面显示工具卡与流式答复）。
+
+### 14.2 左上角在线状态与真实长连接
+- 客户端登录后调用 `/api/gateway/devices/register` 并连接 `/ws/device`，每 20 秒心跳、断线自动重连；左上角单行显示“张三 · 在线/离线”，不再显示演示模式或 sidecar 标签。
+- 实测：登录后后台 `/healthz` 的 `onlineDevices` 由 0 变 1，设备列表显示 online；重启后台后客户端日志出现“网关连接重试 → 已连接运营网关”，重新注册上线，界面保持“在线”，`onlineDevices=1`；退出登录后 `onlineDevices=0`（WS 关闭自动置离线）。
+
+### 14.3 前后台真实数据同步
+- 新增设备端同步接口：`POST /api/gateway/tasks/sync`（任务元数据/状态/交付物 JSON，按设备令牌鉴权，任务 ID 扩展至 VARCHAR(64)）、`POST /api/gateway/tasks/{id}/messages/sync`（消息快照）、既有 `POST /api/gateway/tasks/{id}/artifacts/upload`、`DELETE /api/gateway/tasks/{id}`。
+- 客户端同步服务（`GatewaySyncService`）监听 OpenCode 全局事件：任务创建/更新/删除、消息更新、工具完成、会话 busy/idle 状态；以独立状态跟踪器记录完成态，最终写入后台 `Completed`，不会因后续部件事件覆盖回 `Running`。
+- 双向实测：
+  1. 桌面端新建任务“请生成文档并总结结果” → OpenCode 调用能力 MCP `heti_document_generate` → 生成 `核体MCP能力测试.docx` → 客户端抽屉展示交付物 → 后台任务详情状态 `Completed`、消息 3 条、交付物 1 个，后台下载返回真实 DOCX（`Microsoft OOXML`，2.5KB）。
+  2. 桌面端“请生成图片并说明” → `heti_image_generate` → 客户端抽屉展示 `heti-capability-test.png`（摘要“图片已生成”）→ 后台交付物类型“1 个图片”，文件可下载。
+  3. 小程序接口创建任务（设备在线）→ 后台 WS 下发 `task.create` → 客户端自动创建 OpenCode 会话、映射任务 ID 并执行 → 后台任务状态 `Completed`、消息 3 条、交付物 `核体MCP能力测试.docx` 完整回传。
+  4. 退出登录后再次使用密码登录：sidecar 与 MCP 重新启动、重新注册上线、后台配置重新同步成功。
+
+### 14.4 OpenCode 本地能力支撑（MCP）
+- 本地能力服务 `CapabilityServer` 仅监听 127.0.0.1，通过 OpenCode 配置 `mcp.heti-capabilities`（remote + X-Heti-Token）注入 10 个工具：
+  - 数据库：`heti_db_list_connections`、`heti_db_inspect_schema`、`heti_db_query`（只读）、`heti_db_execute`（可写连接 + 预览确认）；
+  - 外部 API：`heti_api_list`、`heti_api_call`；
+  - 文档：`heti_document_parse`（DOCX/XLSX/PPTX/DOC/XLS/PDF/TXT/MD/CSV/JSON，图片自动 OCR）、`heti_document_generate`（Word/Excel/PPT）；
+  - OCR 与图片：`heti_image_ocr`（tesseract `chi_sim+eng`）、`heti_image_generate`（本地 PNG 生成）。
+- 实测：OpenCode 向模型上报的工具列表包含全部 `heti-capabilities_*` 10 个工具；直接 MCP 调用验证：数据库表结构读取与 `SELECT COUNT(*) FROM task` 查询返回（PostgreSQL，20ms）、外部 API 调用 `/healthz` 返回 200、DOCX 生成/解析往返、简单 PDF 文本解析、PNG 生成、OCR 识别出“核体 HeTi 能力测试图片”等中文文本。
+- 桌面端测试新增 `OpenCodeConfigWriterTest` 与 `CapabilityServerTest`，测试总数 **15/15 通过**（另含真实 PostgreSQL 与真实 OpenCode 多轮测试）。
+
+### 14.5 客户端 UI 细节（逐项）
+| # | 需求 | 实现与验证 |
+| --- | --- | --- |
+| 2 | 左上角姓名+在线/离线单行、无演示模式、真实对话流 | 顶部单行“张三 · 在线/离线”；无演示模式；真实 OpenCode SSE 流式对话与工具卡实测；截图 `login-verification.png`、`main-conversation.png` |
+| 3 | 任务状态头像占两行高度且文字对齐 | 状态头像固定 22×38dp，右侧标题行 + 状态/标签/时间行左对齐；截图 `main-conversation.png`（并见放大核对） |
+| 4 | 任务右上角“…”菜单位置 | 菜单锚定到“⋯”触发按钮本身并左移对齐侧栏右边界，实测展开在触发按钮正下方；截图 `main-conversation.png` |
+| 5 | 交付物抽屉底色一致、交付物在抽屉内 | 抽屉标题行与内容区统一使用 `palette.card`，交付物卡片仅位于抽屉；截图 `main-conversation.png` |
+| 6 | 任务列表项之间细分隔线 | `LazyColumn` 项间增加 0.5dp 分隔线（浅色 `#DADADA` / 深色 `#3A3A3A`），横向留白 12dp |
+| 7 | “+ 新建”改为“+” | 侧栏按钮仅显示“+”，折叠栏同步“+”，保留 Tooltip“新建任务” |
+| 8 | Shift+Enter 换行并增加输入框高度 | `TextFieldValue` 光标处插入换行；输入框 `heightIn(34dp..140dp)` 随多行内容自动增高；实测打印两行 `line1`/`line2` 且输入区增高，截图 `multiline-input.png` |
+| 9 | 客户端在线状态同步后台 | WebSocket `/ws/device` + 心跳 + 断线重连（修复旧连接回调覆盖新连接状态问题）；后台设备列表 online/offline 与 `/healthz` 一致 |
+| 10 | 前后台真实数据同步 | 见 14.3；E2E 新增 10 项设备真实同步校验，后台任务详情/消息/交付物/下载/删除全部一致 |
+| 11 | 底端 OpenCode 支持数据库/API/文档解析/OCR/文档生成/图片生成 | 见 14.4；能力 MCP 10 工具实测可用 |
+| 12 | 新建/重命名等弹窗风格一致 | 统一 `HetiDialog`（14dp 圆角、`palette.card` 底色、15sp 半粗标题、统一分隔线与 `MiniButton` 底部按钮），替换新建/重命名/删除/权限确认；关于/服务器配置/交付物预览/设置弹窗同步 14dp 圆角与统一字体配色 |
+
+### 14.6 验证命令与结果
+- 后台 E2E：**108/108 通过**（新增第 [14] 组 10 项设备真实数据同步：鉴权、任务同步、消息快照、交付物上传、完成状态、后台详情、后台下载、删除同步）。
+- 桌面端测试：**15/15 通过**（含真实 OpenCode sidecar 多轮流式与真实 PostgreSQL 集成、新增配置生成与能力 MCP 测试）。
+- 小程序静态校验：全部通过。
+- deb / rpm / AppImage 已用最新代码重新产出；客户端截图已更新至 `docs/screenshots/client/`（仅客户端截图，不含后台截图）。
+
+
+## 15. 第十一轮需求验证（UI 微调、后台前端重打包、输入框滚动条、DeepSeek Flash 真实业务验证）
+
+### 15.1 客户端 UI 调整
+- 任务状态头像改为 **38×38dp 正方形**（仍占两行高度，圆角 8dp，居中显示状态首字），任务标题/状态文字保持左对齐。
+- 左上角顶部单行依次为：**Logo / 昵称 / 在线状态 / 刷新图标 / 设置图标 / 折叠箭头**；设置图标打开设置弹窗；移除侧栏底部“设置 / 智能体客户端 / 浅色”整行以及折叠栏底部入口。
+- 输入框多行上限 **10 行**（行高 18dp × 10），超出后内部滚动并显示右侧滚动条（轨道 + 滑块），输入时自动滚动到底部；实测粘贴 16 行仅显示最后 10 行，输入框高度固定为 10 行并出现滚动条；截图 `multiline-input.png`。
+
+### 15.2 后台前端重新编译并打包进 JAR
+- 执行 `admin-ui npm run build` 生成最新 dist；`backend` 的 `syncAdminUi` 任务清理旧资源后拷贝最新 dist，并执行 `./gradlew clean shadowJar` 重新打包。
+- 解压 `heti-admin.jar` 检查全部 19 个 JS 资源：未匹配到“基于 OpenCode（MIT License）构建”或“MIT License）构建”字样；管理后台登录页与布局页已不再展示该固定页脚文案（仅客户端“关于核体”保留 OpenCode MIT 许可声明）。
+- 已重启后台服务运行最新 JAR（`http://127.0.0.1:18080`）。
+
+### 15.3 真实 DeepSeek Flash 业务场景实测
+- 已清理客户端联调用的本地 Mock 模型预设与 E2E 测试预设/连接器，保留后台配置的 DeepSeek Flash（真实 APIKey，`model=deepseek-flash`）；客户端同步配置后 `~/.heti/opencode-home/opencode-config.json` 默认模型为 `deepseek/deepseek-flash`，Provider 仅写入 DeepSeek 真实配置与 `heti-capabilities` MCP。
+- **真实对话与后台同步**：客户端新建任务发送中文提问，DeepSeek 流式回复“我的模型名称是 deepseek-flash”；后台任务详情状态 `Completed`、`model=deepseek-flash`、消息同步包含 user/assistant，设备在线状态 `onlineDevices=1`；截图 `deepseek-chat.png`。
+- **外部数据库**：DeepSeek 调用 `heti-capabilities_heti_db_list_connections` 与 `heti_db_query`，对“运营管理库（只读）”执行 `SELECT COUNT(*) AS task_count FROM task`，返回 `task_count = 112`，客户端/后台消息完整包含工具步骤与最终答案；MCP 日志显示 SQL 耗时 256ms。
+- **外部 API**：DeepSeek 调用 `heti_api_list` 与 `heti_api_call`，调用“运营网关健康检查 API”的“健康检查”`GET /healthz`，返回 HTTP 200、`service=heti-admin`、在线设备数 1；工具步骤与结果同步后台。
+- **上传文档**：通过客户端附件选择器上传 `heti-upload-doc.md`，DeepSeek 准确回答项目代号 `HT-DOC-9527`、预算 `88 万元`、交付日期 `2026-12-31`、负责人 `林晓`；任务 `Completed` 并同步后台消息。
+- **上传图片**：通过客户端附件选择器上传 `heti-upload-image.png`，DeepSeek Flash 识别出底部文字 `HETI-IMG-9527`、左侧红色圆形、右侧蓝色正方形、白色背景和黑色文字；任务 `Completed` 并同步后台消息。
+- **交付物生成与后台下载**：DeepSeek 调用 `heti_document_generate` 生成《DeepSeek交付测试.docx》（含标题/正文/表格），客户端交付物抽屉展示“文档已生成”，后台任务状态 `Completed`、`model=deepseek-flash`、消息 3 条（含工具步骤与最终答复）、交付物 1 个（OfficeDocument，2601 字节），后台下载返回真实 Microsoft OOXML 文件；截图 `deepseek-artifact.png`。
+
+### 15.4 回归与打包结果
+- 后台 E2E：**108/108 通过**；E2E 结束时自动清理其创建的测试模型预设与 API 连接器，保持客户端同步配置干净。
+- 桌面端测试：**15/15 通过**（含真实 OpenCode sidecar、真实 PostgreSQL、配置生成与能力 MCP 测试）。
+- 小程序静态校验：全部通过。
+- deb / rpm / AppImage 已用最新代码重新产出；客户端截图已更新至 `docs/screenshots/client/`（仅客户端截图，不含后台截图）。
+
+
+## 16. 第十二轮需求验证（后台布局/交互优化 + 客户端对齐与聊天历史滚动）
+
+### 16.1 后台管理端
+- **仪表盘图表宽度**：图表行按上方统计卡片网格划分为近 7 日任务趋势 `md/lg=12`（占两张统计卡片宽度）、客户端平台分布 `md/lg=6`（占一张卡片宽度）、任务状态分布 `md/lg=6`（占一张卡片宽度）；重新编译后端前端并打包进 `heti-admin.jar`，确认仍不含“基于 OpenCode（MIT License）构建”字样。
+- **全部弹窗表单顶部间距统一**：全局 `.el-dialog .el-form { padding-top: 10px; }` 统一所有新增/编辑弹窗表单（新增/编辑组织、编辑用户、新增/编辑模型预设、API 连接器、数据库模板、运营通知、客户端重命名、在线测试等）的顶部间距，编辑用户页面原单独样式已移除避免重复；重新编译前端并打包进 `heti-admin.jar` 验证生效。
+- **组织树操作菜单**：将原“新增子级 / 编辑 / 删除”三个行内按钮统一收进当前节点行最右侧的 `⋯` 下拉菜单（点击 `⋯` 展开：新增子级、编辑、删除；删除项红色标识），并阻止点击菜单触发树节点选中。
+- **用户审计刷新按钮**：补全页头 `display:flex; justify-content:space-between` 布局并同步到全局页头样式，刷新按钮固定在页面右侧，与模型预设、API 集成、通知管理等模块一致；过滤栏内的“重置”按钮保留。
+- 后台前端已执行 `npm run build`，`backend` 执行 `gradlew clean shadowJar` 重新打包并重启 `18080` 服务；解压 JAR 校验 JS 资源无 MIT 页脚固定文案。
+
+### 16.2 桌面客户端
+- **姓名与在线/离线状态对齐**：昵称与状态标签统一 16dp 行高并置于 16dp 高的居中容器中，圆点、状态文字与姓名垂直居中对齐；截图 `main-conversation.png` 头部放大核对。
+- **右上角工具栏对齐**：`已完成` 状态徽标、模型选择器、“工具”文字与开关统一固定 24dp 高度并垂直居中，流式运行时的“停止”按钮同样使用 24dp 工具栏按钮样式；截图 `main-conversation.png` 右上角放大核对。
+- **聊天信息流滚动**：消息流区域保持占据剩余空间并固定在输入框上方；进入任务时自动定位到最新消息底部；新增即时滚动避免流式输出时滞后；用户向上滚动查看历史时不再强制拉回底部，右下角显示“↓ 回到底部”按钮，点击立即回到最新消息；实测 DeepSeek 输出 40 条长回复，上滑可见用户消息与历史内容，点击按钮回到末尾；截图 `chat-history-scroll.png`。
+
+### 16.3 验证结果
+- 后台 E2E：**108/108 通过**；桌面端测试：**15/15 通过**；小程序静态校验全部通过。
+- 客户端 deb / rpm / AppImage 已用最新代码重新构建；后台 JAR 已重新打包并运行最新版本。

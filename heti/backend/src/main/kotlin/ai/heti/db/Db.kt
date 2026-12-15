@@ -49,7 +49,14 @@ object Db {
             "ALTER TABLE model_preset ADD COLUMN IF NOT EXISTS api_key_enc TEXT",
             "ALTER TABLE api_connector ADD COLUMN IF NOT EXISTS auth_config_enc TEXT",
             "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS password_mask VARCHAR(64)",
-            "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS password_enc TEXT"
+            "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS password_enc TEXT",
+            "ALTER TABLE task ALTER COLUMN id TYPE VARCHAR(64)",
+            "ALTER TABLE message ALTER COLUMN id TYPE VARCHAR(64)",
+            "ALTER TABLE message ALTER COLUMN task_id TYPE VARCHAR(64)",
+            "ALTER TABLE device_command ALTER COLUMN task_id TYPE VARCHAR(64)",
+            "ALTER TABLE artifact_blob ALTER COLUMN task_id TYPE VARCHAR(64)",
+            "ALTER TABLE audit_event ALTER COLUMN task_id TYPE VARCHAR(64)",
+            "ALTER TABLE db_audit ALTER COLUMN connection_id TYPE VARCHAR(64)"
         )
         ds.connection.use { c ->
             c.createStatement().use { st ->

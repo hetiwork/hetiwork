@@ -32,6 +32,8 @@ private val mainLog = LoggerFactory.getLogger("HeTi.Main")
 fun main() {
     Db.init()
     ArtifactStore.ensureAllDemoBlobs()
+    // 服务重启后没有任何设备长连接在线，先统一复位设备状态，等待客户端 WS 重连后实时上线
+    Db.exec("UPDATE device SET status='offline'")
     embeddedServer(Netty, port = Cfg.port, host = "0.0.0.0") { module() }.start(wait = true)
 }
 

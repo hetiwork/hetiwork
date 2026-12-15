@@ -23,7 +23,7 @@
     </el-row>
 
     <el-row :gutter="16" class="chart-row">
-      <el-col :xs="24" :lg="14">
+      <el-col :xs="24" :sm="24" :md="12" :lg="12">
         <div class="page-card chart-card">
           <div class="card-title">
             <span>近 7 日任务趋势</span>
@@ -32,7 +32,7 @@
           <div ref="trendRef" class="chart-box" v-loading="loading"></div>
         </div>
       </el-col>
-      <el-col :xs="24" :sm="12" :lg="5">
+      <el-col :xs="24" :sm="12" :md="6" :lg="6">
         <div class="page-card chart-card">
           <div class="card-title">
             <span>客户端平台分布</span>
@@ -41,7 +41,7 @@
           <div ref="platformRef" class="chart-box chart-box-sm" v-loading="loading"></div>
         </div>
       </el-col>
-      <el-col :xs="24" :sm="12" :lg="5">
+      <el-col :xs="24" :sm="12" :md="6" :lg="6">
         <div class="page-card chart-card">
           <div class="card-title">
             <span>任务状态分布</span>
