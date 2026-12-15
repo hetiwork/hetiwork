@@ -308,3 +308,15 @@ Linux 安装包产物（x86_64，均自包含裁剪 JRE + sidecar + JDBC 驱动 
 ### 16.3 验证结果
 - 后台 E2E：**108/108 通过**；桌面端测试：**15/15 通过**；小程序静态校验全部通过。
 - 客户端 deb / rpm / AppImage 已用最新代码重新构建；后台 JAR 已重新打包并运行最新版本。
+
+
+## 17. OpenCode sidecar 启动失败（exit=126）修复验证
+
+- 原因定位：历史逻辑仅凭 `~/.heti/bin/opencode` 存在且可执行、大小超过 10MB 就直接复用；若本机残留了损坏、架构不兼容、旧版本或异常权限的可执行文件，sidecar 启动后会立即以 `exit=126` 退出，且原错误信息只有退出码缺少细节。
+- 修复内容：
+  - `SidecarBootstrap` 启动前对候选 sidecar 执行 `--version` 校验；校验失败自动删除并从安装包 `/sidecar/opencode` 重新释放，显式设置 `rxwr-xr-x` 权限（POSIX 环境），必要时回退至临时目录；
+  - 释放过程使用带唯一后缀的临时文件原子替换，避免残留 `opencode.tmp` 造成文件损坏；
+  - `OpenCodeSidecarManager` 启动前校验可执行权限，补充标准 `PATH`，捕获 sidecar 输出尾部并在启动失败信息中附带退出码、路径与诊断输出（126/127 提示权限/格式异常）；
+  - 新增 `SidecarBootstrapTest`：构造 >10MB、具备执行权限但执行即 `exit 126` 的伪 sidecar，验证能自动重新释放并通过 `--version`/启动校验。
+- 实测复现与修复：将 `/root/.heti/bin/opencode` 替换为启动即 `exit 126` 的 11MB 伪文件后启动客户端，日志显示“sidecar 版本校验失败 exit=126 → 检测到失效的 sidecar → 从安装包重新释放 → sidecar 已就绪”，释放后的二进制 SHA256 与安装包内置资源一致（`aab0a58c…1173`，v1.19.6），客户端登录后 sidecar 正常启动并连接运营网关。
+- 桌面端测试：**16/16 通过**；deb / rpm / AppImage 已重新产出。

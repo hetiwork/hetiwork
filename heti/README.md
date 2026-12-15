@@ -83,7 +83,7 @@ cd desktop
 bash packaging/linux/build-appimage.sh
 ```
 
-- OpenCode sidecar 二进制已随仓库放入 `desktop/composeApp/src/desktopMain/resources/sidecar/opencode`（可用 `scripts/fetch-opencode.sh` 重新获取），首次启动释放至 `~/.heti/bin/opencode`。
+- OpenCode sidecar 二进制已随仓库放入 `desktop/composeApp/src/desktopMain/resources/sidecar/opencode`（可用 `scripts/fetch-opencode.sh` 重新获取），首次启动释放至 `~/.heti/bin/opencode`；每次启动前会执行 `--version` 自检，若本机残留文件损坏或不可执行（如 `exit=126`）会自动从安装包重新释放修复。
 - 默认网关地址 `http://127.0.0.1:8080`（可用 `HETI_GATEWAY_URL` 覆盖或通过顶部菜单 `配置 → 服务器地址…` 修改）。
 - **模型配置（必须）**：后台 `模型配置` 中新增/启用一个模型预设（Base URL、默认模型、API Key；本机 Ollama 可留空 Key）。客户端登录后会同步预设并写入 `~/.heti/opencode-home/opencode-config.json` 作为 OpenCode 默认模型；未配置可用模型时客户端会明确提示启动/使用失败，不会进入演示模式。本地联调可用 `node scripts/mock-llm.mjs 18999`，并在后台新增预设 `Base URL=http://127.0.0.1:18999/v1`、`默认模型=mock-model`、`API Key=sk-local-mock`。
 - 安装包产物：`desktop/composeApp/build/compose/binaries/main/{deb,rpm,appimage}/`。
