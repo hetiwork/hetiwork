@@ -2,6 +2,7 @@ package ai.heti.service
 
 import ai.heti.db.Db
 import ai.heti.util.J
+import kotlinx.serialization.json.JsonArray
 import ai.heti.util.int
 import ai.heti.util.str
 import io.ktor.server.websocket.DefaultWebSocketServerSession
@@ -69,8 +70,17 @@ object GatewayHub {
         val taskId = p.str("taskId") ?: return
         val status = p.str("status") ?: return
         if (status !in setOf("Pending", "Running", "WaitingApproval", "Completed", "Failed", "Cancelled")) return
-        val task = Db.one("SELECT user_id, title FROM task WHERE id = ?", taskId) { it.getString(1) to it.getString(2) } ?: return
+        val task = Db.one("SELECT user_id, title, device_id FROM task WHERE id = ?", taskId) {
+            Triple(it.getString(1), it.getString(2), it.getString(3))
+        } ?: return
         Db.exec("UPDATE task SET status = ?, updated_at = ? WHERE id = ?", status, Db.now(), taskId)
+        if (status in setOf("Completed", "Failed", "Cancelled")) {
+            AuditLog.record(
+                task.first, task.third, taskId, "task",
+                if (status == "Completed") "任务完成" else if (status == "Failed") "任务失败" else "任务取消",
+                task.second, "状态：$status", createdAt = Db.now()
+            )
+        }
         when (status) {
             "Completed" -> Notifier.create(
                 task.first, "任务完成：${task.second}", "任务已完成，可查看交付物。", "task_done", "task_done", taskId
@@ -101,6 +111,19 @@ object GatewayHub {
         val taskId = p.str("taskId") ?: return
         val artifacts = p["artifacts"] ?: return
         Db.exec("UPDATE task SET artifacts_json = ?, updated_at = ? WHERE id = ?", artifacts.toString(), Db.now(), taskId)
+        // 为交付物生成/保存可下载文件（如设备未单独上传真实文件则生成对应格式的演示内容）
+        runCatching { ArtifactStore.ensureBlobsForTask(taskId, artifacts.toString()) }
+            .onFailure { log.warn("生成交付物文件失败: {}", it.message) }
+        // 审计：生成交付物事件
+        val owner = Db.one("SELECT user_id, device_id FROM task WHERE id = ?", taskId) { it.getString(1) to it.getString(2) }
+        (artifacts as? JsonArray)?.forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            val name = o.str("name") ?: return@forEach
+            AuditLog.record(
+                owner?.first, owner?.second, taskId, "artifact", "生成交付物", name,
+                o.str("summary") ?: "交付物已生成", createdAt = Db.now()
+            )
+        }
     }
 
     private fun handlePermission(p: JsonObject) {

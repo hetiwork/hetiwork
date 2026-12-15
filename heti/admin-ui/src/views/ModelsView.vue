@@ -76,7 +76,8 @@
             show-password
             :placeholder="editingId ? '留空表示不修改（已配置则显示掩码）' : '请输入 API Key'"
           />
-          <div class="field-hint" v-if="editingId">出于安全考虑，已保存的密钥不会明文回显；留空则保持不变。</div>
+          <div class="field-hint" v-if="editingId">已保存的密钥不会明文回显，留空则保持不变。</div>
+          <div class="field-hint">API Key 加密保存并同步下发给客户端使用。</div>
         </el-form-item>
         <el-form-item label="启用状态">
           <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
@@ -122,7 +123,7 @@ const filteredRows = computed(() => {
   const k = keyword.value.trim().toLowerCase()
   if (!k) return rows.value
   return rows.value.filter((r) =>
-    [r.name, r.provider, r.defaultModel, r.baseUrl].some((x) => String(x || '').toLowerCase().includes(k)),
+    [r.name, r.provider, providerLabel(r.provider), r.defaultModel, r.baseUrl].some((x) => String(x || '').toLowerCase().includes(k)),
   )
 })
 

@@ -5,6 +5,7 @@ import ai.heti.routes.adminRoutes
 import ai.heti.routes.mobileRoutes
 import ai.heti.routes.wechatRoutes
 import ai.heti.security.bearerToken
+import ai.heti.service.ArtifactStore
 import ai.heti.service.GatewayHub
 import ai.heti.util.J
 import ai.heti.util.obj
@@ -30,6 +31,7 @@ private val mainLog = LoggerFactory.getLogger("HeTi.Main")
 
 fun main() {
     Db.init()
+    ArtifactStore.ensureAllDemoBlobs()
     embeddedServer(Netty, port = Cfg.port, host = "0.0.0.0") { module() }.start(wait = true)
 }
 

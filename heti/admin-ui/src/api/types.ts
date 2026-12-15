@@ -39,12 +39,24 @@ export interface OverviewStats {
 export interface UserItem {
   id: string
   phone: string
+  name?: string
   nickname: string
   status: 'active' | 'disabled'
   deviceCount?: number
   taskCount?: number
+  orgId?: string | null
+  orgName?: string | null
   createdAt?: string
   lastLoginAt?: string
+}
+
+export interface OrgNode {
+  id: string
+  name: string
+  parentId?: string | null
+  sortOrder?: number
+  userCount?: number
+  children?: OrgNode[]
 }
 
 export interface DeviceItem {
@@ -151,6 +163,8 @@ export interface DbTemplate {
   databaseName: string
   username: string
   password?: string
+  passwordMask?: string
+  hasPassword?: boolean
   readOnly: boolean
   enabled: boolean
   note?: string
@@ -187,4 +201,75 @@ export interface WeChatConfig {
   templateTaskDone?: string
   templateApproval?: string
   templateFailed?: string
+}
+
+export interface AuditOverview {
+  from: number
+  to: number
+  totalEvents: number
+  users: number
+  devices: number
+  tasks: number
+  totalTokens: number
+  llmCalls: number
+  instructions: number
+  fileUploads: number
+  apiCalls: number
+  dbQueries: number
+  artifacts: number
+  views: number
+  downloads: number
+  clients: number
+  categoryBreakdown: { name: string; value: number }[]
+  dailyTrend: { date: string; count: number }[]
+}
+
+export interface AuditEventItem {
+  id: string
+  userId?: string
+  phone?: string
+  userName?: string
+  orgName?: string
+  deviceId?: string
+  deviceName?: string
+  taskId?: string
+  taskTitle?: string
+  category: string
+  action: string
+  target?: string
+  detail?: string
+  model?: string
+  promptTokens?: number
+  completionTokens?: number
+  totalTokens?: number
+  durationMs?: number
+  status?: string
+  createdAt: number
+}
+
+export interface AuditUserStat {
+  userId: string
+  name: string
+  phone: string
+  orgName?: string
+  devices: number
+  tasks: number
+  instructions: number
+  fileUploads: number
+  apiCalls: number
+  dbQueries: number
+  artifacts: number
+  views: number
+  downloads: number
+  llmCalls: number
+  totalTokens: number
+  models: string[]
+  events: number
+  lastActiveAt: number
+}
+
+export interface AuditMeta {
+  users: { id: string; phone: string; name: string; orgName?: string }[]
+  devices: { deviceId: string; name: string; platform: string }[]
+  categories: { value: string; label: string }[]
 }

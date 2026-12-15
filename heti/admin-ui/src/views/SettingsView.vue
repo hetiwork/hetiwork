@@ -12,7 +12,7 @@
     </div>
 
     <el-row :gutter="16">
-      <el-col :xs="24" :lg="16">
+      <el-col :xs="24" :lg="24">
         <div class="page-card">
           <div class="card-title-plain">基础配置</div>
           <div class="card-sub">影响后台展示与移动端/智能体客户端接入的基础参数</div>
@@ -69,27 +69,7 @@
         </div>
       </el-col>
 
-      <el-col :xs="24" :lg="8">
-        <div class="page-card">
-          <div class="card-title-plain">修改管理员密码</div>
-          <div class="card-sub">建议定期更新密码，生产环境首次登录后请立即修改默认密码</div>
 
-          <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-width="90px" class="pwd-form">
-            <el-form-item label="原密码" prop="oldPassword">
-              <el-input v-model="pwdForm.oldPassword" type="password" show-password autocomplete="current-password" />
-            </el-form-item>
-            <el-form-item label="新密码" prop="newPassword">
-              <el-input v-model="pwdForm.newPassword" type="password" show-password autocomplete="new-password" />
-            </el-form-item>
-            <el-form-item label="确认密码" prop="confirmPassword">
-              <el-input v-model="pwdForm.confirmPassword" type="password" show-password autocomplete="new-password" />
-            </el-form-item>
-            <el-form-item>
-              <el-button type="primary" :loading="pwdLoading" @click="changePassword">更新密码</el-button>
-            </el-form-item>
-          </el-form>
-        </div>
-      </el-col>
     </el-row>
   </div>
 </template>

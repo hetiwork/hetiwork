@@ -23,6 +23,14 @@
           <el-icon><User /></el-icon>
           <template #title>用户管理</template>
         </el-menu-item>
+        <el-menu-item index="/orgs">
+          <el-icon><OfficeBuilding /></el-icon>
+          <template #title>组织架构</template>
+        </el-menu-item>
+        <el-menu-item index="/audit">
+          <el-icon><DataAnalysis /></el-icon>
+          <template #title>用户审计</template>
+        </el-menu-item>
         <el-menu-item index="/devices">
           <el-icon><Monitor /></el-icon>
           <template #title>智能体客户端</template>
@@ -101,10 +109,6 @@
           <component :is="Component" />
         </router-view>
       </main>
-
-      <footer class="app-footer">
-        核体 HeTi v1.0.0 · 基于 OpenCode（MIT License）构建
-      </footer>
     </div>
 
     <el-dialog v-model="pwdVisible" title="修改密码" width="420px" :close-on-click-modal="false">

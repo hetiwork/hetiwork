@@ -322,6 +322,115 @@ paths:
       security: [{ adminBearer: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
       responses: { "200": { description: 删除成功 } }
+  /api/public/config:
+    get:
+      summary: 公开站点配置（无需登录）
+      responses:
+        "200":
+          description: siteName / gatewayBaseUrl / noticeText
+  /api/admin/db-templates/{id}/preview:
+    post:
+      tags: [DbTemplates]
+      security: [{ adminBearer: [] }]
+      summary: 数据库模板在线预览（密码仅本次使用不存储；sql 留空返回表列表）
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: { type: string }
+                sql: { type: string, description: 只读 SELECT/WITH/EXPLAIN；留空读取表列表 }
+      responses:
+        "200": { description: 查询结果（columns/rows/rowCount/tables/elapsedMs）或错误 }
+  /api/admin/audit/meta:
+    get:
+      tags: [Audit]
+      security: [{ adminBearer: [] }]
+      summary: 审计筛选项（用户 / 智能体客户端 / 事件类别）
+      responses: { "200": { description: users/devices/categories } }
+  /api/admin/audit/overview:
+    get:
+      tags: [Audit]
+      security: [{ adminBearer: [] }]
+      summary: 时间范围审计总览（事件数/用户/客户端/任务/Token/API/DB/交付物/查看/下载）
+      parameters:
+        - { in: query, name: from, schema: { type: integer } }
+        - { in: query, name: to, schema: { type: integer } }
+      responses: { "200": { description: 总览统计 + 类别分布 + 每日趋势 } }
+  /api/admin/audit/details:
+    get:
+      tags: [Audit]
+      security: [{ adminBearer: [] }]
+      summary: 审计明细（时间范围/用户/客户端/类别/关键词/分页）
+      responses: { "200": { description: 分页事件列表 } }
+  /api/admin/audit/users:
+    get:
+      tags: [Audit]
+      security: [{ adminBearer: [] }]
+      summary: 按用户统计（时间范围/关键词/分页）
+      responses: { "200": { description: 用户维度统计分页 } }
+  /api/admin/audit/users/{id}:
+    get:
+      tags: [Audit]
+      security: [{ adminBearer: [] }]
+      summary: 单用户审计详情（客户端、按任务归集的指令/文件/API/SQL/交付物/查看/下载/模型 Token）
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses: { "200": { description: 用户审计详情 } }
+  /api/mobile/audit/events:
+    post:
+      tags: [Mobile]
+      security: [{ mobileBearer: [] }]
+      summary: 客户端上报审计事件（查看/下载/文件/外部 API/数据库/大模型 Token 等）
+      responses: { "200": { description: 已记录 } }
+  /api/gateway/audit/events:
+    post:
+      tags: [Gateway]
+      security: [{ deviceBearer: [] }]
+      summary: 智能体客户端上报审计事件
+      responses: { "200": { description: 已记录 } }
+  /api/admin/orgs/tree:
+    get:
+      tags: [Users]
+      security: [{ adminBearer: [] }]
+      summary: 组织树（含各组织用户数）
+      responses: { "200": { description: 组织树数组 } }
+  /api/admin/orgs:
+    post:
+      tags: [Users]
+      security: [{ adminBearer: [] }]
+      summary: 新增组织
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                parentId: { type: string, nullable: true }
+                sortOrder: { type: integer }
+      responses: { "200": { description: 创建成功 } }
+  /api/admin/orgs/{id}:
+    put:
+      tags: [Users]
+      security: [{ adminBearer: [] }]
+      summary: 修改组织（名称/上级/排序）
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses: { "200": { description: 更新成功 } }
+    delete:
+      tags: [Users]
+      security: [{ adminBearer: [] }]
+      summary: 删除组织（需先删除下级，成员转为未分配）
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses: { "200": { description: 删除成功 } }
+  /api/mobile/integrations:
+    get:
+      tags: [Mobile]
+      security: [{ mobileBearer: [] }]
+      summary: 客户端同步模型预设/API 连接器/数据库模板（含解密后的密钥）
+      responses: { "200": { description: models / apiConnectors / dbTemplates / syncedAt } }
   /api/admin/api-connectors/test:
     post:
       tags: [ApiConnectors]

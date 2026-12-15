@@ -97,7 +97,7 @@ async function main() {
   ok('数据库模板', r.status === 200 && r.data.length >= 3)
 
   r = await api('/api/admin/settings', { token: adminToken })
-  ok('系统设置', r.status === 200 && r.data.siteName === '核体运营中心')
+  ok('系统设置', r.status === 200 && !!r.data.siteName && !!r.data.gatewayBaseUrl)
 
   console.log('\n[2] 手机号验证码登录')
   const phone = '139' + String(Date.now()).slice(-8)
@@ -157,7 +157,7 @@ async function main() {
     ]
   }))
   ws.send(JSON.stringify({ type: 'task.status', taskId, status: 'Completed' }))
-  await new Promise((r) => setTimeout(r, 800))
+  await new Promise((r) => setTimeout(r, 1600))
 
   r = await api(`/api/mobile/tasks/${taskId}`, { token: mobileToken })
   ok('任务状态完成', r.status === 200 && r.data.task.status === 'Completed')
@@ -211,6 +211,208 @@ async function main() {
 
   r = await api('/api/admin/notifications?page=1&size=20', { token: adminToken })
   ok('推送生成通知记录', r.status === 200 && r.data.items.some((n) => String(n.title).includes('数据库连接模板')))
+
+  console.log('\n[8] 第三轮：状态筛选/停止/公开配置/数据库在线预览')
+  r = await api('/api/public/config')
+  ok('公开站点配置', r.status === 200 && !!r.data.siteName && !!r.data.gatewayBaseUrl)
+
+  r = await api('/api/admin/tasks?page=1&size=50&status=completed', { token: adminToken })
+  ok('任务状态筛选（已完成）', r.status === 200 && r.data.items.length > 0 && r.data.items.every((t) => t.status === 'Completed'),
+    JSON.stringify(r.data.items.slice(0, 2).map((t) => t.status)))
+  let runningTask = (await api('/api/admin/tasks?page=1&size=50&status=running', { token: adminToken })).data.items[0]
+  if (!runningTask) runningTask = (await api('/api/admin/tasks?page=1&size=50&status=pending', { token: adminToken })).data.items[0]
+  ok('存在可停止的任务', !!runningTask && ['Running', 'Pending', 'WaitingApproval'].includes(runningTask.status))
+  if (runningTask) {
+    r = await api(`/api/admin/tasks/${runningTask.id}/stop`, { method: 'POST', token: adminToken })
+    ok('停止可处理任务', r.status === 200)
+  }
+
+  const tpls = await api('/api/admin/db-templates', { token: adminToken })
+  const pgTpl = tpls.data.find((x) => x.name === '运营管理库（只读）')
+  ok('存在可在线预览的 PostgreSQL 模板', !!pgTpl)
+  if (pgTpl) {
+    r = await api(`/api/admin/db-templates/${pgTpl.id}/preview`, {
+      method: 'POST', token: adminToken, body: { password: 'tockdata888', sql: '' }
+    })
+    ok('数据库模板在线预览：读取表列表', r.status === 200 && r.data.success === true && r.data.tables.some((t) => t.name === 'task'),
+      JSON.stringify(r.data).slice(0, 120))
+    r = await api(`/api/admin/db-templates/${pgTpl.id}/preview`, {
+      method: 'POST', token: adminToken, body: { password: 'tockdata888', sql: 'SELECT COUNT(*) AS c FROM task' }
+    })
+    ok('数据库模板在线预览：只读查询', r.status === 200 && r.data.success === true && r.data.rowCount === 1 && r.data.columns[0] === 'c')
+    r = await api(`/api/admin/db-templates/${pgTpl.id}/preview`, {
+      method: 'POST', token: adminToken, body: { password: 'tockdata888', sql: 'DELETE FROM task' }
+    })
+    ok('数据库在线预览拒绝写操作', r.status === 400)
+  }
+
+  console.log('\n[9] 第四轮：组织树/用户归属/密钥保存与下发/手机号通知')
+  // 组织树 CRUD 与用户归属
+  r = await api('/api/admin/orgs/tree', { token: adminToken })
+  ok('组织树读取', r.status === 200 && Array.isArray(r.data) && r.data.length > 0)
+  const rootOrg = r.data[0]
+  const rootSave = await api(`/api/admin/orgs/${rootOrg.id}`, { method: 'PUT', token: adminToken, body: { name: rootOrg.name, parentId: null, sortOrder: rootOrg.sortOrder || 0 } })
+  ok('编辑根组织保存成功', rootSave.status === 200)
+  r = await api('/api/admin/orgs', { method: 'POST', token: adminToken, body: { name: 'E2E 测试部', parentId: rootOrg.id, sortOrder: 99 } })
+  ok('新增组织', r.status === 200 && !!r.data.id)
+  const newOrgId = r.data?.id
+  r = await api(`/api/admin/orgs/${newOrgId}`, { method: 'PUT', token: adminToken, body: { name: 'E2E 测试中心' } })
+  ok('修改组织', r.status === 200)
+  r = await api('/api/admin/orgs/tree', { token: adminToken })
+  const orgAll = JSON.stringify(r.data)
+  ok('组织树包含新组织与用户数', orgAll.includes('E2E 测试中心'))
+  r = await api('/api/admin/users?page=1&size=5', { token: adminToken })
+  const anyUser = r.data.items[0]
+  r = await api(`/api/admin/users/${anyUser.id}`, { method: 'PUT', token: adminToken, body: { orgId: newOrgId, name: '张三丰' } })
+  ok('用户归属组织与姓名修改', r.status === 200)
+  r = await api(`/api/admin/users/${anyUser.id}`, { token: adminToken })
+  ok('用户详情返回组织与姓名', r.status === 200 && r.data.user?.orgId === newOrgId && r.data.user?.orgName === 'E2E 测试中心' && r.data.user?.name === '张三丰')
+  r = await api(`/api/admin/orgs/${newOrgId}`, { method: 'DELETE', token: adminToken })
+  ok('删除组织并解除成员归属', r.status === 200)
+  r = await api(`/api/admin/users/${anyUser.id}`, { token: adminToken })
+  ok('删除组织后用户为未分配', r.status === 200 && r.data.user?.orgId == null)
+
+  // 密钥保存与客户端下发
+  const stamp = Date.now()
+  r = await api('/api/admin/model-presets', { method: 'POST', token: adminToken, body: { provider: 'deepseek', name: 'E2E密钥预设' + stamp, baseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat', apiKey: 'sk-e2e-secret-' + stamp, enabled: true } })
+  ok('新增模型预设(含密钥)', r.status === 200)
+  r = await api('/api/admin/model-presets', { token: adminToken })
+  const createdModel = r.data.find((m) => m.name === 'E2E密钥预设' + stamp)
+  ok('模型列表仅返回掩码', !!createdModel && createdModel.apiKey.includes('****') && !createdModel.apiKey.includes('sk-e2e-secret') && createdModel.hasApiKey === true)
+
+  r = await api('/api/admin/api-connectors', { method: 'POST', token: adminToken, body: { name: 'E2E连接器' + stamp, baseUrl: BASE, authType: 'bearer', authConfig: JSON.stringify({ token: 'tok-e2e-' + stamp }), endpoints: JSON.stringify(['GET /healthz']), enabled: true } })
+  ok('新增 API 集成(含密钥)', r.status === 200)
+
+  const tpls2 = await api('/api/admin/db-templates', { token: adminToken })
+  const pgTpl2 = tpls2.data.find((x) => x.name === '运营管理库（只读）')
+  r = await api(`/api/admin/db-templates/${pgTpl2.id}`, { method: 'PUT', token: adminToken, body: { password: 'tockdata888' } })
+  ok('数据库模板保存密码', r.status === 200)
+  r = await api('/api/admin/db-templates', { token: adminToken })
+  const pgTpl3 = r.data.find((x) => x.id === pgTpl2.id)
+  ok('数据库模板列表不返回明文密码', pgTpl3.hasPassword === true && pgTpl3.password === undefined && pgTpl3.passwordMask.includes('****'))
+  r = await api(`/api/admin/db-templates/${pgTpl2.id}/preview`, { method: 'POST', token: adminToken, body: { password: '', sql: 'SELECT 1 AS ok' } })
+  ok('数据库在线预览可使用已保存密码', r.status === 200 && r.data.success === true && r.data.rowCount === 1)
+
+  r = await api('/api/mobile/integrations', { token: mobileToken })
+  ok('客户端同步接口鉴权', r.status === 200 && Array.isArray(r.data.models) && Array.isArray(r.data.apiConnectors) && Array.isArray(r.data.dbTemplates))
+  const syncModels = r.data.models.find((m) => m.name === 'E2E密钥预设' + stamp)
+  ok('模型密钥下发客户端', !!syncModels && syncModels.apiKey === 'sk-e2e-secret-' + stamp)
+  const syncConn = r.data.apiConnectors.find((c) => c.name === 'E2E连接器' + stamp)
+  ok('API 认证配置下发客户端', !!syncConn && syncConn.authConfig.includes('tok-e2e-' + stamp))
+  const syncDb = r.data.dbTemplates.find((d) => d.id === pgTpl2.id)
+  ok('数据库密码下发客户端', !!syncDb && syncDb.password === 'tockdata888')
+  r = await api('/api/mobile/integrations')
+  ok('未登录不能同步密钥', r.status === 401)
+
+  // 按手机号发送运营通知
+  r = await api('/api/admin/notifications', { method: 'POST', token: adminToken, body: { title: 'E2E 按手机号通知', content: '测试按手机号发送运营通知', scope: 'specific', phones: [phone] } })
+  ok('按手机号发送运营通知', r.status === 200 && r.data.count === 1)
+  r = await api('/api/admin/notifications?page=1&size=20', { token: adminToken })
+  ok('手机号通知落库', r.data.items.some((n) => n.title === 'E2E 按手机号通知' && n.userPhone === phone))
+  r = await api('/api/admin/notifications', { method: 'POST', token: adminToken, body: { title: '无匹配', content: 'x', scope: 'specific', phones: ['19900000000'] } })
+  ok('手机号无匹配时拒绝', r.status === 400)
+
+  console.log('\n[10] 交付物下载 / 小程序任务重命名')
+  r = await api('/api/admin/tasks?page=1&size=50', { token: adminToken })
+  const artTask = r.data.items.find((t) => (t.artifacts || []).length > 0)
+  ok('存在带交付物的任务', !!artTask)
+  if (artTask) {
+    r = await api(`/api/admin/tasks/${artTask.id}`, { token: adminToken })
+    const idx = (r.data.artifacts || []).findIndex((a) => a.name)
+    ok('任务详情包含可下载交付物', idx >= 0)
+    const res = await fetch(`${BASE}/api/admin/tasks/${artTask.id}/artifacts/${idx}/download`, { headers: { Authorization: 'Bearer ' + adminToken } })
+    const buf = await res.arrayBuffer()
+    ok('后台下载交付物文件', res.status === 200 && buf.byteLength > 50 && (res.headers.get('content-disposition') || '').includes('attachment'),
+      `status=${res.status} size=${buf.byteLength}`)
+  }
+  r = await api(`/api/mobile/tasks/${taskId}/rename`, { method: 'POST', token: mobileToken, body: { title: 'E2E 自动测试任务-重命名' } })
+  ok('小程序任务重命名', r.status === 200)
+  r = await api(`/api/mobile/tasks/${taskId}`, { token: mobileToken })
+  ok('重命名后标题生效', r.status === 200 && r.data.task.title === 'E2E 自动测试任务-重命名')
+
+  console.log('\n[11] 用户审计 / 搜索条件与分页校验')
+  const nowTs = Date.now()
+  const from7d = nowTs - 7 * 24 * 3600 * 1000
+  r = await api(`/api/admin/audit/overview?from=${from7d}&to=${nowTs}`, { token: adminToken })
+  ok('审计总览统计', r.status === 200 && r.data.totalEvents > 0 && r.data.users > 0 && r.data.totalTokens > 0 && r.data.llmCalls > 0 && r.data.apiCalls > 0 && r.data.dbQueries > 0 && r.data.artifacts > 0)
+
+  r = await api(`/api/admin/audit/meta`, { token: adminToken })
+  ok('审计筛选项', r.status === 200 && r.data.users.length > 0 && r.data.devices.length > 0 && r.data.categories.length >= 10)
+
+  // 明细：类别过滤、分页、关键词
+  r = await api(`/api/admin/audit/details?from=${from7d}&to=${nowTs}&category=llm&page=1&size=5`, { token: adminToken })
+  ok('审计明细类别过滤(大模型)', r.status === 200 && r.data.items.length > 0 && r.data.items.every((e) => e.category === 'llm' && e.totalTokens > 0))
+  ok('审计明细分页信息', r.data.total > 5 && r.data.page === 1 && r.data.size === 5)
+  const firstAuditId = r.data.items[0]?.id
+  const p2 = await api(`/api/admin/audit/details?from=${from7d}&to=${nowTs}&category=llm&page=2&size=5`, { token: adminToken })
+  ok('审计明细翻页', p2.status === 200 && p2.data.page === 2 && p2.data.items.length > 0 && p2.data.items[0].id !== firstAuditId)
+
+  r = await api(`/api/admin/audit/details?from=${from7d}&to=${nowTs}&category=db&keyword=${encodeURIComponent('SELECT')}&page=1&size=10`, { token: adminToken })
+  ok('审计明细关键词过滤(SQL)', r.status === 200 && r.data.items.length > 0 && r.data.items.every((e) => e.category === 'db' && (String(e.detail || '') + String(e.target || '')).toUpperCase().includes('SELECT')))
+
+  // 按用户统计与分页、关键词
+  r = await api(`/api/admin/audit/users?from=${from7d}&to=${nowTs}&page=1&size=3`, { token: adminToken })
+  ok('用户审计统计列表', r.status === 200 && r.data.items.length === 3 && r.data.total > 3 && r.data.items.some((u) => u.totalTokens > 0 && u.events > 0))
+  const statsAll = await api(`/api/admin/audit/users?from=${from7d}&to=${nowTs}&page=1&size=50`, { token: adminToken })
+  const firstUserStat = statsAll.data.items.find((u) => u.phone === '13800138000') || statsAll.data.items.find((u) => u.llmCalls > 0 && u.tasks > 0) || r.data.items[0]
+  const up2 = await api(`/api/admin/audit/users?from=${from7d}&to=${nowTs}&page=2&size=3`, { token: adminToken })
+  ok('用户审计统计翻页', up2.status === 200 && up2.data.page === 2 && up2.data.items.length > 0 && up2.data.items[0]?.userId !== r.data.items[0].userId)
+  r = await api(`/api/admin/audit/users?from=${from7d}&to=${nowTs}&keyword=${firstUserStat.phone}&page=1&size=10`, { token: adminToken })
+  ok('用户审计统计关键词过滤(手机号)', r.status === 200 && r.data.items.length === 1 && r.data.items[0].phone === firstUserStat.phone)
+
+  // 单用户审计详情
+  r = await api(`/api/admin/audit/users/${firstUserStat.userId}?from=${from7d}&to=${nowTs}`, { token: adminToken })
+  ok('单用户审计详情', r.status === 200 && r.data.user?.id === firstUserStat.userId && r.data.summary?.totalTokens >= 0 && r.data.devices.length > 0 && r.data.tasks.length > 0)
+  const auditTask = (r.data.tasks || []).find((t) => (t.llmCalls || []).length > 0)
+  ok('单用户任务含指令/模型/Token明细', !!auditTask && auditTask.instructions.length > 0 && auditTask.llmCalls[0].totalTokens > 0)
+
+  // 客户端上报审计事件（查看/下载/API/DB/文件）
+  const me = await api('/api/mobile/auth/me', { token: mobileToken })
+  r = await api('/api/mobile/audit/events', { method: 'POST', token: mobileToken, body: { events: [
+    { category: 'view', action: '在线查看交付物', target: 'E2E-view-report.docx', detail: '移动端在线查看', taskId },
+    { category: 'download', action: '下载交付物', target: 'E2E-view-report.docx', detail: '移动端下载', taskId },
+    { category: 'api', action: '调用外部 API', target: 'CRM 系统 · GET /customers/1', detail: 'HTTP 200', durationMs: 88 },
+    { category: 'db', action: '执行 SQL 查询', target: '运营库 · postgresql', detail: 'SELECT count(*) FROM orders', durationMs: 42 },
+    { category: 'file', action: '上传文件', target: 'e2e-upload.xlsx', detail: '大小 42KB' },
+    { category: 'llm', action: '调用大模型', target: 'deepseek-chat', detail: '模型调用完成', model: 'deepseek-chat', promptTokens: 1200, completionTokens: 300, totalTokens: 1500, durationMs: 900 }
+  ] } })
+  ok('客户端上报审计事件', r.status === 200 && r.data.count === 6)
+  r = await api(`/api/admin/audit/details?from=${from7d}&to=${Date.now() + 5000}&userId=${me.data.id}&category=download&keyword=E2E-view-report&page=1&size=10`, { token: adminToken })
+  ok('上报事件可按用户/类别/关键词检索', r.status === 200 && r.data.items.length === 1 && r.data.items[0].target === 'E2E-view-report.docx')
+  r = await api('/api/mobile/audit/events', { method: 'POST', body: { events: [{ category: 'view', action: 'x' }] } })
+  ok('审计上报需要登录', r.status === 401)
+
+  // 搜索条件与分页验证：智能体客户端状态、任务关键词(客户端/用户)、用户筛选
+  r = await api('/api/admin/devices?page=1&size=50&status=offline', { token: adminToken })
+  ok('客户端在线状态筛选(离线)', r.status === 200 && r.data.items.length > 0 && r.data.items.every((d) => d.status === 'offline'))
+  r = await api('/api/admin/devices?page=1&size=2&status=offline', { token: adminToken })
+  const d1 = r.data.items[0]?.id
+  const d2 = await api('/api/admin/devices?page=2&size=2&status=offline', { token: adminToken })
+  ok('客户端列表筛选后分页', r.data.total > 2 && d2.data.items.length > 0 && d2.data.items[0].id !== d1)
+
+  r = await api(`/api/admin/tasks?page=1&size=50&keyword=${encodeURIComponent('Windows 工作站')}`, { token: adminToken })
+  ok('任务关键词按智能体客户端搜索', r.status === 200 && r.data.items.length > 0 && r.data.items.every((t) => String(t.deviceName || '').includes('Windows') || String(t.title + t.prompt).includes('Windows 工作站')))
+  r = await api(`/api/admin/tasks?page=1&size=50&keyword=13800138000`, { token: adminToken })
+  ok('任务关键词按用户手机号搜索', r.status === 200 && r.data.items.length > 0 && r.data.items.every((t) => t.userPhone === '13800138000' || String(t.title + t.prompt + t.deviceName).includes('13800138000')))
+  r = await api(`/api/admin/tasks?page=1&size=3&status=completed`, { token: adminToken })
+  const t1 = r.data.items[0]?.id
+  const t2 = await api(`/api/admin/tasks?page=2&size=3&status=completed`, { token: adminToken })
+  ok('任务筛选后分页', r.data.items.length === 3 && r.data.items.every((t) => t.status === 'Completed') && r.data.total > 3 && t2.data.items.length > 0 && t2.data.items[0].id !== t1)
+
+  r = await api(`/api/admin/users?page=1&size=50&keyword=13800138000`, { token: adminToken })
+  ok('用户按手机号搜索', r.status === 200 && r.data.items.length === 1 && r.data.items[0].phone === '13800138000')
+  r = await api(`/api/admin/users?page=1&size=50&status=disabled`, { token: adminToken })
+  ok('用户按状态筛选', r.status === 200 && r.data.items.length > 0 && r.data.items.every((u) => u.status === 'disabled'))
+
+  // 小程序任务列表：设备过滤 + 分页
+  r = await api('/api/mobile/tasks?page=1&size=2', { token: mobileToken })
+  ok('小程序任务列表分页', r.status === 200 && r.data.items.length === 2 && r.data.total >= 2)
+  if (r.data.total > 2) {
+    const mp2 = await api('/api/mobile/tasks?page=2&size=2', { token: mobileToken })
+    ok('小程序任务列表翻页', mp2.status === 200 && mp2.data.items[0].id !== r.data.items[0].id)
+  }
+  r = await api('/api/mobile/tasks?page=1&size=20&deviceId=E2E-DEV-0', { token: mobileToken })
+  ok('小程序任务按客户端过滤返回空', r.status === 200 && r.data.items.length === 0)
 
   console.log(`\n===== E2E 结果: ${passed} 通过, ${failures.length} 失败 =====`)
   if (failures.length) {

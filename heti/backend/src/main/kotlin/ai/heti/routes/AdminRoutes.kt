@@ -1,9 +1,12 @@
 package ai.heti.routes
 
 import ai.heti.db.Db
+import ai.heti.security.Crypto
 import ai.heti.security.Security
 import ai.heti.security.requireAdmin
 import ai.heti.service.GatewayHub
+import ai.heti.service.ArtifactStore
+import ai.heti.service.AuditLog
 import ai.heti.service.Notifier
 import ai.heti.service.WeChatService
 import ai.heti.util.*
@@ -42,6 +45,7 @@ private fun queryPage(call: ApplicationCall): Pair<Int, Int> {
 
 fun Route.adminRoutes() {
     route("/admin") {
+        adminAuditRoutes()
 
         // ---------------------------------------------------------- 认证
         post("/auth/login") {
@@ -140,19 +144,23 @@ fun Route.adminRoutes() {
             val items = Db.list(
                 "SELECT u.id,u.phone,u.nickname,u.status,u.created_at,u.last_login_at," +
                     " (SELECT COUNT(*) FROM device d WHERE d.user_id=u.id)," +
-                    " (SELECT COUNT(*) FROM task t WHERE t.user_id=u.id)" +
-                    " FROM app_user u$where ORDER BY u.created_at DESC LIMIT ? OFFSET ?",
+                    " (SELECT COUNT(*) FROM task t WHERE t.user_id=u.id)," +
+                    " u.org_id, o.name" +
+                    " FROM app_user u LEFT JOIN org_node o ON o.id=u.org_id$where ORDER BY u.created_at DESC LIMIT ? OFFSET ?",
                 *args.toTypedArray(), size, (page - 1) * size
             ) {
                 obj(
                     "id" to it.getString(1),
                     "phone" to it.getString(2),
+                    "name" to it.getString(3),
                     "nickname" to it.getString(3),
                     "status" to it.getString(4),
                     "createdAt" to it.getLong(5),
                     "lastLoginAt" to (it.getObject(6) as? Long),
                     "deviceCount" to it.getInt(7),
-                    "taskCount" to it.getInt(8)
+                    "taskCount" to it.getInt(8),
+                    "orgId" to it.getString(9),
+                    "orgName" to it.getString(10)
                 )
             }
             call.respond(paged(items, total, page, size))
@@ -162,11 +170,14 @@ fun Route.adminRoutes() {
             call.requireAdmin() ?: return@get
             val id = call.parameters["id"] ?: return@get call.badRequest("缺少用户 ID")
             val user = Db.one(
-                "SELECT id,phone,nickname,status,created_at,last_login_at FROM app_user WHERE id=?", id
+                "SELECT u.id,u.phone,u.nickname,u.status,u.created_at,u.last_login_at,u.org_id,o.name" +
+                    " FROM app_user u LEFT JOIN org_node o ON o.id=u.org_id WHERE u.id=?", id
             ) {
                 obj(
-                    "id" to it.getString(1), "phone" to it.getString(2), "nickname" to it.getString(3),
-                    "status" to it.getString(4), "createdAt" to it.getLong(5), "lastLoginAt" to (it.getObject(6) as? Long)
+                    "id" to it.getString(1), "phone" to it.getString(2), "name" to it.getString(3),
+                    "nickname" to it.getString(3), "status" to it.getString(4),
+                    "createdAt" to it.getLong(5), "lastLoginAt" to (it.getObject(6) as? Long),
+                    "orgId" to it.getString(7), "orgName" to it.getString(8)
                 )
             } ?: return@get call.notFound("用户不存在")
             val devices = Db.list(
@@ -193,11 +204,20 @@ fun Route.adminRoutes() {
             call.requireAdmin() ?: return@put
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少用户 ID")
             val body = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
-            body.str("nickname")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            body.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                Db.exec("UPDATE app_user SET nickname=? WHERE id=?", it, id)
+            } ?: body.str("nickname")?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 Db.exec("UPDATE app_user SET nickname=? WHERE id=?", it, id)
             }
             body.str("status")?.takeIf { it in setOf("active", "disabled") }?.let {
                 Db.exec("UPDATE app_user SET status=? WHERE id=?", it, id)
+            }
+            if (body.containsKey("orgId")) {
+                val orgId = body.str("orgId")?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "none" }
+                if (orgId != null && Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", orgId) == 0L) {
+                    return@put call.badRequest("组织不存在")
+                }
+                Db.exec("UPDATE app_user SET org_id=? WHERE id=?", orgId, id)
             }
             call.ok("message" to "已更新")
         }
@@ -211,9 +231,10 @@ fun Route.adminRoutes() {
             val where = StringBuilder(" WHERE 1=1")
             val args = mutableListOf<Any?>()
             if (keyword.isNotBlank()) {
-                where.append(" AND (d.name LIKE ? OR d.device_id LIKE ? OR u.phone LIKE ?)")
-                repeat(3) { args.add("%$keyword%") }
+                where.append(" AND (d.name LIKE ? OR d.device_id LIKE ? OR u.phone LIKE ? OR u.nickname LIKE ?)")
+                repeat(4) { args.add("%$keyword%") }
             }
+            if (status.isNotBlank()) { where.append(" AND d.status = ?"); args.add(status) }
             val total = Db.count("SELECT COUNT(*) FROM device d LEFT JOIN app_user u ON u.id=d.user_id$where", *args.toTypedArray())
             val rows = Db.list(
                 "SELECT d.id,d.device_id,d.name,d.platform,d.app_version,d.status,d.enabled,d.last_seen,d.created_at," +
@@ -231,8 +252,7 @@ fun Route.adminRoutes() {
                     "userPhone" to rs.getString(10), "userNickname" to rs.getString(11)
                 )
             }
-            val filtered = if (status.isBlank()) rows else rows.filter { it.str("status") == status }
-            call.respond(paged(filtered, if (status.isBlank()) total else filtered.size.toLong(), page, size))
+            call.respond(paged(rows, total, page, size))
         }
 
         put("/devices/{id}") {
@@ -262,8 +282,8 @@ fun Route.adminRoutes() {
             val where = StringBuilder(" WHERE 1=1")
             val args = mutableListOf<Any?>()
             if (keyword.isNotBlank()) {
-                where.append(" AND (t.title LIKE ? OR t.prompt LIKE ?)")
-                args.add("%$keyword%"); args.add("%$keyword%")
+                where.append(" AND (t.title LIKE ? OR t.prompt LIKE ? OR d.name LIKE ? OR t.device_id LIKE ? OR u.phone LIKE ? OR u.nickname LIKE ?)")
+                repeat(6) { args.add("%$keyword%") }
             }
             if (status.isNotBlank()) {
                 where.append(" AND LOWER(t.status)=LOWER(?)")
@@ -279,7 +299,10 @@ fun Route.adminRoutes() {
                     }
                 )
             }
-            val total = Db.count("SELECT COUNT(*) FROM task t$where", *args.toTypedArray())
+            val total = Db.count(
+                "SELECT COUNT(*) FROM task t LEFT JOIN app_user u ON u.id=t.user_id LEFT JOIN device d ON d.device_id=t.device_id$where",
+                *args.toTypedArray()
+            )
             val rows = Db.list(
                 "SELECT t.id,t.title,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.source," +
                     "u.phone,u.nickname,d.name,t.device_id FROM task t" +
@@ -353,6 +376,28 @@ fun Route.adminRoutes() {
             call.ok("message" to "停止指令已下发")
         }
 
+        get("/tasks/{id}/artifacts/{index}/download") {
+            call.requireAdmin() ?: return@get
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少任务 ID")
+            val index = call.parameters["index"]?.toIntOrNull() ?: return@get call.badRequest("缺少交付物序号")
+            val json = Db.one("SELECT artifacts_json FROM task WHERE id=?", id) { it.getString(1) }
+                ?: return@get call.notFound("任务不存在")
+            ArtifactStore.ensureBlobsForTask(id, json)
+            val arr = runCatching { J.parseToJsonElement(json ?: "[]") as? JsonArray }.getOrNull()
+                ?: return@get call.notFound("交付物不存在")
+            val artifact = arr.getOrNull(index) as? JsonObject ?: return@get call.notFound("交付物不存在")
+            val name = artifact.str("name")?.takeIf { it.isNotBlank() } ?: return@get call.notFound("交付物缺少文件名")
+            val (bytes, mime) = ArtifactStore.load(id, name) ?: return@get call.notFound("交付物文件不存在")
+            val owner = Db.one("SELECT user_id, device_id FROM task WHERE id=?", id) { it.getString(1) to it.getString(2) }
+            AuditLog.record(owner?.first, owner?.second, id, "download", "下载交付物", name, "运营后台下载", createdAt = Db.now())
+            val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+            call.response.header(
+                HttpHeaders.ContentDisposition,
+                "attachment; filename=\"artifact-$index\"; filename*=UTF-8''$encoded"
+            )
+            call.respondBytes(bytes, ContentType.parse(mime))
+        }
+
         // ---------------------------------------------------------- 通知
         get("/notifications") {
             call.requireAdmin() ?: return@get
@@ -379,13 +424,25 @@ fun Route.adminRoutes() {
             val content = body.str("content")?.trim().orEmpty()
             if (title.isEmpty() || content.isEmpty()) return@post call.badRequest("标题与内容不能为空")
             val scope = body.str("scope") ?: "all"
+            val phoneList: List<String> = when (val p = body["phones"]) {
+                is JsonArray -> p.mapNotNull { it.jsonPrimitive.contentOrNull }
+                is JsonPrimitive -> p.contentOrNull.orEmpty().split(',', '，', ' ', ';', '\n')
+                else -> body.str("phones")?.split(',', '，', ' ', ';', '\n') ?: emptyList()
+            }.map { it.trim() }.filter { it.isNotEmpty() }
             val userIds = when (scope) {
-                "specific" -> (body["userIds"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+                "specific" -> {
+                    val fromPhones = phoneList.mapNotNull { phone ->
+                        Db.one("SELECT id FROM app_user WHERE phone=?", phone) { it.getString(1) }
+                    }
+                    val fromIds = (body["userIds"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+                    (fromPhones + fromIds).distinct()
+                }
                 "online" -> Db.list(
                     "SELECT DISTINCT user_id FROM device WHERE status='online'"
                 ) { it.getString(1) }
                 else -> Db.list("SELECT id FROM app_user WHERE status='active'") { it.getString(1) }
             }
+            if (userIds.isEmpty()) return@post call.badRequest("未找到匹配的用户，请检查手机号")
             userIds.forEach { uid ->
                 Notifier.create(uid, title, content, "ops", "ops")
             }
@@ -396,13 +453,14 @@ fun Route.adminRoutes() {
         get("/model-presets") {
             call.requireAdmin() ?: return@get
             val rows = Db.list(
-                "SELECT id,provider,name,base_url,default_model,api_key_mask,enabled,created_at FROM model_preset ORDER BY created_at ASC"
+                "SELECT id,provider,name,base_url,default_model,api_key_mask,enabled,created_at,(api_key_enc IS NOT NULL) FROM model_preset ORDER BY created_at ASC"
             ) {
                 obj(
                     "id" to it.getString(1), "provider" to it.getString(2), "name" to it.getString(3),
                     "baseUrl" to it.getString(4), "defaultModel" to it.getString(5),
                     "apiKeyMask" to it.getString(6), "apiKey" to it.getString(6),
-                    "enabled" to it.getBoolean(7), "createdAt" to it.getLong(8)
+                    "enabled" to it.getBoolean(7), "createdAt" to it.getLong(8),
+                    "hasApiKey" to it.getBoolean(9)
                 )
             }
             call.respond(arr(rows))
@@ -415,10 +473,10 @@ fun Route.adminRoutes() {
             if (provider.isEmpty()) return@post call.badRequest("提供商不能为空")
             val apiKey = b.str("apiKey").orEmpty()
             Db.exec(
-                "INSERT INTO model_preset(id,provider,name,base_url,default_model,api_key_mask,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                "INSERT INTO model_preset(id,provider,name,base_url,default_model,api_key_mask,api_key_enc,enabled,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 Db.uuid(), provider, b.str("name")?.trim().orEmpty().ifEmpty { provider },
                 b.str("baseUrl").orEmpty(), b.str("defaultModel").orEmpty(), maskSecret(apiKey),
-                b.bool("enabled") ?: true, Db.now()
+                Crypto.encrypt(apiKey.takeIf { it.isNotBlank() }), b.bool("enabled") ?: true, Db.now()
             )
             call.ok("message" to "已创建")
         }
@@ -432,7 +490,7 @@ fun Route.adminRoutes() {
             b.str("baseUrl")?.let { Db.exec("UPDATE model_preset SET base_url=? WHERE id=?", it, id) }
             b.str("defaultModel")?.let { Db.exec("UPDATE model_preset SET default_model=? WHERE id=?", it, id) }
             b.str("apiKey")?.takeIf { it.isNotBlank() && it != "******" }?.let {
-                Db.exec("UPDATE model_preset SET api_key_mask=? WHERE id=?", maskSecret(it), id)
+                Db.exec("UPDATE model_preset SET api_key_mask=?, api_key_enc=? WHERE id=?", maskSecret(it), Crypto.encrypt(it), id)
             }
             b.bool("enabled")?.let { Db.exec("UPDATE model_preset SET enabled=? WHERE id=?", it, id) }
             call.ok("message" to "已更新")
@@ -448,14 +506,14 @@ fun Route.adminRoutes() {
         get("/api-connectors") {
             call.requireAdmin() ?: return@get
             call.respond(arr(Db.list(
-                "SELECT id,name,base_url,auth_type,auth_mask,endpoints,enabled,created_at FROM api_connector ORDER BY created_at DESC"
+                "SELECT id,name,base_url,auth_type,auth_mask,endpoints,enabled,created_at,(auth_config_enc IS NOT NULL) FROM api_connector ORDER BY created_at DESC"
             ) {
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2), "baseUrl" to it.getString(3),
                     "authType" to it.getString(4), "authMask" to it.getString(5),
                     "authConfig" to it.getString(5),
                     "endpoints" to (it.getString(6) ?: "[]"), "enabled" to it.getBoolean(7),
-                    "createdAt" to it.getLong(8)
+                    "createdAt" to it.getLong(8), "hasAuthConfig" to it.getBoolean(9)
                 )
             }))
         }
@@ -466,10 +524,11 @@ fun Route.adminRoutes() {
             val name = b.str("name")?.trim().orEmpty()
             val baseUrl = b.str("baseUrl")?.trim().orEmpty()
             if (name.isEmpty() || baseUrl.isEmpty()) return@post call.badRequest("名称与 Base URL 不能为空")
+            val authCfg = b.str("authConfig").orEmpty()
             Db.exec(
-                "INSERT INTO api_connector(id,name,base_url,auth_type,auth_mask,endpoints,enabled,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                "INSERT INTO api_connector(id,name,base_url,auth_type,auth_mask,auth_config_enc,endpoints,enabled,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 Db.uuid(), name, baseUrl, b.str("authType") ?: "none",
-                maskSecret(b.str("authConfig").orEmpty()),
+                maskSecret(authCfg), Crypto.encrypt(authCfg.takeIf { it.isNotBlank() }),
                 endpointsText(b["endpoints"]), b.bool("enabled") ?: true, Db.now()
             )
             call.ok("message" to "已创建")
@@ -483,7 +542,7 @@ fun Route.adminRoutes() {
             b.str("baseUrl")?.let { Db.exec("UPDATE api_connector SET base_url=? WHERE id=?", it, id) }
             b.str("authType")?.let { Db.exec("UPDATE api_connector SET auth_type=? WHERE id=?", it, id) }
             b.str("authConfig")?.takeIf { it.isNotBlank() && it != "******" }?.let {
-                Db.exec("UPDATE api_connector SET auth_mask=? WHERE id=?", maskSecret(it), id)
+                Db.exec("UPDATE api_connector SET auth_mask=?, auth_config_enc=? WHERE id=?", maskSecret(it), Crypto.encrypt(it), id)
             }
             b["endpoints"]?.let {
                 Db.exec("UPDATE api_connector SET endpoints=? WHERE id=?", endpointsText(it), id)
@@ -502,7 +561,7 @@ fun Route.adminRoutes() {
         get("/db-templates") {
             call.requireAdmin() ?: return@get
             call.respond(arr(Db.list(
-                "SELECT id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at" +
+                "SELECT id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at,password_mask,(password_enc IS NOT NULL)" +
                     " FROM db_template ORDER BY created_at DESC"
             ) {
                 obj(
@@ -510,7 +569,8 @@ fun Route.adminRoutes() {
                     "host" to it.getString(4), "port" to (it.getObject(5) as? Int),
                     "databaseName" to it.getString(6), "username" to it.getString(7),
                     "readOnly" to it.getBoolean(8), "enabled" to it.getBoolean(9),
-                    "note" to it.getString(10), "createdAt" to it.getLong(11)
+                    "note" to it.getString(10), "createdAt" to it.getLong(11),
+                    "passwordMask" to it.getString(12), "hasPassword" to it.getBoolean(13)
                 )
             }))
         }
@@ -521,10 +581,12 @@ fun Route.adminRoutes() {
             val name = b.str("name")?.trim().orEmpty()
             val dbType = b.str("dbType")?.trim().orEmpty()
             if (name.isEmpty() || dbType.isEmpty()) return@post call.badRequest("名称与数据库类型不能为空")
+            val dbPassword = b.str("password").orEmpty()
             Db.exec(
-                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,password_mask,password_enc,read_only,enabled,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 Db.uuid(), name, dbType, b.str("host").orEmpty(), b.int("port") ?: defaultPort(dbType),
                 b.str("databaseName").orEmpty(), b.str("username").orEmpty(),
+                maskSecret(dbPassword), Crypto.encrypt(dbPassword.takeIf { it.isNotBlank() }),
                 b.bool("readOnly") ?: true, b.bool("enabled") ?: true,
                 b.str("note").orEmpty(), Db.now()
             )
@@ -541,6 +603,9 @@ fun Route.adminRoutes() {
             b.int("port")?.let { Db.exec("UPDATE db_template SET port=? WHERE id=?", it, id) }
             b.str("databaseName")?.let { Db.exec("UPDATE db_template SET database_name=? WHERE id=?", it, id) }
             b.str("username")?.let { Db.exec("UPDATE db_template SET username=? WHERE id=?", it, id) }
+            b.str("password")?.takeIf { it.isNotBlank() && it != "******" }?.let {
+                Db.exec("UPDATE db_template SET password_mask=?, password_enc=? WHERE id=?", maskSecret(it), Crypto.encrypt(it), id)
+            }
             b.bool("readOnly")?.let { Db.exec("UPDATE db_template SET read_only=? WHERE id=?", it, id) }
             b.bool("enabled")?.let { Db.exec("UPDATE db_template SET enabled=? WHERE id=?", it, id) }
             b.str("note")?.let { Db.exec("UPDATE db_template SET note=? WHERE id=?", it, id) }
@@ -648,19 +713,93 @@ fun Route.adminRoutes() {
             call.ok("message" to "微信配置已保存")
         }
 
+        // ---------------------------------------------------------- 组织架构（树形，增删改 + 用户归属）
+        get("/orgs/tree") {
+            call.requireAdmin() ?: return@get
+            val rows = Db.list(
+                "SELECT o.id,o.parent_id,o.name,o.sort_order,(SELECT COUNT(*) FROM app_user u WHERE u.org_id=o.id)" +
+                    " FROM org_node o ORDER BY o.sort_order ASC, o.created_at ASC"
+            ) { OrgNodeRow(it.getString(1), it.getString(2), it.getString(3), it.getInt(4), it.getInt(5)) }
+            fun build(parentId: String?): List<JsonObject> = rows.filter { it.parentId == parentId }.map { n ->
+                obj(
+                    "id" to n.id, "name" to n.name, "parentId" to n.parentId,
+                    "sortOrder" to n.sortOrder, "userCount" to n.userCount,
+                    "children" to arr(build(n.id))
+                )
+            }
+            call.respond(arr(build(null)))
+        }
+
+        post("/orgs") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val name = b.str("name")?.trim().orEmpty()
+            if (name.isEmpty()) return@post call.badRequest("组织名称不能为空")
+            val parentId = b.str("parentId")?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "none" }
+            if (parentId != null && Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", parentId) == 0L) {
+                return@post call.badRequest("上级组织不存在")
+            }
+            val id = Db.uuid()
+            Db.exec(
+                "INSERT INTO org_node(id,parent_id,name,sort_order,created_at) VALUES(?,?,?,?,?)",
+                id, parentId, name, b.int("sortOrder") ?: 0, Db.now()
+            )
+            call.ok("id" to id, "message" to "已创建组织")
+        }
+
+        put("/orgs/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少组织 ID")
+            val existing = Db.one("SELECT COALESCE(parent_id, '') FROM org_node WHERE id=?", id) { it.getString(1) }
+                ?: run { return@put call.notFound("组织不存在") }
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            b.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                Db.exec("UPDATE org_node SET name=? WHERE id=?", it, id)
+            }
+            if (b.containsKey("parentId")) {
+                val newParent = b.str("parentId")?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "none" }
+                if (newParent != null) {
+                    if (newParent == id) return@put call.badRequest("上级组织不能是自己")
+                    if (Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", newParent) == 0L) return@put call.badRequest("上级组织不存在")
+                    // 防止形成环
+                    var cursor: String? = newParent
+                    var guard = 0
+                    while (cursor != null && guard++ < 100) {
+                        if (cursor == id) return@put call.badRequest("不能移动到自己的下级组织")
+                        cursor = Db.one("SELECT parent_id FROM org_node WHERE id=?", cursor) { it.getString(1) }
+                    }
+                }
+                Db.exec("UPDATE org_node SET parent_id=? WHERE id=?", newParent, id)
+            }
+            b.int("sortOrder")?.let { Db.exec("UPDATE org_node SET sort_order=? WHERE id=?", it, id) }
+            call.ok("message" to "已更新组织")
+        }
+
+        delete("/orgs/{id}") {
+            call.requireAdmin() ?: return@delete
+            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少组织 ID")
+            if (Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", id) == 0L) return@delete call.notFound("组织不存在")
+            if (Db.count("SELECT COUNT(*) FROM org_node WHERE parent_id=?", id) > 0L) {
+                return@delete call.badRequest("请先删除或移动下级组织")
+            }
+            Db.exec("UPDATE app_user SET org_id=NULL WHERE org_id=?", id)
+            Db.exec("DELETE FROM org_node WHERE id=?", id)
+            call.ok("message" to "已删除组织，原成员已转为未分配")
+        }
+
         // ---------------------------------------------------------- 数据库模板在线预览（密码仅本次请求使用，不落库）
         post("/db-templates/{id}/preview") {
             call.requireAdmin() ?: return@post
             val id = call.parameters["id"] ?: return@post call.badRequest("缺少模板 ID")
             val row = Db.one(
-                "SELECT name, db_type, host, port, database_name, username, read_only FROM db_template WHERE id=?",
+                "SELECT name, db_type, host, port, database_name, username, read_only, password_enc FROM db_template WHERE id=?",
                 id
             ) {
-                listOf(it.getString(1), it.getString(2), it.getString(3) ?: "", (it.getObject(4) as? Int)?.toString() ?: "5432", it.getString(5) ?: "", it.getString(6) ?: "", if (it.getBoolean(7)) "readonly" else "writable")
+                listOf(it.getString(1), it.getString(2), it.getString(3) ?: "", (it.getObject(4) as? Int)?.toString() ?: "5432", it.getString(5) ?: "", it.getString(6) ?: "", if (it.getBoolean(7)) "readonly" else "writable", it.getString(8) ?: "")
             } ?: return@post call.notFound("模板不存在")
             val b = call.bodyJson() ?: obj()
             val dbType = row[1].lowercase()
-            val password = b.str("password").orEmpty()
+            val password = b.str("password")?.takeIf { it.isNotBlank() } ?: Crypto.decrypt(row[7]).orEmpty()
             val rawSql = b.str("sql")?.trim().orEmpty()
             if (dbType != "postgresql") {
                 return@post call.respond(obj("success" to false, "error" to "管理后台在线预览当前支持 PostgreSQL 模板；${row[1]} 请在客户端“数据库连接”中测试与查询"))
@@ -682,6 +821,7 @@ fun Route.adminRoutes() {
                                 while (rs.next()) tables += obj("schema" to rs.getString(1), "name" to rs.getString(2))
                             }
                         }
+                        AuditLog.record(null, null, null, "db", "查看数据库表结构", row[0], "数据库模板在线预览", durationMs = System.currentTimeMillis() - start, createdAt = Db.now())
                         return@post call.respond(obj(
                             "success" to true, "tables" to arr(tables), "columns" to arr(emptyList<String>()),
                             "rows" to arr(emptyList<List<String?>>()), "rowCount" to 0,
@@ -708,9 +848,11 @@ fun Route.adminRoutes() {
                             }
                         }
                     }
+                    val elapsed = System.currentTimeMillis() - start
+                    AuditLog.record(null, null, null, "db", "执行 SQL 查询", "${row[0]} · ${row[1]}", sql.take(500), durationMs = elapsed, createdAt = Db.now())
                     call.respond(obj(
                         "success" to true, "columns" to arr(columns), "rows" to arr(rows),
-                        "rowCount" to rows.size, "elapsedMs" to (System.currentTimeMillis() - start)
+                        "rowCount" to rows.size, "elapsedMs" to elapsed
                     ))
                 }
             } catch (e: java.sql.SQLException) {
@@ -871,3 +1013,11 @@ private fun extractJsonField(raw: String, key: String): String? {
         null
     }
 }
+
+private data class OrgNodeRow(
+    val id: String,
+    val parentId: String?,
+    val name: String,
+    val sortOrder: Int,
+    val userCount: Int,
+)

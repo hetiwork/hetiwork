@@ -40,10 +40,6 @@
           </el-button>
         </el-form-item>
       </el-form>
-      
-      <div class="login-footer">
-        核体 HeTi v1.0.0 · 基于 OpenCode（MIT License）构建
-      </div>
     </div>
   </div>
 </template>

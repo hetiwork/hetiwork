@@ -369,6 +369,45 @@ Page({
     this.loadTask(false);
   },
 
+  onRenameTask() {
+    const current = (this.data.task && (this.data.task.title || this.data.task.prompt)) || ''
+    wx.showModal({
+      title: '重命名任务',
+      editable: true,
+      placeholderText: '请输入新的任务名称',
+      content: current,
+      success: (res) => {
+        if (!res.confirm) return
+        const title = String(res.content || '').trim()
+        if (!title) {
+          wx.showToast({ title: '任务名称不能为空', icon: 'none' })
+          return
+        }
+        api.renameTask(this.data.taskId, title).then(() => {
+          wx.showToast({ title: '已重命名', icon: 'success' })
+          this.setData({ 'task.title': title })
+          this.loadTask(false)
+        }).catch(() => {})
+      }
+    })
+  },
+
+  onViewArtifacts() {
+    const task = this.data.task || {}
+    const artifacts = task.artifacts || []
+    if (!artifacts.length) {
+      wx.showToast({ title: '当前任务暂无交付物', icon: 'none' })
+      return
+    }
+    const lines = artifacts.map((a, i) => `${i + 1}. ${a.name || '未命名交付物'}${a.summary ? '（' + a.summary + '）' : ''}`)
+    wx.showModal({
+      title: `交付物（${artifacts.length}）`,
+      content: lines.join('\n') + '\n\n文本类交付物可在消息卡片中在线查看，文件类交付物请在电脑端查看。',
+      showCancel: false,
+      confirmText: '知道了'
+    })
+  },
+
   onCopyTaskId() {
     if (!this.data.taskId) return;
     wx.setClipboardData({ data: this.data.taskId });

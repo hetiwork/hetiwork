@@ -11,8 +11,9 @@
     </view>
     <view class="task-actions">
       <view class="task-action-btn" bindtap="onRefresh">刷新</view>
-      <view class="task-action-btn warn" bindtap="onStopTask" wx:if="{{task.status === 'running' || task.status === 'waiting' || task.status === 'pending'}}">停止任务</view>
-      <view class="task-action-btn" bindtap="onCopyTaskId">复制任务ID</view>
+      <view class="task-action-btn warn" bindtap="onStopTask" wx:if="{{task.status === 'running' || task.status === 'waiting' || task.status === 'pending'}}">停止</view>
+      <view class="task-action-btn" bindtap="onRenameTask">重命名</view>
+      <view class="task-action-btn" bindtap="onViewArtifacts">查看交付物</view>
     </view>
   </view>
 

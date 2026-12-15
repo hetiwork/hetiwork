@@ -7,6 +7,7 @@ import type {
   DeviceItem,
   ModelPreset,
   NotificationItem,
+  OrgNode,
   OverviewStats,
   PageResult,
   SystemSettings,
@@ -14,6 +15,10 @@ import type {
   TaskItem,
   UserItem,
   WeChatConfig,
+  AuditOverview,
+  AuditEventItem,
+  AuditUserStat,
+  AuditMeta,
 } from './types'
 
 export interface PageParams {
@@ -75,8 +80,24 @@ export const usersApi = {
   get(id: string) {
     return http.get<UserItem>(`/api/admin/users/${id}`).then((r) => r.data)
   },
-  update(id: string, payload: { nickname?: string; status?: string }) {
+  update(id: string, payload: { nickname?: string; name?: string; status?: string; orgId?: string }) {
     return http.put(`/api/admin/users/${id}`, payload).then((r) => r.data)
+  },
+}
+
+export const orgsApi = {
+  async tree(): Promise<OrgNode[]> {
+    const { data } = await http.get('/api/admin/orgs/tree')
+    return Array.isArray(data) ? data : []
+  },
+  create(payload: { name: string; parentId?: string | null; sortOrder?: number }) {
+    return http.post('/api/admin/orgs', payload).then((r) => r.data)
+  },
+  update(id: string, payload: { name?: string; parentId?: string | null; sortOrder?: number }) {
+    return http.put(`/api/admin/orgs/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/orgs/${id}`).then((r) => r.data)
   },
 }
 
@@ -108,6 +129,9 @@ export const tasksApi = {
   stop(id: string) {
     return http.post(`/api/admin/tasks/${id}/stop`).then((r) => r.data)
   },
+  downloadArtifact(taskId: string, index: number) {
+    return http.get(`/api/admin/tasks/${taskId}/artifacts/${index}/download`, { responseType: 'blob' })
+  },
 }
 
 export const notificationsApi = {
@@ -117,7 +141,7 @@ export const notificationsApi = {
     const { data } = await http.get('/api/admin/notifications', { params: { page, size } })
     return normalizePage<NotificationItem>(data, page, size)
   },
-  create(payload: { title: string; content: string; scope?: string; userIds?: string[] }) {
+  create(payload: { title: string; content: string; scope?: string; userIds?: string[]; phones?: string[] }) {
     return http.post('/api/admin/notifications', payload).then((r) => r.data)
   },
 }
@@ -212,5 +236,37 @@ export const settingsApi = {
 export const publicConfigApi = {
   get() {
     return http.get('/api/public/config').then((r) => r.data)
+  },
+}
+
+export const auditApi = {
+  meta() {
+    return http.get<AuditMeta>('/api/admin/audit/meta').then((r) => r.data)
+  },
+  overview(params: { from: number; to: number }) {
+    return http.get<AuditOverview>('/api/admin/audit/overview', { params }).then((r) => r.data)
+  },
+  async details(params: { from: number; to: number; userId?: string; deviceId?: string; category?: string; keyword?: string; page?: number; size?: number }): Promise<PageResult<AuditEventItem>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 20
+    const { data } = await http.get('/api/admin/audit/details', {
+      params: {
+        from: params.from, to: params.to, page, size,
+        userId: params.userId || undefined, deviceId: params.deviceId || undefined,
+        category: params.category || undefined, keyword: params.keyword || undefined,
+      },
+    })
+    return normalizePage<AuditEventItem>(data, page, size)
+  },
+  async users(params: { from: number; to: number; keyword?: string; page?: number; size?: number }): Promise<PageResult<AuditUserStat>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 12
+    const { data } = await http.get('/api/admin/audit/users', {
+      params: { from: params.from, to: params.to, page, size, keyword: params.keyword || undefined },
+    })
+    return normalizePage<AuditUserStat>(data, page, size)
+  },
+  userDetail(id: string, params: { from: number; to: number }) {
+    return http.get(`/api/admin/audit/users/${id}`, { params }).then((r) => r.data)
   },
 }

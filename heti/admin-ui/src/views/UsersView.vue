@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">用户管理</h1>
-        <p class="page-desc">查看与管理移动端注册用户，支持编辑昵称与启停账号</p>
+        <p class="page-desc">查看与管理移动端注册用户，支持编辑姓名、调整所属组织与启停账号</p>
       </div>
     </div>
 
@@ -12,7 +12,7 @@
         <div class="toolbar-left">
           <el-input
             v-model="filters.keyword"
-            placeholder="搜索手机号 / 昵称"
+            placeholder="搜索手机号 / 姓名"
             clearable
             style="width: 240px"
             :prefix-icon="Search"
@@ -35,7 +35,7 @@
         <div v-for="row in rows" :key="row.id" class="entity-card">
           <div class="entity-head">
             <div>
-              <div class="entity-title">{{ row.nickname || '未设置昵称' }}</div>
+              <div class="entity-title">{{ row.name || row.nickname || '未设置姓名' }}</div>
               <div class="entity-sub mono">{{ row.phone || '-' }}</div>
             </div>
             <StatusTag :status="row.status || 'active'" />
@@ -43,6 +43,7 @@
           <div class="entity-tags">
             <el-tag size="small" effect="plain" type="info">智能体客户端 {{ row.deviceCount ?? 0 }}</el-tag>
             <el-tag size="small" effect="plain" type="info">任务 {{ row.taskCount ?? 0 }}</el-tag>
+            <el-tag size="small" effect="plain" :type="row.orgName ? 'success' : 'info'">{{ row.orgName || '未分配组织' }}</el-tag>
           </div>
           <div class="entity-fields">
             <div class="entity-field">
@@ -89,8 +90,13 @@
         <el-form-item label="手机号">
           <el-input :model-value="editForm.phone" disabled />
         </el-form-item>
-        <el-form-item label="昵称" prop="nickname">
-          <el-input v-model="editForm.nickname" maxlength="30" show-word-limit placeholder="请输入昵称" />
+        <el-form-item label="姓名" prop="nickname">
+          <el-input v-model="editForm.nickname" maxlength="30" show-word-limit placeholder="请输入姓名" />
+        </el-form-item>
+        <el-form-item label="所属组织" prop="orgId">
+          <el-select v-model="editForm.orgId" clearable placeholder="未分配组织" style="width: 100%">
+            <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
+          </el-select>
         </el-form-item>
         <el-form-item label="状态" prop="status">
           <el-radio-group v-model="editForm.status">
@@ -111,7 +117,8 @@
 import { reactive, ref, onMounted } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Search, Refresh } from '@element-plus/icons-vue'
-import { usersApi } from '@/api'
+import { usersApi, orgsApi } from '@/api'
+import type { OrgNode } from '@/api/types'
 import type { UserItem } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
@@ -163,23 +170,38 @@ function handleSizeChange() {
 }
 
 // edit
+const orgOptions = ref<{ id: string; label: string; name: string }[]>([])
+function flattenOrgs(nodes: OrgNode[], depth = 0): { id: string; label: string; name: string }[] {
+  const out: { id: string; label: string; name: string }[] = []
+  nodes.forEach((n) => {
+    out.push({ id: n.id, label: '　'.repeat(depth) + n.name, name: n.name })
+    if (n.children?.length) out.push(...flattenOrgs(n.children, depth + 1))
+  })
+  return out
+}
+async function loadOrgs() {
+  try { orgOptions.value = flattenOrgs(await orgsApi.tree()) } catch { orgOptions.value = [] }
+}
+
 const editVisible = ref(false)
 const editFormRef = ref<FormInstance>()
 const editForm = reactive({
   id: '',
+  orgId: '',
   phone: '',
   nickname: '',
   status: 'active' as 'active' | 'disabled',
 })
 const editRules: FormRules = {
-  nickname: [{ required: true, message: '请输入昵称', trigger: 'blur' }],
+  nickname: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
   status: [{ required: true, message: '请选择状态', trigger: 'change' }],
 }
 
 function openEdit(row: UserItem) {
   editForm.id = row.id
   editForm.phone = row.phone || ''
-  editForm.nickname = row.nickname || ''
+  editForm.nickname = row.name || row.nickname || ''
+  editForm.orgId = row.orgId || ''
   editForm.status = (row.status as 'active' | 'disabled') || 'active'
   editVisible.value = true
 }
@@ -189,7 +211,7 @@ async function saveEdit() {
   await editFormRef.value.validate()
   saving.value = true
   try {
-    await usersApi.update(editForm.id, { nickname: editForm.nickname.trim(), status: editForm.status })
+    await usersApi.update(editForm.id, { name: editForm.nickname.trim(), status: editForm.status, orgId: editForm.orgId || '' })
     ElMessage.success('保存成功')
     editVisible.value = false
     load()
@@ -211,7 +233,7 @@ async function toggleStatus(row: Row) {
   }
 }
 
-onMounted(load)
+onMounted(() => { load(); loadOrgs() })
 </script>
 
 <style scoped>

@@ -33,6 +33,9 @@
             <el-tag :type="row.enabled ? 'success' : 'info'" size="small" effect="light">
               {{ row.enabled ? '启用' : '停用' }}
             </el-tag>
+            <el-tag :type="row.hasPassword ? 'success' : 'info'" size="small" effect="light">
+              {{ row.hasPassword ? '已保存密码' : '未保存密码' }}
+            </el-tag>
           </div>
           <div class="entity-fields">
             <div class="entity-field">
@@ -146,7 +149,8 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="密码" prop="password">
-              <el-input v-model="form.password" type="password" show-password :placeholder="editingId ? '留空表示不修改' : '请输入密码'" :disabled="form.dbType === 'sqlite'" />
+              <el-input v-model="form.password" type="password" show-password :placeholder="editingId ? '留空表示不修改' : '请输入数据库访问密码'" :disabled="form.dbType === 'sqlite'" />
+              <div class="field-hint">密码加密保存并同步给客户端使用；管理后台列表不回显明文。</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -194,7 +198,7 @@
           <span class="push-target">{{ previewRow?.name }} · {{ previewRow ? formatConn(previewRow) : '' }}</span>
         </el-form-item>
         <el-form-item label="数据库密码">
-          <el-input v-model="previewPassword" type="password" show-password placeholder="仅本次请求使用，不保存、不进入日志" />
+          <el-input v-model="previewPassword" type="password" show-password placeholder="留空使用已保存密码；临时输入仅本次使用，不保存" />
         </el-form-item>
         <el-form-item label="只读 SQL">
           <el-input v-model="previewSql" type="textarea" :rows="2" class="mono-input" placeholder="留空点击“读取表列表”；或输入 SELECT ... LIMIT 50" />
@@ -497,10 +501,6 @@ function openPreview(row: DbTemplate) {
 
 async function runPreview(sql: string) {
   if (!previewRow.value?.id) return
-  if (!previewPassword.value) {
-    ElMessage.warning('请输入数据库密码（仅本次使用，不会保存）')
-    return
-  }
   previewLoading.value = true
   try {
     previewResult.value = await dbTemplatesApi.preview(previewRow.value.id, previewPassword.value, sql.trim())

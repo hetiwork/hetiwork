@@ -2,9 +2,12 @@ package ai.heti.routes
 
 import ai.heti.Cfg
 import ai.heti.db.Db
+import ai.heti.security.Crypto
 import ai.heti.security.Security
 import ai.heti.security.requireDevice
 import ai.heti.security.requireUser
+import ai.heti.service.ArtifactStore
+import ai.heti.service.AuditLog
 import ai.heti.service.GatewayHub
 import ai.heti.service.SmsService
 import ai.heti.service.WeChatService
@@ -284,6 +287,7 @@ fun Route.mobileRoutes() {
                 })
             })
             if (online) Db.exec("UPDATE task SET status='Running', updated_at=? WHERE id=?", Db.now(), id)
+            AuditLog.record(uid, deviceId, id, "task", "创建任务", title, prompt, model, createdAt = Db.now())
             call.ok("id" to id, "status" to if (online) "Running" else "Pending", "deviceName" to device.first)
         }
 
@@ -322,13 +326,14 @@ fun Route.mobileRoutes() {
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val content = b.str("content")?.trim().orEmpty()
             if (content.isEmpty()) return@post call.badRequest("消息内容不能为空")
-            val task = Db.one("SELECT device_id,status FROM task WHERE id=? AND user_id=?", id, uid) {
-                it.getString(1) to it.getString(2)
+            val task = Db.one("SELECT device_id,status,title FROM task WHERE id=? AND user_id=?", id, uid) {
+                Triple(it.getString(1), it.getString(2), it.getString(3))
             } ?: return@post call.notFound("任务不存在")
             if (task.second in setOf("Completed", "Cancelled")) return@post call.badRequest("任务已结束，请新建任务")
             Db.exec("INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)",
                 Db.uuid(), id, "user", content, Db.now())
             Db.exec("UPDATE task SET updated_at=? WHERE id=?", Db.now(), id)
+            AuditLog.record(uid, task.first, id, "instruction", "发送指令", task.third, content, createdAt = Db.now())
             val online = task.first != null && GatewayHub.enqueue(task.first!!, uid, id, buildJsonObject {
                 put("type", "command")
                 put("command", buildJsonObject {
@@ -339,6 +344,17 @@ fun Route.mobileRoutes() {
             })
             if (online) Db.exec("UPDATE task SET status='Running', updated_at=? WHERE id=?", Db.now(), id)
             call.ok("message" to if (online) "已发送" else "设备离线，指令将在上线后送达", "delivered" to online)
+        }
+
+        post("/tasks/{id}/rename") {
+            val uid = call.requireUser() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val title = b.str("title")?.trim().orEmpty()
+            if (title.isEmpty()) return@post call.badRequest("任务名称不能为空")
+            val n = Db.exec("UPDATE task SET title=?, updated_at=? WHERE id=? AND user_id=?", title.take(200), Db.now(), id, uid)
+            if (n == 0) return@post call.notFound("任务不存在")
+            call.ok("message" to "已重命名")
         }
 
         post("/tasks/{id}/stop") {
@@ -352,8 +368,71 @@ fun Route.mobileRoutes() {
                     put("action", "task.stop"); put("taskId", id)
                 })
             })
+            val oldTitle = Db.one("SELECT title FROM task WHERE id=?", id) { it.getString(1) }
             Db.exec("UPDATE task SET status='Cancelled', updated_at=? WHERE id=?", Db.now(), id)
+            AuditLog.record(uid, deviceId, id, "task", "停止任务", oldTitle, "用户下发停止指令", createdAt = Db.now())
             call.ok("message" to if (online) "已停止" else "设备离线，指令将在上线后送达")
+        }
+
+        // 客户端同步：后台配置的模型/API/数据库连接（含密钥）下发给已登录用户
+        get("/integrations") {
+            val uid = call.requireUser() ?: return@get
+            val models = Db.list(
+                "SELECT id,provider,name,base_url,default_model,api_key_enc FROM model_preset WHERE enabled=TRUE ORDER BY created_at ASC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "provider" to it.getString(2), "name" to it.getString(3),
+                    "baseUrl" to it.getString(4), "defaultModel" to it.getString(5),
+                    "apiKey" to (Crypto.decrypt(it.getString(6)) ?: "")
+                )
+            }
+            val connectors = Db.list(
+                "SELECT id,name,base_url,auth_type,auth_config_enc,endpoints FROM api_connector WHERE enabled=TRUE ORDER BY created_at DESC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "name" to it.getString(2), "baseUrl" to it.getString(3),
+                    "authType" to it.getString(4), "authConfig" to (Crypto.decrypt(it.getString(5)) ?: ""),
+                    "endpoints" to (it.getString(6) ?: "[]")
+                )
+            }
+            val databases = Db.list(
+                "SELECT id,name,db_type,host,port,database_name,username,password_enc,read_only,note FROM db_template WHERE enabled=TRUE ORDER BY created_at DESC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "name" to it.getString(2), "dbType" to it.getString(3),
+                    "host" to it.getString(4), "port" to (it.getObject(5) as? Int),
+                    "databaseName" to it.getString(6), "username" to it.getString(7),
+                    "password" to (Crypto.decrypt(it.getString(8)) ?: ""),
+                    "readOnly" to it.getBoolean(9), "note" to it.getString(10)
+                )
+            }
+            call.respond(obj("models" to arr(models), "apiConnectors" to arr(connectors), "dbTemplates" to arr(databases), "syncedAt" to Db.now()))
+        }
+
+        post("/audit/events") {
+            val uid = call.requireUser() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val events = b["events"] as? JsonArray ?: JsonArray(listOf(b))
+            var count = 0
+            events.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val category = o.str("category")?.takeIf { it.isNotBlank() } ?: return@forEach
+                val action = o.str("action")?.takeIf { it.isNotBlank() } ?: category
+                val taskId = o.str("taskId")?.takeIf { it.isNotBlank() }
+                // 仅允许上报本人任务相关事件
+                val validTask = taskId == null || Db.count("SELECT COUNT(*) FROM task WHERE id=? AND user_id=?", taskId, uid) > 0L
+                if (!validTask) return@forEach
+                AuditLog.record(
+                    uid, o.str("deviceId"), taskId, category, action, o.str("target"), o.str("detail"),
+                    o.str("model"),
+                    o.long("promptTokens") ?: 0L, o.long("completionTokens") ?: 0L,
+                    o.long("totalTokens") ?: ((o.long("promptTokens") ?: 0L) + (o.long("completionTokens") ?: 0L)),
+                    o.long("durationMs") ?: 0L, o.str("status") ?: "success",
+                    o.long("createdAt")?.takeIf { it > 0 } ?: Db.now()
+                )
+                count++
+            }
+            call.ok("message" to "已记录 $count 条审计事件", "count" to count)
         }
 
         get("/notifications/settings") {
@@ -419,6 +498,46 @@ fun Route.mobileRoutes() {
                     "heartbeatSeconds" to 30
                 )
             )
+        }
+
+        post("/tasks/{id}/artifacts/upload") {
+            val deviceId = call.requireDevice() ?: return@post
+            val taskId = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val owner = Db.one("SELECT device_id FROM task WHERE id=?", taskId) { it.getString(1) }
+            if (owner == null || owner != deviceId) return@post call.notFound("任务不存在")
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val name = b.str("name")?.trim().orEmpty()
+            val contentBase64 = b.str("contentBase64").orEmpty()
+            if (name.isEmpty() || contentBase64.isEmpty()) return@post call.badRequest("缺少文件名或文件内容")
+            val bytes = runCatching { java.util.Base64.getDecoder().decode(contentBase64) }
+                .getOrElse { return@post call.badRequest("文件内容不是合法的 Base64") }
+            val mime = b.str("mime")?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+            ArtifactStore.save(taskId, name, mime, bytes)
+            call.ok("message" to "交付物文件已保存", "sizeBytes" to bytes.size)
+        }
+
+        post("/audit/events") {
+            val deviceId = call.requireDevice() ?: return@post
+            val userId = Db.one("SELECT user_id FROM device WHERE device_id=?", deviceId) { it.getString(1) }
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val events = b["events"] as? JsonArray ?: JsonArray(listOf(b))
+            var count = 0
+            events.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val category = o.str("category")?.takeIf { it.isNotBlank() } ?: return@forEach
+                val action = o.str("action")?.takeIf { it.isNotBlank() } ?: category
+                val taskId = o.str("taskId")?.takeIf { it.isNotBlank() }
+                if (taskId != null && Db.count("SELECT COUNT(*) FROM task WHERE id=? AND device_id=?", taskId, deviceId) == 0L) return@forEach
+                AuditLog.record(
+                    userId, deviceId, taskId, category, action, o.str("target"), o.str("detail"), o.str("model"),
+                    o.long("promptTokens") ?: 0L, o.long("completionTokens") ?: 0L,
+                    o.long("totalTokens") ?: ((o.long("promptTokens") ?: 0L) + (o.long("completionTokens") ?: 0L)),
+                    o.long("durationMs") ?: 0L, o.str("status") ?: "success",
+                    o.long("createdAt")?.takeIf { it > 0 } ?: Db.now()
+                )
+                count++
+            }
+            call.ok("message" to "已记录 $count 条审计事件", "count" to count)
         }
 
         post("/tasks/{id}/result") {

@@ -1,6 +1,6 @@
 <view class="page">
   <view class="hero">
-    <view class="logo">H</view>
+    <image class="logo logo-img" src="/images/logo.png" mode="aspectFit" />
     <view class="name">核体 HeTi</view>
     <view class="version">版本 {{version}}</view>
     <view class="tagline">把智能体装进口袋，随时掌握任务进展</view>

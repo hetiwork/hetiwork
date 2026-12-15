@@ -150,6 +150,7 @@
                   </div>
                 </div>
                 <el-tag v-if="a.type" size="small" effect="plain">{{ a.type }}</el-tag>
+                <el-button link type="primary" :icon="Download" :loading="downloadingIndex === idx" @click="downloadArtifact(idx, a.name)">下载</el-button>
                 <a v-if="a.url" class="artifact-link" :href="a.url" target="_blank" rel="noopener">查看</a>
               </div>
             </div>
@@ -181,7 +182,7 @@
 <script setup lang="ts">
 import { reactive, ref, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search, Refresh, Document } from '@element-plus/icons-vue'
+import { Download, Search, Refresh, Document } from '@element-plus/icons-vue'
 import { tasksApi } from '@/api'
 import type { TaskDetail, TaskItem, TaskMessage, TaskArtifact, TaskEvent } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
@@ -224,6 +225,29 @@ async function load() {
 function handleSearch() { page.value = 1; load() }
 function resetFilters() { filters.keyword = ''; filters.status = ''; handleSearch() }
 function handleSizeChange() { page.value = 1; load() }
+
+const downloadingIndex = ref<number | null>(null)
+
+async function downloadArtifact(index: number, fallbackName?: string) {
+  if (!detail.value) return
+  downloadingIndex.value = index
+  try {
+    const res = await tasksApi.downloadArtifact(detail.value.id, index)
+    const blob = new Blob([res.data])
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    const artifact = (detail.value.artifacts || [])[index]
+    a.download = artifact?.name || fallbackName || `artifact-${index}`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+    ElMessage.success('交付物已开始下载')
+  } finally {
+    downloadingIndex.value = null
+  }
+}
 
 async function stopTask(row: Row) {
   await ElMessageBox.confirm(`确认对任务「${row.title || row.id}」下发停止指令？`, '停止任务', {

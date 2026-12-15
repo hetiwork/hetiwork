@@ -1,6 +1,13 @@
 package ai.heti.db
 
 import ai.heti.Cfg
+import ai.heti.service.AuditLog
+import ai.heti.util.J
+import ai.heti.util.str
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.mindrot.jbcrypt.BCrypt
@@ -37,12 +44,20 @@ object Db {
         val script = javaClass.classLoader.getResourceAsStream("schema.sql")!!
             .bufferedReader().readText()
         val statements = script.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+        val migrations = listOf(
+            "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS org_id VARCHAR(36)",
+            "ALTER TABLE model_preset ADD COLUMN IF NOT EXISTS api_key_enc TEXT",
+            "ALTER TABLE api_connector ADD COLUMN IF NOT EXISTS auth_config_enc TEXT",
+            "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS password_mask VARCHAR(64)",
+            "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS password_enc TEXT"
+        )
         ds.connection.use { c ->
             c.createStatement().use { st ->
                 statements.forEach { st.execute(it) }
+                migrations.forEach { st.execute(it) }
             }
         }
-        log.info("数据库结构已就绪（{} 条 DDL）", statements.size)
+        log.info("数据库结构已就绪（{} 条 DDL + {} 条迁移）", statements.size, migrations.size)
     }
 
     fun <T> list(sql: String, vararg args: Any?, map: (ResultSet) -> T): List<T> =
@@ -113,7 +128,10 @@ object Db {
 
     // ---------------------------------------------------------------- seed
     private fun seed() {
-        if (count("SELECT COUNT(*) FROM admin_user") > 0) return
+        if (count("SELECT COUNT(*) FROM admin_user") > 0) {
+            seedRichDemo()
+            return
+        }
         log.info("首次启动，写入演示数据…")
         val t = now()
         val day = 24 * 3600_000L
@@ -250,7 +268,239 @@ object Db {
         putSetting("wechat.serviceAppId", "")
         putSetting("wechat.serviceAppSecret", "")
         putSetting("wechat.serviceToken", "heti")
-        log.info("演示数据写入完成：5 用户 / 4 设备 / 12 任务 / 9 模型预设")
+        log.info("演示数据写入完成：5 用户 / 4 智能体客户端 / 12 任务 / 9 模型预设")
+        seedRichDemo()
+    }
+
+    /** 追加任务与多轮聊天数据（幂等：通过 system_setting 标记只执行一次）。 */
+    private fun seedRichDemo() {
+        val t = now()
+        ensureOrgDemo()
+        if (count("SELECT COUNT(*) FROM db_template WHERE name=?", "运营管理库（只读）") == 0L) {
+            exec(
+                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                uuid(), "运营管理库（只读）", "postgresql", "192.168.0.14", 5432, "Heti-Agent", "postgres", true, true,
+                "核体运营平台数据库，可在后台在线预览只读数据", t
+            )
+        }
+        if (setting("seed.demo.rich") == "1") {
+            seedAuditDemo()
+            return
+        }
+        val users = list("SELECT id FROM app_user WHERE status='active' ORDER BY created_at") { it.getString(1) }
+        val devices = list("SELECT device_id FROM device ORDER BY created_at") { it.getString(1) }
+        if (users.isEmpty() || devices.isEmpty()) return
+        val statuses = listOf("Completed", "Running", "Completed", "WaitingApproval", "Completed", "Failed", "Completed", "Pending", "Running", "Completed", "Cancelled", "Completed")
+        val models = listOf("deepseek-chat", "claude-sonnet-4", "gpt-4.1", "qwen-max", "glm-4.5")
+        val titles = listOf(
+            "汇总本周 CRM 新增商机并生成周报",
+            "排查订单服务接口超时并输出复盘报告",
+            "生成产品发布会演示文稿",
+            "从数据库导出月度活跃用户报表",
+            "整理会议录音纪要并输出 Word 文档",
+            "分析竞品定价策略并给出建议",
+            "批量生成新员工培训手册",
+            "解析客户合同并输出风险条款清单",
+            "编写订单服务接口联调测试用例",
+            "巡检生产库慢查询并生成巡检报告",
+            "整理差旅报销 Excel 模板",
+            "核对供应商对账单差异明细",
+            "生成季度经营分析 PPT",
+            "梳理客服工单高频问题清单",
+            "整理项目里程碑与交付清单",
+            "生成门店巡检问题汇总表",
+            "分析广告投放 ROI 并给出优化方案",
+            "将产品需求文档转换为结构化数据集",
+            "汇总本月退款订单原因分布",
+            "生成研发周会纪要并跟踪待办",
+            "整理海外站点汇率与售价对照表",
+            "分析会员复购率变化趋势",
+            "生成供应商准入评估报告",
+            "整理年度OKR复盘与下季度规划"
+        )
+        val userPrompts = listOf(
+            "请完成：%s。要求结构清晰、数据准确，并输出可下载的交付物。",
+            "帮我处理一下「%s」，重点输出结论和后续建议。",
+            "基于最近的数据完成「%s」，需要给出过程摘要与交付文档。",
+        )
+        titles.forEachIndexed { i, title ->
+            val id = uuid()
+            val created = t - (i + 1) * 5 * 3600_000L - ThreadLocalRandom.current().nextLong(0, 1_800_000)
+            val updated = created + (i + 1) * 7 * 60_000L
+            val status = statuses[i % statuses.size]
+            val artifacts = when {
+                i % 3 == 0 -> """[{"name":"${title.take(8)}.docx","type":"OfficeDocument","summary":"含结论与数据附表"}]"""
+                i % 5 == 1 -> """[{"name":"数据明细.csv","type":"Dataset","summary":"426 行明细数据"},{"name":"分析报告.md","type":"Report","summary":"含 4 条关键结论"}]"""
+                else -> null
+            }
+            exec(
+                "INSERT INTO task(id,user_id,device_id,title,prompt,status,model,pinned,artifacts_json,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                id, users[i % users.size], devices[i % devices.size], title,
+                String.format(userPrompts[i % userPrompts.size], title), status, models[i % models.size],
+                i < 3, artifacts, if (i % 2 == 0) "mobile" else "desktop", created, updated
+            )
+            val chat = listOf(
+                Triple("user", String.format(userPrompts[i % userPrompts.size], title), created),
+                Triple("assistant", "已收到任务，正在拆解步骤并调用工具处理：\n\n1. 读取相关数据与历史上下文；\n2. 使用只读查询与文档工具完成处理；\n3. 生成交付物并回传聊天框。", created + 30_000),
+                Triple("user", "请把关键结论放在最前面，并附上可下载文件。", created + 80_000),
+                Triple("assistant", "已完成「$title」。\n\n**核心结论**\n- 整体完成度符合预期，异常项已单独标注；\n- 关键指标已核对，可直接用于汇报；\n- 交付物已通过聊天框卡片返回，并同步更新任务标签。", updated)
+            )
+            chat.forEach { (role, content, at) ->
+                exec("INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)", uuid(), id, role, content, at)
+            }
+        }
+        // 为原有任务补齐多轮对话，便于查看聊天记录
+        val existing = list("SELECT id, title, prompt, status, user_id, device_id, model, created_at FROM task WHERE id NOT IN (SELECT DISTINCT task_id FROM message) OR (SELECT COUNT(*) FROM message m WHERE m.task_id = task.id) < 4") {
+            listOf(it.getString(1), it.getString(2), it.getString(3) ?: "", it.getString(4), it.getLong(8).toString(), it.getString(7) ?: "deepseek-chat")
+        }
+        existing.forEachIndexed { i, row ->
+            val id = row[0]
+            val count = count("SELECT COUNT(*) FROM message WHERE task_id=?", id).toInt()
+            val base = (row[4].toLongOrNull() ?: System.currentTimeMillis()) + count * 45_000L
+            if (count == 0) {
+                exec("INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)", uuid(), id, "user", row[2].ifBlank { "请完成：${row[1]}" }, base)
+            }
+            val additions = listOf(
+                Triple("assistant", "已收到任务，正在分析需求并调用相关工具处理。", 1),
+                Triple("user", "如果涉及数据库或外部系统，请只做只读查询并列出依据。", 1),
+                Triple("assistant", "处理完成：**${row[1]}**。\n\n- 已汇总关键数据并核对异常项；\n- 已将结果整理为交付物卡片返回；\n- 任务状态：${row[3]}。", 1)
+            )
+            var idx = count
+            additions.forEach { (role, content, _) ->
+                if (idx < 4) {
+                    exec("INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)", uuid(), id, role, content, base + idx * 30_000L)
+                    idx++
+                }
+            }
+        }
+        putSetting("seed.demo.rich", "1")
+        log.info("已追加演示任务与多轮聊天数据（当前任务总数 {}）", count("SELECT COUNT(*) FROM task"))
+        seedAuditDemo()
+    }
+
+    /** 写入用户审计演示事件（幂等）。 */
+    private fun seedAuditDemo() {
+        if (setting("seed.audit.v1") == "1") return
+        val tasks = list(
+            "SELECT id,user_id,device_id,title,prompt,model,created_at,artifacts_json,status FROM task ORDER BY created_at DESC LIMIT 80"
+        ) {
+            TaskSeed(
+                it.getString(1), it.getString(2), it.getString(3), it.getString(4),
+                it.getString(5) ?: "", it.getString(6) ?: "deepseek-chat", it.getLong(7),
+                it.getString(8), it.getString(9) ?: "Pending"
+            )
+        }
+        if (tasks.isEmpty()) return
+        val connectors = list("SELECT name,endpoints FROM api_connector WHERE enabled=TRUE") {
+            it.getString(1) to (it.getString(2) ?: "[]")
+        }
+        val dbs = list("SELECT name,db_type FROM db_template WHERE enabled=TRUE") { it.getString(1) to it.getString(2) }
+        val rnd = ThreadLocalRandom.current()
+        val fileNames = listOf("需求说明.docx", "销售明细.xlsx", "现场照片.png", "会议纪要.docx", "客户合同.pdf")
+        val sqls = listOf(
+            "SELECT region, SUM(amount) AS total FROM orders WHERE quarter='Q3' GROUP BY region",
+            "SELECT COUNT(*) FROM task WHERE status='Completed'",
+            "SELECT * FROM audit_event WHERE created_at > ? ORDER BY created_at DESC LIMIT 500",
+            "SELECT customer_id, COUNT(*) AS orders FROM orders GROUP BY customer_id ORDER BY orders DESC",
+            "SELECT database_name, table_name FROM information_schema.tables LIMIT 200"
+        )
+        // 智能体客户端注册事件
+        list("SELECT user_id,device_id,name,platform,created_at FROM device") { listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getLong(5).toString()) }
+            .forEach { d ->
+                AuditLog.record(
+                    d[0], d[1], null, "client", "注册智能体客户端", d[2], "平台：${d[3]}",
+                    createdAt = d[4].toLongOrNull() ?: now()
+                )
+            }
+        tasks.forEachIndexed { i, task ->
+            val base = task.createdAt
+            val model = task.model
+            val promptTokens = 900L + rnd.nextInt(2800)
+            val completionTokens = 260L + rnd.nextInt(1400)
+            AuditLog.record(task.userId, task.deviceId, task.id, "task", "创建任务", task.title, task.prompt, model, createdAt = base)
+            AuditLog.record(task.userId, task.deviceId, task.id, "instruction", "发送指令", task.title, task.prompt.ifBlank { "请完成：${task.title}" }, createdAt = base + 15_000)
+            AuditLog.record(
+                task.userId, task.deviceId, task.id, "llm", "调用大模型", model, "模型调用完成，生成最终回复",
+                model, promptTokens, completionTokens, promptTokens + completionTokens, 800L + rnd.nextInt(3200),
+                createdAt = base + 40_000
+            )
+            if (i % 2 == 0) {
+                val fn = fileNames[i % fileNames.size]
+                AuditLog.record(
+                    task.userId, task.deviceId, task.id, "file", "上传文件", fn,
+                    "类型：${fn.substringAfterLast('.', "file").uppercase()} · 大小：${40 + rnd.nextInt(600)} KB",
+                    createdAt = base + 25_000
+                )
+            }
+            if (i % 2 == 1 || i % 3 == 0) {
+                val conn = connectors[i % connectors.size.coerceAtLeast(1)]
+                val epName = if (connectors.isEmpty()) "CRM 客户系统" else conn.first
+                val ep = if (connectors.isEmpty()) "GET /customers/{id}" else
+                    runCatching { (J.parseToJsonElement(conn.second) as JsonArray).firstOrNull()?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "GET /"
+                val ok = i % 7 != 0
+                AuditLog.record(
+                    task.userId, task.deviceId, task.id, "api", "调用外部 API", "$epName · $ep",
+                    if (ok) "HTTP 200 · 响应耗时 ${60 + rnd.nextInt(400)}ms" else "HTTP 504 · 请求超时",
+                    durationMs = (60 + rnd.nextInt(400)).toLong(), status = if (ok) "success" else "failed",
+                    createdAt = base + 55_000
+                )
+            }
+            if (i % 2 == 0 || i % 3 == 1) {
+                val db = if (dbs.isEmpty()) ("分析库" to "postgresql") else dbs[i % dbs.size]
+                val sql = sqls[i % sqls.size]
+                AuditLog.record(
+                    task.userId, task.deviceId, task.id, "db", "执行 SQL 查询", "${db.first} · ${db.second}", sql,
+                    durationMs = (30 + rnd.nextInt(600)).toLong(), createdAt = base + 70_000
+                )
+            }
+            val arr = runCatching { J.parseToJsonElement(task.artifactsJson ?: "[]") as? JsonArray }.getOrNull()
+            arr?.forEachIndexed { j, el ->
+                val o = el as? JsonObject ?: return@forEachIndexed
+                val name = o.str("name") ?: return@forEachIndexed
+                val at = base + 90_000 + j * 5_000
+                AuditLog.record(task.userId, task.deviceId, task.id, "artifact", "生成交付物", name, o.str("summary") ?: "交付物已生成", createdAt = at)
+                if ((i + j) % 2 == 0) {
+                    AuditLog.record(task.userId, task.deviceId, task.id, "view", "在线查看交付物", name, "在线预览交付物内容", createdAt = at + 20_000)
+                }
+                if ((i + j) % 3 == 0) {
+                    AuditLog.record(task.userId, task.deviceId, task.id, "download", "下载交付物", name, "下载到本地", createdAt = at + 45_000)
+                }
+            }
+            if (task.status in setOf("Completed", "Failed", "Cancelled")) {
+                AuditLog.record(
+                    task.userId, task.deviceId, task.id, "task",
+                    if (task.status == "Completed") "任务完成" else if (task.status == "Failed") "任务失败" else "任务取消",
+                    task.title, "状态：${task.status}", createdAt = base + 180_000
+                )
+            }
+        }
+        putSetting("seed.audit.v1", "1")
+        log.info("已写入用户审计演示事件：{} 条", count("SELECT COUNT(*) FROM audit_event"))
+    }
+
+    private data class TaskSeed(
+        val id: String, val userId: String, val deviceId: String?, val title: String,
+        val prompt: String, val model: String, val createdAt: Long, val artifactsJson: String?, val status: String,
+    )
+
+    /** 默认组织树与用户归属（幂等）。 */
+    private fun ensureOrgDemo() {
+        if (count("SELECT COUNT(*) FROM org_node") == 0L) {
+            val t = now()
+            val root = uuid()
+            exec("INSERT INTO org_node(id,parent_id,name,sort_order,created_at) VALUES(?,?,?,?,?)", root, null, "核体科技", 0, t)
+            val children = listOf("产品研发部", "市场运营部", "客户成功部", "综合管理部")
+            val ids = children.mapIndexed { i, name ->
+                val id = uuid()
+                exec("INSERT INTO org_node(id,parent_id,name,sort_order,created_at) VALUES(?,?,?,?,?)", id, root, name, i, t)
+                id
+            }
+            val users = list("SELECT id FROM app_user ORDER BY created_at") { it.getString(1) }
+            users.forEachIndexed { i, uid ->
+                exec("UPDATE app_user SET org_id=? WHERE id=?", ids[i % ids.size], uid)
+            }
+            log.info("已初始化默认组织树：{} 个部门", children.size + 1)
+        }
     }
 
     fun sha256(text: String): String {

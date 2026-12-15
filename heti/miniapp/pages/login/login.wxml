@@ -1,6 +1,6 @@
 <view class="page">
   <view class="hero">
-    <view class="logo">H</view>
+    <image class="logo logo-img" src="/images/logo.png" mode="aspectFit" />
     <view class="app-name">核体 HeTi</view>
     <view class="app-slogan">基于 OpenCode 的智能体桌面与移动协作</view>
   </view>

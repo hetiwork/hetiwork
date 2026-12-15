@@ -19,8 +19,17 @@ CREATE TABLE IF NOT EXISTS app_user (
   avatar        VARCHAR(500),
   status        VARCHAR(16) NOT NULL DEFAULT 'active',
   notify_json   TEXT,
+  org_id        VARCHAR(36),
   created_at    BIGINT NOT NULL,
   last_login_at BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS org_node (
+  id         VARCHAR(36) PRIMARY KEY,
+  parent_id  VARCHAR(36),
+  name       VARCHAR(128) NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sms_code (
@@ -95,6 +104,7 @@ CREATE TABLE IF NOT EXISTS model_preset (
   base_url      VARCHAR(500),
   default_model VARCHAR(128),
   api_key_mask  VARCHAR(64),
+  api_key_enc   TEXT,
   enabled       BOOLEAN NOT NULL DEFAULT TRUE,
   created_at    BIGINT NOT NULL
 );
@@ -105,6 +115,7 @@ CREATE TABLE IF NOT EXISTS api_connector (
   base_url     VARCHAR(500) NOT NULL,
   auth_type    VARCHAR(16) NOT NULL DEFAULT 'none',
   auth_mask    VARCHAR(64),
+  auth_config_enc TEXT,
   endpoints    TEXT,
   enabled      BOOLEAN NOT NULL DEFAULT TRUE,
   created_at   BIGINT NOT NULL
@@ -118,6 +129,8 @@ CREATE TABLE IF NOT EXISTS db_template (
   port          INTEGER,
   database_name VARCHAR(128),
   username      VARCHAR(128),
+  password_mask VARCHAR(64),
+  password_enc  TEXT,
   read_only     BOOLEAN NOT NULL DEFAULT TRUE,
   enabled       BOOLEAN NOT NULL DEFAULT TRUE,
   note          VARCHAR(500),
@@ -164,3 +177,35 @@ CREATE TABLE IF NOT EXISTS system_setting (
   value      TEXT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS artifact_blob (
+  id         VARCHAR(36) PRIMARY KEY,
+  task_id    VARCHAR(36) NOT NULL,
+  name       VARCHAR(300) NOT NULL,
+  mime       VARCHAR(128),
+  size_bytes BIGINT NOT NULL DEFAULT 0,
+  content    BYTEA,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_blob_task ON artifact_blob(task_id, name);
+
+CREATE TABLE IF NOT EXISTS audit_event (
+  id                VARCHAR(36) PRIMARY KEY,
+  user_id           VARCHAR(36),
+  device_id         VARCHAR(64),
+  task_id           VARCHAR(36),
+  category          VARCHAR(32) NOT NULL,
+  action            VARCHAR(96) NOT NULL,
+  target            VARCHAR(300),
+  detail            TEXT,
+  model             VARCHAR(128),
+  prompt_tokens     BIGINT NOT NULL DEFAULT 0,
+  completion_tokens BIGINT NOT NULL DEFAULT 0,
+  total_tokens      BIGINT NOT NULL DEFAULT 0,
+  duration_ms       BIGINT NOT NULL DEFAULT 0,
+  status            VARCHAR(16) NOT NULL DEFAULT 'success',
+  created_at        BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_event(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_event_user ON audit_event(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_event_category ON audit_event(category, created_at);

@@ -117,6 +117,9 @@ const api = {
   stopTask(id) {
     return request({ url: '/api/mobile/tasks/' + id + '/stop', method: 'POST', data: {} });
   },
+  renameTask(id, title) {
+    return request({ url: '/api/mobile/tasks/' + id + '/rename', method: 'POST', data: { title } });
+  },
 
   // Models
   listModels() {

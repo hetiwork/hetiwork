@@ -106,7 +106,7 @@
           <span class="muted">无认证模式无需配置认证参数</span>
         </el-form-item>
         <div v-if="form.authType !== 'none'" class="field-hint auth-hint">
-          不同认证方式对应不同参数；凭证加密保存，读取时仅显示掩码，留空表示不修改已有凭证。
+          不同认证方式对应不同参数；凭证加密保存并同步给客户端使用，读取时仅显示掩码，留空表示不修改已有凭证。
         </div>
         <el-form-item label="Endpoints" prop="endpoints">
           <el-input

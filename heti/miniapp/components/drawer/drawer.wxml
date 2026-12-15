@@ -3,9 +3,7 @@
   <view class="drawer-panel {{open ? 'show' : ''}}">
     <view class="drawer-safe-top"></view>
     <view class="drawer-header">
-      <view class="avatar">
-        <text class="avatar-text">{{(user && (user.nickname || user.phone)) ? (user.nickname || user.phone).charAt(0) : '核'}}</text>
-      </view>
+      <image class="avatar drawer-logo logo-img" src="/images/logo.png" mode="aspectFit" />
       <view class="user-info">
         <view class="user-name">{{(user && user.nickname) ? user.nickname : '未登录'}}</view>
         <view class="user-phone">{{maskedPhone || '登录后同步你的任务'}}</view>

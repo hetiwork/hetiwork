@@ -28,6 +28,7 @@ dependencies {
 
     implementation("com.zaxxer:HikariCP:6.2.1")
     implementation("org.postgresql:postgresql:42.7.5")
+    implementation("org.apache.poi:poi-ooxml:5.3.0")
 
     implementation("com.auth0:java-jwt:4.5.0")
     implementation("org.mindrot:jbcrypt:0.4")

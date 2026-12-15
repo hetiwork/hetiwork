@@ -136,13 +136,14 @@
             <el-radio value="specific">指定用户</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="sendForm.scope === 'specific'" label="用户 ID" prop="userIdsText">
+        <el-form-item v-if="sendForm.scope === 'specific'" label="用户手机号" prop="userIdsText">
           <el-input
             v-model="sendForm.userIdsText"
             type="textarea"
             :rows="3"
-            placeholder="每行一个用户 ID，或用逗号分隔"
+            placeholder="每行一个手机号，或用逗号分隔，例如：13800138000"
           />
+          <div class="field-hint">系统会按手机号匹配用户并发送通知。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -207,7 +208,7 @@ const sendRules: FormRules = {
   userIdsText: [
     {
       validator: (_r, v, cb) => {
-        if (sendForm.scope === 'specific' && !String(v || '').trim()) cb(new Error('请输入至少一个用户 ID'))
+        if (sendForm.scope === 'specific' && !String(v || '').trim()) cb(new Error('请输入至少一个用户手机号'))
         else cb()
       },
       trigger: 'blur',
@@ -239,7 +240,7 @@ async function submitSend() {
       title: sendForm.title.trim(),
       content: sendForm.content.trim(),
       scope: sendForm.scope,
-      userIds: sendForm.scope === 'specific' ? parseUserIds(sendForm.userIdsText) : undefined,
+      phones: sendForm.scope === 'specific' ? parseUserIds(sendForm.userIdsText) : undefined,
     })
     ElMessage.success('通知已创建并推送')
     sendVisible.value = false

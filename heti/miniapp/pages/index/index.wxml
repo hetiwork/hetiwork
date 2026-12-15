@@ -7,9 +7,10 @@
       <view class="menu-dot"></view>
       <view class="menu-dot"></view>
     </view>
+    <image class="header-logo logo-img" src="/images/logo.png" mode="aspectFit" />
     <view class="header-title-wrap">
-      <view class="header-title">任务</view>
-      <view class="header-sub">随时掌握智能体进展</view>
+      <view class="header-title">核体</view>
+      <view class="header-sub">任务列表 · 随时掌握智能体进展</view>
     </view>
     <view class="new-btn" bindtap="goNewTask">
       <view class="new-btn-plus-h"></view>
@@ -34,9 +35,7 @@
   </scroll-view>
 
   <view class="task-list">
-    <view wx:if="{{loading && tasks.length === 0}}" class="loading-wrap">
-      <view class="loading-text">正在加载任务...</view>
-    </view>
+    <view wx:if="{{loading && tasks.length === 0}}" class="loading-wrap loading-inline"><view class="spinner"></view><text>正在加载任务…</text></view>
 
     <view wx:if="{{!loading && tasks.length === 0}}" class="empty-state">
       <view class="empty-icon">☰</view>
@@ -67,7 +66,7 @@
       </view>
     </view>
 
-    <view wx:if="{{loadingMore}}" class="list-footer">加载中...</view>
+    <view wx:if="{{loadingMore}}" class="list-footer loading-inline"><view class="spinner"></view><text>正在加载更多…</text></view>
     <view wx:if="{{!hasMore && tasks.length > 0}}" class="list-footer muted">没有更多了</view>
   </view>
 

@@ -90,7 +90,7 @@
 | 三 领域/状态 | `domain/**`、ViewModel | 已实现 |
 | 四 客户端 UI | `ui/HetiApp.kt`、`ui/SettingsPanels.kt` | 微信电脑端式聊天：头像气泡、Enter 发送、真实附件/图片缩略图、流式指示、工具折叠、代码复制、右键菜单；设置面板接入真实模型/API/数据库服务 |
 | 五 sidecar | `OpenCodeSidecarManager` | 已实现并内置 v1.19.6 二进制，集成测试通过 |
-| 六 账户/注册 | `auth/**`、`GatewayDevicePort`、移动 API | 已实现 |
+| 六 账户/注册 | `auth/**`、`GatewayDevicePort`、移动 API、客户端登录页 | 已实现；客户端登录/退出登录已实测 |
 | 七 本地存储 | SQLDelight + SQLite（`SqliteTaskRepository`） | 已接入并测试跨重启持久化 |
 | 八 Office | `PoiOfficeService` | 已实现；DOCX/XLSX/PPTX 生成再解析测试通过 |
 | 九 外部 API | `ApiHubService` + 后台在线测试端点 | 已实现并在线验证（管理后台与客户端均有“在线测试”） |

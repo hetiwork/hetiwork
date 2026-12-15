@@ -1,17 +1,17 @@
 .page { min-height: 100vh; background: #F5F5F5; padding-bottom: 18rpx }
 .top-hint {
-  padding: 18rpx 24rpx
+  padding: 18rpx 24rpx;
   font-size: 24rpx;
   color: #888888;
   line-height: 1.7;
 }
-.loading-wrap { padding: 60rpx 0 text-align: center; color: #888; font-size: 28rpx; }
+.loading-wrap { padding: 60rpx 0; text-align: center; color: #888; font-size: 28rpx; }
 .list { padding: 0 18rpx }
 .device-card {
   background: #FFFFFF;
   border-radius: 20rpx;
-  padding: 22rpx
-  margin-bottom: 16rpx
+  padding: 22rpx;
+  margin-bottom: 16rpx;
   box-shadow: 0 2rpx 10rpx rgba(0,0,0,0.03);
 }
 .device-top { display: flex; align-items: flex-start; }
@@ -24,7 +24,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-right: 16rpx
+  margin-right: 16rpx;
   flex-shrink: 0;
 }
 .d-screen { width: 40rpx; height: 28rpx; border: 3rpx solid #07C160; border-radius: 4rpx; box-sizing: border-box; }
@@ -33,8 +33,8 @@
 .device-name-row { display: flex; align-items: center; justify-content: space-between; gap: 10rpx }
 .device-name { font-size: 32rpx; font-weight: 600; color: #191919; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-meta { font-size: 24rpx; color: #888; margin-top: 8rpx }
-.device-id { font-size: 22rpx; color: #B2B2B2; margin-top: 6rpx word-break: break-all; }
-.device-actions { margin-top: 16rpx padding-top: 16rpx border-top: 1rpx solid #F2F2F2; display: flex; justify-content: flex-end; }
+.device-id { font-size: 22rpx; color: #B2B2B2; margin-top: 6rpx; word-break: break-all; }
+.device-actions { margin-top: 16rpx; padding-top: 16rpx; border-top: 1rpx solid #F2F2F2; display: flex; justify-content: flex-end; }
 .action-link { font-size: 26rpx; color: #576B95; padding: 6rpx 4rpx }
 
 .modal-mask {
@@ -50,16 +50,16 @@
   width: 600rpx;
   background: #FFFFFF;
   border-radius: 20rpx;
-  padding: 28rpx 24rpx 22rpx
+  padding: 28rpx 24rpx 22rpx;
   box-sizing: border-box;
 }
 .modal-title { font-size: 32rpx; font-weight: 600; color: #191919; text-align: center; margin-bottom: 22rpx }
 .modal-input {
   width: 100%; height: 84rpx; background: #F7F7F7; border: 1rpx solid #ECECEC;
-  border-radius: 12rpx; padding: 0 16rpx font-size: 30rpx; box-sizing: border-box;
+  border-radius: 12rpx; padding: 0 16rpx; font-size: 30rpx; box-sizing: border-box;
 }
-.modal-actions { display: flex; margin-top: 24rpx gap: 16rpx }
-.modal-btn { flex: 1; text-align: center; padding: 16rpx 0 border-radius: 12rpx; font-size: 30rpx; }
+.modal-actions { display: flex; margin-top: 24rpx; gap: 16rpx }
+.modal-btn { flex: 1; text-align: center; padding: 16rpx 0; border-radius: 12rpx; font-size: 30rpx; }
 .modal-btn.cancel { background: #F5F5F5; color: #666; }
 .modal-btn.confirm { background: #07C160; color: #fff; }
 .safe-bottom-space { height: constant(safe-area-inset-bottom); height: env(safe-area-inset-bottom); }
