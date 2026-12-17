@@ -151,3 +151,21 @@ export async function getAppVersion(): Promise<string> {
 }
 
 export type { BootProgress, PermissionRequest };
+
+export interface AppUpdateInfo {
+  platform: string;
+  currentVersion: string;
+  latestVersion: string;
+  notes: string;
+  downloadUrl: string;
+  publishedAt: number;
+  hasUpdate: boolean;
+}
+
+export async function checkAppUpdate(): Promise<AppUpdateInfo> {
+  return invoke<AppUpdateInfo>("check_app_update");
+}
+
+export async function installAppUpdate(url: string, fileName?: string): Promise<string> {
+  return invoke<string>("install_app_update", { url, fileName });
+}

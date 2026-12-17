@@ -39,7 +39,7 @@ Page({
     this.setData({ loadingDevices: true });
     api.listDevices().then((res) => {
       const list = normalizeList(res).map(d => ({
-        id: d.id || d.deviceId || '',
+        id: d.deviceId || d.id || '',
         name: d.name || d.deviceName || '未命名客户端',
         platform: d.platform || '',
         online: d.online || d.isOnline || d.status === 'online',

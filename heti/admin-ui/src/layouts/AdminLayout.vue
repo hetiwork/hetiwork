@@ -55,6 +55,10 @@
           <el-icon><Coin /></el-icon>
           <template #title>数据库集成</template>
         </el-menu-item>
+        <el-menu-item index="/app-releases">
+          <el-icon><UploadFilled /></el-icon>
+          <template #title>版本升级</template>
+        </el-menu-item>
         <el-menu-item index="/settings">
           <el-icon><Setting /></el-icon>
           <template #title>系统设置</template>
@@ -104,7 +108,7 @@
         </div>
       </header>
 
-      <main class="content">
+      <main class="content" :class="{ 'content-fill': route.meta.fill }">
         <router-view v-slot="{ Component }">
           <component :is="Component" />
         </router-view>
@@ -242,7 +246,8 @@ async function submitPassword() {
 <style scoped>
 .admin-shell {
   display: flex;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   background: var(--bg-app);
 }
 .sidebar {
@@ -395,6 +400,11 @@ async function submitPassword() {
   flex: 1;
   padding: 12px 14px;
   min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.content.content-fill {
+  overflow: hidden;
 }
 .app-footer {
   padding: 8px 16px 12px;

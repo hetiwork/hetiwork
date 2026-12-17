@@ -2,6 +2,7 @@ import http from './http'
 import type {
   AdminLoginResult,
   ApiConnector,
+  AppRelease,
   DbAudit,
   DbTemplate,
   DeviceItem,
@@ -268,5 +269,23 @@ export const auditApi = {
   },
   userDetail(id: string, params: { from: number; to: number }) {
     return http.get(`/api/admin/audit/users/${id}`, { params }).then((r) => r.data)
+  },
+}
+
+export const appReleasesApi = {
+  async list(): Promise<AppRelease[]> {
+    const { data } = await http.get('/api/admin/app-releases')
+    if (Array.isArray(data)) return data
+    if (data && Array.isArray(data.items)) return data.items
+    return []
+  },
+  create(payload: AppRelease) {
+    return http.post('/api/admin/app-releases', payload).then((r) => r.data)
+  },
+  update(id: string, payload: AppRelease) {
+    return http.put(`/api/admin/app-releases/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/app-releases/${id}`).then((r) => r.data)
   },
 }

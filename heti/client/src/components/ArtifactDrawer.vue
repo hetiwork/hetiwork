@@ -1,20 +1,10 @@
 <script setup lang="ts">
 import type { Artifact } from "../types";
+import FileIcon from "./FileIcon.vue";
 
 defineProps<{ artifacts: Artifact[] }>();
 const emit = defineEmits<{ (e: "preview", artifact: Artifact): void }>();
 
-function kindLabel(kind: string): string {
-  const map: Record<string, string> = {
-    file: "文件",
-    code: "代码",
-    report: "报告",
-    image: "图片",
-    office: "文档",
-    dataset: "数据集",
-  };
-  return map[kind] ?? "交付物";
-}
 </script>
 
 <template>
@@ -28,9 +18,9 @@ function kindLabel(kind: string): string {
         :title="a.summary || a.name"
         @click="emit('preview', a)"
       >
-        <span class="artifact-kind" :class="a.kind">{{ kindLabel(a.kind) }}</span>
+        <FileIcon :name="a.name" :kind="a.kind" :size="20" />
         <span class="artifact-name">{{ a.name }}</span>
-        <span class="artifact-open">预览</span>
+        <span class="artifact-open">预览 / 下载</span>
       </button>
     </div>
     <div v-else class="drawer-empty">暂无交付物，智能体执行后生成的内容会显示在这里</div>

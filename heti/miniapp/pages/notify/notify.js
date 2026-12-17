@@ -1,12 +1,13 @@
 const { api } = require('../../utils/api');
 const auth = require('../../utils/auth');
 
+// 键名与服务端 /api/mobile/notifications/settings 及 WeChat 推送判定保持一致
 const DEFAULTS = {
-  taskCompleted: true,
-  needApproval: true,
+  taskDone: true,
+  approval: true,
   taskFailed: true,
-  deviceOffline: false,
-  marketing: false
+  offline: true,
+  ops: true
 };
 
 Page({

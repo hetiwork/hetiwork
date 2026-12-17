@@ -74,10 +74,37 @@ pub async fn send_sms_code(state: State<'_, AppState>, phone: String, purpose: S
     gateway::send_sms_code(&state, &phone, &purpose).await
 }
 
+fn preset_signature(state: &AppState) -> Vec<String> {
+    state
+        .settings
+        .read()
+        .unwrap()
+        .model_presets
+        .iter()
+        .map(|p| format!("{}|{}|{}|{}|{}", p.id, p.provider_id, p.default_model, p.base_url, p.has_api_key))
+        .collect()
+}
+
+/// 同步集成配置；模型预设变化时重建 OpenCode sidecar 配置并重启引擎。
+/// 否则首次登录/切换账号后 sidecar 仍使用空 provider 配置，模型会因 provider 不存在而失败。
+async fn sync_integrations_and_reload_sidecar(app: &AppHandle, state: &AppState) {
+    let before = preset_signature(state);
+    let _ = gateway::sync_integrations(app, state).await;
+    if preset_signature(state) != before {
+        let old_sidecar = { state.sidecar.write().unwrap().take() };
+        if let Some(handle) = old_sidecar {
+            drop(handle);
+        }
+        let _ = opencode::ensure_started(app, state).await;
+    }
+}
+
 async fn after_login(app: &AppHandle, state: &AppState, session: AuthSession) -> Result<(), String> {
     *state.session.write().unwrap() = Some(session);
+    // 账号/服务器变化：清空上一账号的本地缓存，之后以服务器数据为准重建
+    gateway::ensure_account_scope(app, state).await?;
     // 同步集成配置（模型 / 数据库 / API），失败不阻断登录
-    let _ = gateway::sync_integrations(app, state).await;
+    sync_integrations_and_reload_sidecar(app, state).await;
     Ok(())
 }
 
@@ -118,6 +145,8 @@ pub async fn connect_all(app: AppHandle, state: State<'_, AppState>) -> Result<(
     if state.session.read().unwrap().is_none() {
         return Err("尚未登录".to_string());
     }
+    // 0. 校验本地缓存归属账号：账号或服务器变化时清空缓存
+    gateway::ensure_account_scope(&app, &state).await?;
     // 1. 本地能力 MCP 服务
     boot(&app, "capabilities", true, "启动能力服务…");
     if let Err(e) = capabilities::ensure_started(&app).await {
@@ -132,7 +161,7 @@ pub async fn connect_all(app: AppHandle, state: State<'_, AppState>) -> Result<(
     }
     boot(&app, "opencode", true, "OpenCode 已就绪");
     // 3. 同步服务器数据：集成配置（模型/API/数据库）+ 服务器已有任务与历史消息
-    let _ = gateway::sync_integrations(&app, &state).await;
+    sync_integrations_and_reload_sidecar(&app, &state).await;
     boot(&app, "sync", true, "同步任务列表…");
     let _ = gateway::pull_server_tasks(&app, &state).await;
     // 4. SSE 事件循环 / 同步消费者 / 网关 WS
@@ -333,11 +362,19 @@ pub async fn send_message(
 }
 
 #[tauri::command]
-pub async fn stop_task(state: State<'_, AppState>, task_id: String) -> Result<(), String> {
+pub async fn stop_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<(), String> {
     require_sidecar(&state)?;
-    oc_request(&state, reqwest::Method::POST, &format!("/session/{}/abort", task_id), None).await?;
+    oc_request(&state, reqwest::Method::POST, &format!("/session/{}/abort", task_id), None)
+        .await
+        .map_err(|e| format!("停止失败：{e}"))?;
     state.set_status(&task_id, "Cancelled");
     state.queue_sync(&task_id);
+    let _ = app.emit("tasks:changed", ());
+    let _ = app.emit("chat:changed", json!({ "taskId": task_id }));
     Ok(())
 }
 
@@ -737,7 +774,12 @@ pub async fn check_recurring_tasks(app: AppHandle, state: State<'_, AppState>) -
 }
 
 #[tauri::command]
-pub async fn reply_permission(state: State<'_, AppState>, permission_id: String, allow: bool) -> Result<(), String> {
+pub async fn reply_permission(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    permission_id: String,
+    allow: bool,
+) -> Result<(), String> {
     require_sidecar(&state)?;
     let reply = if allow { "once" } else { "reject" };
     let body = json!({ "reply": reply, "response": reply });
@@ -756,6 +798,14 @@ pub async fn reply_permission(state: State<'_, AppState>, permission_id: String,
             Some(body),
         )
         .await?;
+    }
+    let pending = state.pending_permission.read().unwrap().clone();
+    if let Some(p) = pending {
+        state.update_permission_status(&p.session_id, if allow { "allowed" } else { "denied" });
+        state.set_status(&p.session_id, "Running");
+        state.queue_sync(&p.session_id);
+        let _ = tauri::Emitter::emit(&app, "tasks:changed", ());
+        let _ = tauri::Emitter::emit(&app, "chat:changed", json!({ "taskId": p.session_id }));
     }
     *state.pending_permission.write().unwrap() = None;
     Ok(())
@@ -834,4 +884,180 @@ const TOOLS: [&str; 10] = [
 #[tauri::command]
 pub fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+// ---------------------------------------------------------------------------
+// 客户端版本升级
+// ---------------------------------------------------------------------------
+
+fn client_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        let os_release = std::fs::read_to_string("/etc/os-release")
+            .unwrap_or_default()
+            .to_lowercase();
+        if os_release.contains("kylin") {
+            "kylin"
+        } else {
+            "ubuntu"
+        }
+    }
+}
+
+fn version_parts(v: &str) -> Vec<u64> {
+    v.trim()
+        .trim_start_matches('v')
+        .split(|c| c == '.' || c == '-' || c == '+' || c == ' ')
+        .take(3)
+        .map(|s| s.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn version_gt(a: &str, b: &str) -> bool {
+    let pa = version_parts(a);
+    let pb = version_parts(b);
+    for i in 0..3 {
+        let x = pa.get(i).copied().unwrap_or(0);
+        let y = pb.get(i).copied().unwrap_or(0);
+        if x > y {
+            return true;
+        }
+        if x < y {
+            return false;
+        }
+    }
+    false
+}
+
+#[tauri::command]
+pub async fn check_app_update(state: State<'_, AppState>) -> Result<Value, String> {
+    let platform = client_platform();
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let list = gateway::user_get(&state, "/api/mobile/app-releases").await?;
+    let latest = list
+        .as_array()
+        .and_then(|arr| {
+            arr.iter()
+                .find(|r| r.get("platform").and_then(|v| v.as_str()) == Some(platform))
+        })
+        .cloned();
+    match latest {
+        Some(r) => {
+            let latest_version = r
+                .get("version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let has_update = !latest_version.is_empty() && version_gt(&latest_version, &current);
+            Ok(json!({
+                "platform": platform,
+                "currentVersion": current,
+                "latestVersion": latest_version,
+                "notes": r.get("notes").and_then(|v| v.as_str()).unwrap_or(""),
+                "downloadUrl": r.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or(""),
+                "publishedAt": r.get("updatedAt").and_then(|v| v.as_i64()).unwrap_or(0),
+                "hasUpdate": has_update,
+            }))
+        }
+        None => Ok(json!({
+            "platform": platform,
+            "currentVersion": current,
+            "latestVersion": "",
+            "notes": "",
+            "downloadUrl": "",
+            "publishedAt": 0,
+            "hasUpdate": false,
+        })),
+    }
+}
+
+#[tauri::command]
+pub async fn install_app_update(
+    app: AppHandle,
+    url: String,
+    file_name: Option<String>,
+) -> Result<String, String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("下载地址不合法".to_string());
+    }
+    let raw_name = file_name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            url.rsplit('/')
+                .next()
+                .unwrap_or("heti-update")
+                .split('?')
+                .next()
+                .unwrap_or("heti-update")
+                .to_string()
+        });
+    let safe_name: String = raw_name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let path = std::env::temp_dir().join(if safe_name.is_empty() {
+        "heti-update".to_string()
+    } else {
+        safe_name
+    });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(1800))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("下载失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("下载失败 HTTP {}", resp.status()));
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&path)
+        .await
+        .map_err(|e| format!("创建安装包文件失败：{e}"))?;
+    use tokio::io::AsyncWriteExt;
+    let mut downloaded: u64 = 0;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载中断：{e}"))? {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("写入安装包失败：{e}"))?;
+        downloaded += chunk.len() as u64;
+        let percent = if total > 0 {
+            ((downloaded * 100) / total) as u32
+        } else {
+            0
+        };
+        let _ = app.emit(
+            "update:progress",
+            json!({ "percent": percent, "downloaded": downloaded, "total": total }),
+        );
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    drop(file);
+    let _ = app.emit(
+        "update:progress",
+        json!({ "percent": 100, "downloaded": downloaded, "total": total }),
+    );
+    // 打开安装包，进入系统安装流程
+    let opened = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(&path).spawn()
+    } else if cfg!(target_os = "windows") {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(&path).spawn()
+    };
+    opened.map_err(|e| format!("无法打开安装包：{e}"))?;
+    Ok(path.display().to_string())
 }

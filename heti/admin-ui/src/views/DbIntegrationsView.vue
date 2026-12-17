@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page page-fill">
     <div class="page-header">
       <div>
         <h1 class="page-title">数据库集成</h1>
@@ -8,7 +8,7 @@
       <el-button type="primary" :icon="Plus" @click="openCreate">新增模板</el-button>
     </div>
 
-    <div class="page-card">
+    <div class="page-card list-fill">
       <div class="card-header">
         <div>
           <div class="card-title-plain">数据库连接模板</div>
@@ -17,6 +17,7 @@
         <el-button :icon="Refresh" @click="loadTemplates" :loading="loading">刷新</el-button>
       </div>
 
+      <div class="list-scroll">
       <div v-loading="loading" class="entity-grid">
         <div v-for="row in rows" :key="row.id" class="entity-card">
           <div class="entity-head">
@@ -61,20 +62,32 @@
       </div>
 
       <el-empty v-if="!loading && rows.length === 0" description="暂无数据库模板" />
+      </div>
     </div>
 
-    <div class="page-card audit-card">
+    <div class="page-card audit-card list-fill">
       <div class="card-header">
         <div>
           <div class="card-title-plain">数据库操作审计</div>
           <div class="card-sub">记录通过平台发起的数据库操作行为</div>
         </div>
         <div class="header-actions">
-          <span class="muted">共 {{ auditTotal }} 条</span>
+          <el-pagination
+            v-model:current-page="auditPage"
+            v-model:page-size="auditSize"
+            :total="auditTotal"
+            :page-sizes="[10, 20, 50]"
+            layout="total, sizes, prev, pager, next"
+            background
+            size="small"
+            @current-change="loadAudits"
+            @size-change="handleAuditSizeChange"
+          />
           <el-button :icon="Refresh" @click="loadAudits" :loading="auditLoading">刷新</el-button>
         </div>
       </div>
 
+      <div class="list-scroll">
       <div v-loading="auditLoading" class="entity-grid entity-grid-wide">
         <div v-for="row in auditRows" :key="row.id" class="entity-card">
           <div class="entity-head">
@@ -97,19 +110,8 @@
       </div>
 
       <el-empty v-if="!auditLoading && auditRows.length === 0" description="暂无审计记录" />
-
-      <div class="pagination-wrap">
-        <el-pagination
-          v-model:current-page="auditPage"
-          v-model:page-size="auditSize"
-          :total="auditTotal"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next, jumper"
-          background
-          @current-change="loadAudits"
-          @size-change="handleAuditSizeChange"
-        />
       </div>
+
     </div>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑数据库模板' : '新增数据库模板'" width="620px" :close-on-click-modal="false">

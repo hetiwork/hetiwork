@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page page-fill">
     <div class="page-header">
       <div>
         <h1 class="page-title">组织架构</h1>
@@ -283,17 +283,17 @@ onMounted(() => { loadTree(); loadUsers() })
 </script>
 
 <style scoped>
-.org-row { align-items: stretch; }
-.org-col { display: flex; }
+.org-row { align-items: stretch; flex: 1; min-height: 0; }
+.org-col { display: flex; min-height: 0; }
 .org-row .page-card {
   flex: 1;
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 172px);
-  min-height: 520px;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
 }
-.tree-scroll, .member-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.tree-scroll, .member-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 4px; }
 .org-row .card-header { flex-shrink: 0; }
 .org-node {
   flex: 1;

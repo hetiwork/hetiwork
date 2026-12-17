@@ -21,12 +21,11 @@ onMounted(async () => {
 
 <template>
   <div v-if="!ready" class="boot-splash">
-    <AppLogo variant="full" :size="120" />
     <div class="boot-text">正在启动…</div>
   </div>
   <LoginView v-else-if="!store.session" />
   <MainView v-else />
-  <PermissionDialog v-if="store.session && store.permission" />
+  <PermissionDialog v-if="store.session && store.permission && store.permission.sessionId !== store.currentTaskId" />
   <div v-if="store.toast" class="toast">{{ store.toast }}</div>
 </template>
 

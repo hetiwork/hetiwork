@@ -111,11 +111,16 @@ const api = {
   getTask(id) {
     return request({ url: '/api/mobile/tasks/' + id, method: 'GET' });
   },
-  sendTaskMessage(id, content) {
-    return request({ url: '/api/mobile/tasks/' + id + '/messages', method: 'POST', data: { content } });
+  sendTaskMessage(id, content, attachments) {
+    const payload = { content: content || '' };
+    if (attachments && attachments.length) payload.attachments = attachments;
+    return request({ url: '/api/mobile/tasks/' + id + '/messages', method: 'POST', data: payload });
   },
   stopTask(id) {
     return request({ url: '/api/mobile/tasks/' + id + '/stop', method: 'POST', data: {} });
+  },
+  approveTask(id, permissionId, allow) {
+    return request({ url: '/api/mobile/tasks/' + id + '/approval', method: 'POST', data: { permissionId: permissionId, allow: !!allow } });
   },
   renameTask(id, title) {
     return request({ url: '/api/mobile/tasks/' + id + '/rename', method: 'POST', data: { title } });

@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page page-fill">
     <div class="page-header">
       <div>
         <h1 class="page-title">用户审计</h1>
@@ -54,10 +54,25 @@
       </div>
     </div>
 
-    <div class="page-card">
+    <div class="page-card list-fill">
       <el-tabs v-model="activeTab" @tab-change="onTabChange">
         <el-tab-pane label="审计明细" name="detail">
-          <div v-loading="detailLoading">
+          <div class="audit-pane">
+            <div class="audit-pane-head list-head">
+              <span class="muted">共 {{ detailTotal }} 条</span>
+              <el-pagination
+                v-model:current-page="detailPage"
+                v-model:page-size="detailSize"
+                :total="detailTotal"
+                :page-sizes="[10, 20, 50]"
+                layout="total, sizes, prev, pager, next"
+                background
+                size="small"
+                @current-change="loadDetails"
+                @size-change="handleDetailSizeChange"
+              />
+            </div>
+            <div v-loading="detailLoading" class="list-scroll">
             <div v-if="detailRows.length === 0" class="audit-empty">当前时间范围与筛选条件下暂无审计事件</div>
             <div v-else class="entity-grid entity-grid-wide audit-grid">
               <div v-for="ev in detailRows" :key="ev.id" class="entity-card audit-card">
@@ -81,23 +96,13 @@
                 </div>
               </div>
             </div>
-            <div class="pagination-wrap">
-              <el-pagination
-                v-model:current-page="detailPage"
-                v-model:page-size="detailSize"
-                :total="detailTotal"
-                :page-sizes="[10, 20, 50]"
-                layout="total, sizes, prev, pager, next, jumper"
-                background
-                @current-change="loadDetails"
-                @size-change="handleDetailSizeChange"
-              />
             </div>
           </div>
         </el-tab-pane>
 
         <el-tab-pane label="按用户统计" name="users">
-          <div class="user-filter-row">
+          <div class="audit-pane">
+          <div class="user-filter-row audit-pane-head">
             <el-input
               v-model="userKeyword"
               size="small"
@@ -109,9 +114,19 @@
               @keyup.enter="handleUserSearch"
             />
             <el-button size="small" type="primary" :icon="Search" @click="handleUserSearch">查询</el-button>
-            <span class="muted">共 {{ userTotal }} 位用户在此时间范围内有审计记录</span>
+            <el-pagination
+              v-model:current-page="userPage"
+              v-model:page-size="userSize"
+              :total="userTotal"
+              :page-sizes="[8, 12, 24]"
+              layout="total, sizes, prev, pager, next"
+              background
+              size="small"
+              @current-change="loadUsers"
+              @size-change="handleUserSizeChange"
+            />
           </div>
-          <div v-loading="usersLoading">
+          <div v-loading="usersLoading" class="list-scroll">
             <div v-if="userStats.length === 0" class="audit-empty">暂无用户统计数据</div>
             <div v-else class="entity-grid user-audit-grid">
               <div v-for="u in userStats" :key="u.userId" class="entity-card user-audit-card">
@@ -140,18 +155,7 @@
                 </div>
               </div>
             </div>
-            <div class="pagination-wrap">
-              <el-pagination
-                v-model:current-page="userPage"
-                v-model:page-size="userSize"
-                :total="userTotal"
-                :page-sizes="[8, 12, 24]"
-                layout="total, sizes, prev, pager, next, jumper"
-                background
-                @current-change="loadUsers"
-                @size-change="handleUserSizeChange"
-              />
-            </div>
+          </div>
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -422,6 +426,7 @@ onMounted(async () => {
 .entity-tag.fail { color: #d93f3f; background: rgba(250,81,81,0.08); }
 .audit-empty { padding: 30px 0; text-align: center; color: #999; font-size: 12px; }
 .user-filter-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.user-filter-row .el-pagination { margin-left: auto; }
 .user-audit-grid { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)) !important; margin-top: 0; }
 .user-audit-card { padding: 10px 12px !important; gap: 6px !important; }
 .user-metrics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }

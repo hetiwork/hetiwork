@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page page-fill">
     <div class="page-header">
       <div>
         <h1 class="page-title">用户管理</h1>
@@ -7,7 +7,7 @@
       </div>
     </div>
 
-    <div class="page-card">
+    <div class="page-card list-fill">
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
@@ -27,10 +27,21 @@
           <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
         </div>
         <div class="toolbar-right">
-          <span class="muted">共 {{ total }} 条</span>
+          <el-pagination
+            v-model:current-page="page"
+            v-model:page-size="size"
+            :total="total"
+            :page-sizes="[10, 20, 50]"
+            layout="total, sizes, prev, pager, next"
+            background
+            size="small"
+            @current-change="load"
+            @size-change="handleSizeChange"
+          />
         </div>
       </div>
 
+      <div class="list-scroll">
       <div v-loading="loading" class="entity-grid">
         <div v-for="row in rows" :key="row.id" class="entity-card">
           <div class="entity-head">
@@ -70,19 +81,8 @@
       </div>
 
       <el-empty v-if="!loading && rows.length === 0" description="暂无用户数据" />
-
-      <div class="pagination-wrap">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="size"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next, jumper"
-          background
-          @current-change="load"
-          @size-change="handleSizeChange"
-        />
       </div>
+
     </div>
 
     <el-dialog v-model="editVisible" title="编辑用户" width="460px" :close-on-click-modal="false">

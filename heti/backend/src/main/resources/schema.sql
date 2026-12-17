@@ -209,3 +209,14 @@ CREATE TABLE IF NOT EXISTS audit_event (
 CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_event(created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_event_user ON audit_event(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_event_category ON audit_event(category, created_at);
+
+CREATE TABLE IF NOT EXISTS app_release (
+  id           VARCHAR(36) PRIMARY KEY,
+  platform     VARCHAR(24) NOT NULL,
+  version      VARCHAR(32) NOT NULL,
+  download_url VARCHAR(1000) NOT NULL,
+  notes        TEXT,
+  enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at   BIGINT NOT NULL,
+  updated_at   BIGINT NOT NULL
+);

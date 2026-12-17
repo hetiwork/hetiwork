@@ -75,6 +75,8 @@ fn main() {
             commands::test_api_connector,
             commands::get_capabilities_status,
             commands::get_app_version,
+            commands::check_app_update,
+            commands::install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("HeTi 启动失败");
