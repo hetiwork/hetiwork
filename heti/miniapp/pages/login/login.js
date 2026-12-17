@@ -17,7 +17,29 @@ Page({
   onShow() {
     if (auth.isLoggedIn()) {
       wx.switchTab ? wx.switchTab({ url: '/pages/index/index' }) : wx.redirectTo({ url: '/pages/index/index' });
+      return;
     }
+    // 已绑定微信：静默登录，无需手机号/验证码（主动退出后不自动登录）
+    if (!auth.isLogoutMarked()) this.trySilentLogin();
+  },
+
+  trySilentLogin() {
+    if (this._wxTried) return;
+    this._wxTried = true;
+    wx.login({
+      success: (res) => {
+        if (!res || !res.code) return;
+        api.bindWechat({ code: res.code }, { silent: true }).then((result) => {
+          const data = (result && (result.data || result)) || {};
+          if (!data.token) return;
+          app.setSession(data);
+          wx.showToast({ title: '微信登录成功', icon: 'success' });
+          setTimeout(() => wx.reLaunch({ url: '/pages/index/index' }), 300);
+        }).catch(() => {
+          // 首次使用（bind_required）或未绑定：留在登录页，走手机号登录
+        });
+      }
+    });
   },
 
   onUnload() {

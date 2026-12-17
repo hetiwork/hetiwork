@@ -1,181 +1,246 @@
-# 核体（HeTi）— 产品化路线图与开发指导文档
+# 核体（HeTi）— Tauri 客户端架构方案与路线图
 
-> 本文档基于 2026-12 对仓库实际代码、验收记录（`heti/docs/ACCEPTANCE.md`，共 19 节验证轮次）
-> 与 Git 历史的全量审阅重写。原"从零构建"需求方案已完成历史使命，本文档转向
-> **产品化收尾、发布工程与下一阶段方向**。
+> 2026-12 更新：桌面客户端技术栈从 KMP + Compose Multiplatform 迁移至
+> **Tauri 2 + Vue3 + Vite + Rust**。本文档是新客户端的架构方案、能力封装规范
+> 与迁移路线图，同时保留与运营后台/网关/小程序相关的既有约定。
+> 旧 KMP 客户端（`heti/desktop/`）已于 T0 验收后删除，`opencode-runtimes/`
+> 移至 `heti/client/opencode-runtimes/`；历史版本可从 git（commit 277ac18 及之前）查阅。
+> 注：`docs/`（含验收记录与界面截图）与 `brand/` 已按仓库清理决策移除。
 
 ---
 
-## 一、项目现状总览（截至 commit 277ac18）
+## 一、迁移决策与理由
 
-原方案的 16 个模块**已全部实现并通过本环境可执行的验证**，当前处于"功能开发完成、
-产品化收尾"阶段。
-
-| 子系统 | 验证状态 | 关键事实 |
+| 项 | 旧方案（KMP + CMP） | 新方案（Tauri 2） |
 | --- | --- | --- |
-| 运营后台 + 移动网关（`backend/`） | E2E **108/108** 通过；Playwright 全部通过 | 单 Ktor JAR（含 Vue3 前端），PostgreSQL，AES-256-GCM 密钥加密，全链路审计 |
-| 管理后台前端（`admin-ui/`） | 构建通过，打包进 JAR | 仪表盘/用户/组织树/客户端/任务/审计/模型/API/数据库/设置全页面 |
-| 桌面客户端（`desktop/`） | 测试 **16/16** 通过；deb/rpm/AppImage 已产出 | 真实 OpenCode v1.19.6 sidecar；真实 DeepSeek Flash 完成对话/数据库/API/文档/图片/交付物全场景实测；能力 MCP 10 工具 |
-| 微信小程序（`miniapp/`） | 静态校验全部通过 | 无 TabBar、抽屉导航、任务列表/聊天/权限确认，需微信开发者工具实测 |
-| 品牌（`brand/`） | 25 项校验曾全部通过 | ⚠️ **本地工作区该目录已被删除且未提交**（见第二节） |
-| 多平台 OpenCode 运行时 | 六平台 SHA256 校验通过，已入 Git | linux x64/arm64、macos x64/arm64、windows x64/arm64 |
+| UI | Compose Multiplatform，全原生绘制 | Vue3 + Vite + TypeScript，系统 WebView 渲染 |
+| 进程后端 | Kotlin/JVM | Rust（Tauri core） |
+| 安装包 | jlink 裁剪 JRE，deb 174MB / 镜像 273MB | 无需 JRE，预期 20~40MB 量级 |
+| 打包 | Gradle + 平台打包 | `tauri build` 产出 DMG/MSI/deb/rpm/AppImage |
+| 目标平台 | Windows、macOS、麒麟 Linux | **macOS（arm64/x64）、Windows（x64/arm64）、麒麟 V10、Ubuntu、openEuler**（x64/arm64） |
+| 内存占用 | JVM 常驻（数百 MB） | WebView 进程模型，显著更低 |
 
-已验证的真实闭环：手机号登录 → 同步后台配置（19 家模型厂商预设）→ 启动 sidecar →
-DeepSeek 流式多轮对话 → MCP 工具调用（数据库查询、外部 API、文档生成、OCR、图片生成）→
-交付物抽屉展示 → 后台任务/消息/交付物同步与下载 → 小程序下发指令桌面执行。
+不变的部分：运营后台 + 移动网关（`backend/`）、管理前端（`admin-ui/`）、
+微信小程序（`miniapp/`）、OpenCode sidecar 集成方式
+（`client/opencode-runtimes/` 六平台二进制继续复用）、全部网关接口契约。
 
----
+## 二、总体架构
 
-## 二、当前仓库待处理事项（动手开发前必须先做）
+```
+┌───────────────────────────────────────────────────────────────┐
+│ Tauri 客户端（heti/client/）                                    │
+│  ┌────────────────────────┐   ┌────────────────────────────┐  │
+│  │ 前端 WebView（Vue3）     │   │ Rust 核心（src-tauri/）      │  │
+│  │ 登录/任务列表/聊天/设置    │◄──┤ invoke 命令 + 事件推送        │  │
+│  │ 微信电脑端风格 UI         │   │ ├ sidecar 管理（OpenCode）    │  │
+│  └────────────────────────┘   │ ├ 网关客户端（HTTP + WS）      │  │
+│                               │ ├ 认证与安全存储（keyring）    │  │
+│                               │ ├ 本地任务库（SQLite）         │  │
+│                               │ └ 能力 MCP 服务（127.0.0.1）   │  │
+│                               └────────────────────────────┘  │
+└──────────────┬────────────────────────────┬───────────────────┘
+               │ 127.0.0.1 HTTP/SSE          │ 出站 WS（心跳 20s）
+┌──────────────▼──────────────┐  ┌──────────▼───────────────────┐
+│ OpenCode sidecar v1.19.6     │  │ 运营后台 + 移动网关（不变）      │
+│ 仅监听回环，Basic Auth 随机密码 │  │ …/ws/device、/api/mobile/*   │
+└─────────────────────────────┘  │ /api/gateway/*（任务同步）      │
+                                 └──────────────────────────────┘
+```
 
-**这是目前最高优先级。** 工作区处于脏状态，任何人此时克隆或切换分支都会产生混乱：
+要点：
+- 前端**不直接**访问 OpenCode / 网关，一律经 Rust 命令（`#[tauri::command]`）转发，
+  便于统一注入 Basic Auth / Bearer token、处理 SSE 聚合与断线重连，且无 CORS 问题。
+- sidecar 经 Tauri `shell` 插件 sidecar 机制（或显式 `Command`）拉起，
+  启动参数与旧版一致：`serve --hostname 127.0.0.1 --port <随机>` +
+  `OPENCODE_SERVER_PASSWORD` 环境变量注入随机 UUID；健康检查走 Basic Auth。
+- 多平台 OpenCode 运行时取自 `client/opencode-runtimes/`，构建前由脚本按
+  `rustc -vV` 的 host triple 拷贝到 `src-tauri/binaries/opencode` 并同步安装
+  `~/.heti/bin/opencode`；损坏自检（`--version`、重释放）沿用旧版。
 
-1. **`heti/brand/` 整目录被本地删除**（33 个文件，含 Logo 源文件 `logo-canvas.html`、
-   `logo.svg`、全部导出 PNG/ICO、`BRAND.md`、`verify.mjs`）。这些文件是品牌资产的
-   唯一受版本管理副本，README 的"品牌"一节仍引用它们。必须先确认：
-   - 若为误删 → `git restore heti/brand/` 恢复；
-   - 若为有意迁移/重建 → 提交删除并在新位置补齐资产与校验脚本。
-2. **3 个文件有未提交修改**（`desktop/composeApp/build.gradle.kts`、
-   `desktop/packaging/linux/heti.desktop` 已暂存；`desktop/gradle.properties` 未暂存）。
-   逐一审查 diff，决定提交或还原。
-3. **`.openidea/shelf/` 存在搁置补丁**（`Changes_Local_changes_saved_before_reset`），
-   确认是否还需要，不需要则删除。
-4. 处理完毕后：打 tag **v1.0.0**，建立 `release/*` 与 `develop` 分支约定，
-  此后所有产品化工作基于干净基线进行。
+## 三、目录规划
 
-**验收标准：** `git status` 干净；`node brand/verify.mjs` 25 项通过（或等效的品牌资产校验）；
-v1.0.0 tag 已推送。
+```
+heti/client/
+├── package.json / vite.config.ts / tsconfig.json / index.html
+├── src/                          # Vue3 前端
+│   ├── main.ts / App.vue
+│   ├── api/                      # invoke 封装（auth.ts / tasks.ts / chat.ts / settings.ts）
+│   ├── stores/                   # Pinia：auth / tasks / chat / settings / theme
+│   ├── views/
+│   │   ├── LoginView.vue         # 手机号+验证码 / 密码，服务器地址配置
+│   │   └── MainView.vue          # 左侧任务列表 + 右侧聊天（微信电脑端布局）
+│   └── components/               # TaskSidebar / ChatPanel / MessageBubble /
+│   │                             # ArtifactDrawer / ToolCallCard / SettingsDialog /
+│   │                             # PermissionDialog / AboutDialog ...
+└── src-tauri/
+    ├── Cargo.toml / tauri.conf.json / build.rs
+    ├── binaries/                 # （构建时生成）opencode-<triple> sidecar
+    └── src/
+        ├── main.rs / lib.rs      # 命令注册、状态装配
+        ├── state.rs              # 全局 AppState（token、sidecar 句柄、任务库）
+        ├── gateway/              # auth.rs（登录/刷新）/ http.rs / ws.rs（心跳/重连/指令）
+        ├── opencode/             # sidecar.rs / client.rs（SSE、会话、消息、附件）/ config.rs
+        ├── sync/                 # 任务/消息/交付物同步上报，集成配置同步
+        ├── store/                # keyring 安全存储 + SQLite 任务库
+        └── capabilities/         # 能力 MCP 服务（axum，仅 127.0.0.1）
+            ├── server.rs         # JSON-RPC over HTTP，X-Heti-Token 鉴权
+            ├── docs.rs           # 文档解析/生成（docx/xlsx/pptx/pdf/txt/md/csv/json）
+            ├── db.rs             # 外部数据库连接/结构/查询/写预览
+            ├── api.rs            # 外部 API 连接器调用
+            └── image.rs          # OCR（tesseract）与本地 PNG 生成
+```
 
----
+## 四、UI 规范（历史版本见 git 277ac18）
 
-## 三、下阶段开发方向评估
+- **布局**：左侧任务栏（宽 300dp 可折叠：顶部 Logo+昵称+在线状态单行、
+  搜索框 75% + “+”按钮 25%、任务列表、右上角“⋯”菜单锚定触发按钮、项间 0.5dp 分隔线）；
+  右侧聊天区（顶部任务名+状态徽标+模型下拉+工具开关统一 24dp 高；
+  消息流双侧头像气泡，流式回复指示，工具折叠卡，代码块复制，Markdown；
+  上滑看历史不再强制回底，右下角“↓ 回到底部”；底部输入区 Enter 发送、
+  Shift+Enter 换行、10 行自动增高上限、附件按钮、交付物抽屉）。
+- **配色**（与旧版一致）：
+  - 浅色：bg `#F5F5F5`、侧栏 `#EDEDED`、卡片 `#FFFFFF`、边框 `#E5E5E5`、
+    文字 `#191919` / 次要 `#888888`；
+  - 深色：bg `#191919`、侧栏 `#232323`、卡片 `#2A2A2A`、边框 `#3A3A3A`、
+    文字 `#E0E0E0` / 次要 `#888888`；
+  - 品牌绿 `#07C160`（强调/按钮/在线）、用户气泡 `#95EC69`（深色 `#2E7D4F`）、
+    危险 `#FA5151`、警告 `#FF9F0A`、头像蓝 `#5B8FF9`；跟随系统深浅色。
+- **对话框**：统一 14dp 圆角卡片风格（新建/重命名/删除/权限确认/关于/设置/交付物预览）。
+- **登录页**：仿后台登录风格，验证码/密码双 Tab，“配置 → 服务器地址”未登录可用。
 
-功能面已完整，剩余缺口集中在外部环境、发布工程与产品化细节三类。
-按"商业可交付"倒推，评估出以下五个方向（按优先级排序）：
+## 五、网关接口契约（不变，从旧客户端移植）
 
-### 方向 A：全平台安装包补齐（最紧迫）
-现状只有 Linux x86_64 三种安装包。桌面产品的商业交付必须覆盖宣称的全部平台。
-- **Windows MSI**：Windows 主机执行 `packageMsi`；重点验证 sidecar `opencode.exe`
-  释放、jlink JRE、POI/JDBC 在 Windows 路径与权限模型下的行为。
-- **macOS DMG**：macOS 主机执行 `packageDmg`；验证 Gatekeeper、未签名时的首次启动提示。
-- **麒麟 arm64**：QEMU 或飞腾/鲲鹏真机构建并验证 deb/rpm/AppImage；
-  重点验证 Skia aarch64 原生库、arm64 JDBC 驱动（Oracle/SQL Server 需逐个确认，
-  PostgreSQL/MySQL/SQLite 纯 Java 无风险）。
-- **麒麟真实桌面会话**：UKUI 下托盘、fcitx5 中文输入、文件选择器、XWayland。
-- 建议建立 **CI 多平台构建流水线**（Windows/macOS runner + Linux 自建），
-  使安装包产出可重复、可追溯，而不是依赖个人开发机。
-
-### 方向 B：第三方真实凭证接入（发布前置）
-以下功能代码已完成，仅差真实凭证配置与一次真实链路验证：
-- 阿里云短信：配置真实 AccessKey，验证签名/模板审核后的收码登录与密码重置。
-- 微信小程序：真实 AppID 导入开发者工具编译、真机预览、`code2session` 真实换取 openid。
-- 微信服务号：模板消息真实推送、小程序跳转。
-- 验证后把 `backend/.env.example` 与部署手册中的配置项逐一对照补全。
-
-### 方向 C：产品化缺失能力（当前完全空白，建议尽早排期）
-这些是"能用"与"可商业交付"之间的差距，目前一项都没有：
-1. **自动更新**：客户端无任何更新机制。建议方案：后台增加版本清单接口
-   （管理后台可控制灰度），客户端启动时检查、下载、重启安装；
-   macOS/Windows 用平台惯例（Sparkle 风格 / MSI 升级），Linux 用包管理器或
-   AppImage 内置更新器。
-2. **崩溃收集与诊断**：sidecar 崩溃已有 3 次重启机制，但客户端崩溃/异常无处上报。
-   最小方案：本地滚动日志目录 + "导出诊断包"按钮（一键打包日志、版本、环境信息），
-   用户手动反馈；进阶方案接入自建上报接口。
-3. **安装包签名与公证**：Windows 代码签名（消除 SmartScreen 警告）、
-   macOS Developer ID 签名 + 公证；麒麟生态按其软件商店要求准备。
-4. **卸载干净度**：验证三平台卸载后 `~/.heti/`、注册表/`~/Library` 残留清理策略
-   （保留用户数据 vs 提供卸载选项）。
-5. **性能与体积**：应用镜像约 273MB、deb 174MB；评估启动耗时（登录页到可交互）、
-   常驻内存、sidecar 冷启动耗时，建立基线数据后再优化。
-
-### 方向 D：安全加固（上线前必做一轮）
-代码层安全模型已较完善（凭据隔离、只读默认、审计、脱敏），建议补一轮系统性检查：
-- 网关所有接口的鉴权矩阵复核（尤其 `deviceToken` 泄露后果与吊销机制、
-  refresh token 滚动与并发会话策略）。
-- `heti_db_execute` 写入链路的权限确认绕过可能性复核（previewToken 一次性、
-  超时、与连接只读标志的联动）。
-- 密钥轮换：模型 API Key / 数据库密码在后台修改后客户端的同步时效验证。
-- `HETI_JWT_SECRET` 等环境密钥的泄漏影响面与轮换演练。
-- 依赖漏洞扫描（POI、Ktor、JDBC 驱动、npm 依赖）。
-
-### 方向 E：运营与体验增强（发布后迭代，不阻塞首发）
-- 任务模板/常用指令库（实施团队沉淀最佳实践）。
-- 多任务并行执行与队列可视化。
-- 对话内表格/图片结果的原生渲染增强。
-- 管理后台租户隔离（组织级配置继承）与操作员角色分级。
-- 麒麟软件商店上架流程与信创生态合规资料。
-
-**明确不做（维持既有约束）：** 不引入 WebView、不修改 OpenCode 核心源码、
-不增加邮箱登录、小程序不加底部 Tab、不自建模型推理。
-
----
-
-## 四、分阶段路线图
-
-### 阶段 R0：仓库治理与基线（0.5 周）
-内容：第二节全部事项 + v1.0.0 tag + 分支约定。
-验收：`git status` 干净；品牌校验通过；CI 首次跑通 Linux 构建。
-
-### 阶段 R1：全平台安装包（2~3 周，与 R2 可并行）
-内容：Windows MSI、macOS DMG、麒麟 arm64（QEMU 先行、真机补验）、
-麒麟桌面会话验证、CI 多平台流水线。
-验收：五类安装包（Win x64、macOS arm64/x64、Kylin x64/arm64）在对应系统
-安装 → 登录 → 真实对话 → 交付物下载 → 卸载干净，全链路通过；
-每个平台留存验收截图与清单（补充进 `docs/ACCEPTANCE.md` 第 20+ 节）。
-
-### 阶段 R2：真实凭证联调（1 周，并行）
-内容：阿里云短信、微信小程序（开发者工具编译 + 真机）、服务号模板消息。
-验收：真实手机收到验证码并完成登录；小程序真机可新建任务并收到桌面执行结果；
-服务号推送可跳转小程序；部署手册配置章节与实测一致。
-
-### 阶段 R3：自动更新 + 崩溃诊断（2 周）
-内容：后台版本清单接口与灰度控制、客户端更新流程（三平台）、
-本地诊断日志与"导出诊断包"。
-验收：后台发布新版本 → 客户端收到提示 → 完成自更新 → 版本号变化；
-人为制造异常 → 诊断包完整可复现问题。
-
-### 阶段 R4：签名公证与安全加固（1~2 周）
-内容：Windows 代码签名、macOS 公证、方向 D 全部检查项、依赖漏洞扫描与升级。
-验收：Windows 安装无 SmartScreen 拦截；macOS 首次打开无"无法验证开发者"警告；
-安全检查清单归档；高危依赖清零。
-
-### 阶段 R5：性能基线与首发打磨（1 周）
-内容：启动耗时/内存/包体积基线测量与低垂优化；全平台回归（E2E 108 项 +
-桌面 16 项 + 小程序校验 + 浏览器验收一次全绿）。
-验收：基线数据写入 `docs/`；回归全绿；发布 v1.1.0（或正式商业版本号）。
-
-R0→R5 合计约 **8~10 周** 达到商业可交付状态。R1/R2 可并行，
-R3/R4 可并行，R5 收尾。
-
----
-
-## 五、必须继续遵守的约束
-
-1. 不修改 OpenCode 核心逻辑，sidecar 始终以产物方式集成（当前 v1.19.6，
-   升级须经完整回归）。
-2. 业务状态在 `commonMain`，平台能力封装在 `desktopMain`。
-3. sidecar 与能力 MCP 只监听 127.0.0.1，密码/令牌随机生成、不落盘。
-4. UI 全 Compose 原生绘制，不内嵌 WebView。
-5. 登录仅手机号（验证码/密码），不提供邮箱登录。
-6. 小程序无底部 Tab，首页任务列表倒序，功能在左上角"..."抽屉。
-7. 管理后台前端产物打包进 Ktor JAR，单 JAR 即完整后台。
-8. 数据库密码/模型 Key/外部 API 凭证只存安全存储（客户端）或 AES-256-GCM 加密
-  （后台），不出现在 Agent 上下文、工具返回、日志、推送中。
-9. 数据库连接默认只读，写入必须经权限确认（previewToken 一次性）。
-10. 所有安装包自包含运行时；用户不安装 JDK/Node/Bun/Python/数据库客户端。
-11. 保留 OpenCode MIT 声明（客户端"关于"、小程序"关于"、`THIRD_PARTY_NOTICES.md`）。
-12. 每轮改动后回归三件套：`scripts/e2e.mjs`（108 项）、桌面 `desktopTest`（16 项）、
-    `scripts/miniapp-check.mjs`；新增能力必须同步更新
-    `docs/ACCEPTANCE.md`（续写第 20+ 节，保持"实测输出才可写入"的既有纪律）。
-
----
-
-## 六、文档体系与职责
-
-| 文档 | 职责 |
+| 能力 | 端点 |
 | --- | --- |
-| `HeTi.md`（本文档） | 现状基线、方向评估、路线图、约束 — 下阶段工作的总纲 |
-| `heti/README.md` | 面向开发者的快速开始，随代码演进保持同步 |
-| `heti/docs/ARCHITECTURE.md` | 架构与数据流，结构性变更时更新 |
-| `heti/docs/DEPLOYMENT.md` | 部署手册，真实凭证联调（R2）后必须复核 |
-| `heti/docs/ACCEPTANCE.md` | 验收记录，只写实际执行过的验证与输出 |
+| 发验证码 | `POST /api/mobile/auth/sms/send` `{phone, purpose}` → `{sent, devCode, cooldownSeconds, message}` |
+| 登录 | `POST /api/mobile/auth/login` `{phone, code?|password?}` → `{token|accessToken, refreshToken, user{id,phone,nickname}}` |
+| 刷新 | `POST /api/mobile/auth/refresh` `{refreshToken}` |
+| 重置密码 | `POST /api/mobile/auth/password/reset` `{phone, code, newPassword}` |
+| 集成配置 | `GET /api/mobile/integrations`（Bearer）→ `{models[{id,provider,name,baseUrl,defaultModel,apiKey}], apiConnectors[{id,name,baseUrl,authType,authConfig,endpoints}], dbTemplates[{id,name,dbType,host,port,databaseName,username,password,readOnly}]}` |
+| 设备注册 | `POST /api/gateway/devices/register` → deviceToken |
+| 长连接 | `WS /ws/device?deviceId&token`，心跳 20s，指令 `task.create` / `task.message` / `task.stop` |
+| 任务同步 | `POST /api/gateway/tasks/sync`、`POST /api/gateway/tasks/{id}/messages/sync`、`POST /api/gateway/tasks/{id}/artifacts/upload`、`DELETE /api/gateway/tasks/{id}` |
+
+OpenCode sidecar API（127.0.0.1，Basic `opencode:<uuid>`）：
+`POST /session`（创建）、`GET /session`（列表）、`POST /session/{id}/message`、
+`POST /session/{id}/abort`、`POST /session/{id}/attachment`、
+`POST /session/permission/{id}/reply`、`GET /event`（SSE 全局事件）。
+
+## 六、能力封装（客户端必须向 OpenCode 提供的 10 个 MCP 工具）
+
+能力 MCP 服务：axum HTTP 服务，仅监听 `127.0.0.1`，随机端口 + `X-Heti-Token` 鉴权，
+通过 `~/.heti/opencode-home/opencode-config.json`（权限 600）注入
+`mcp.heti-capabilities`。工具名与语义与旧版一致：
+
+1. `heti_db_list_connections` — 列数据库连接（名称/类型/主机/只读），不返回密码。
+2. `heti_db_inspect_schema` — 表、列、主键、外键。
+3. `heti_db_query` — 只读 SQL（SELECT/EXPLAIN/SHOW/DESCRIBE），JSON 结果集，默认 200 行。
+4. `heti_db_execute` — 可写连接写操作：首次返回预览，确认后 `confirm=true` 执行。
+5. `heti_api_list` — 列外部 API 连接器与端点。
+6. `heti_api_call` — 调用外部业务系统端点。
+7. `heti_document_parse` — DOCX/XLSX/PPTX/DOC/XLS/PDF/TXT/MD/CSV/JSON → Markdown，图片自动 OCR。
+8. `heti_document_generate` — 生成 Word/Excel/PPT 交付文档（`#` 标题、`-` 列表、`|` 表格行）。
+9. `heti_image_ocr` — 图片 OCR（`chi_sim+eng`，系统 tesseract）。
+10. `heti_image_generate` — 本地生成品牌卡片风格 PNG。
+
+Rust 实现选型与约束：
+- **数据库**：`sqlx`（PostgreSQL/MySQL/SQLite，rustls）+ `tiberius`（SQL Server）。
+  **Oracle 明确不支持**（Rust 侧需 Oracle Instant Client，违背自包含原则），
+  文档与 UI 中标注；企业需要时列为商业扩展项。
+- **文档解析**：docx/pptx = zip + XML（`zip` + `quick-xml`/`roxmltree`）；
+  xlsx/xls = `calamine`；pdf = `pdf-extract`；其余纯文本直读。
+- **文档生成**：docx = `docx-rs`；xlsx = `rust_xlsxwriter`；
+  **pptx 无成熟 crate**，采用"内置模板 pptx + 改写 slide XML"方案（风险项，见第九节）。
+- **OCR**：调用系统 `tesseract` CLI（麒麟/openEuler：`dnf install tesseract tesseract-langpack-chi_sim`；
+  Ubuntu：`apt install tesseract-ocr tesseract-ocr-chi-sim`；macOS：`brew install tesseract`；
+  缺失时该工具返回明确错误并提示安装命令）。
+- **图片生成**：`image` + `tiny-skia` 本地绘制品牌卡片。
+- 凭据隔离、只读默认、写入预览确认、SQL 单语句/长度/行数/超时限制、审计脱敏
+  ——全部沿用旧版安全约束（见第八节）。
+
+## 七、目标平台与打包
+
+| 平台 | 产物 | WebView | 验证要点 |
+| --- | --- | --- | --- |
+| macOS arm64/x64 | DMG + app bundle | WKWebView（系统） | Gatekeeper、未签名提示、sidecar 释放 |
+| Windows x64/arm64 | MSI/NSIS | WebView2（引导安装） | WebView2 bootstrapper、SmartScreen |
+| Ubuntu 20.04+/22.04/24.04 | deb + AppImage | webkit2gtk-4.1 | glibc、fcitx5 输入、托盘 |
+| 麒麟 V10（x64/arm64） | deb + AppImage（+rpm） | webkit2gtk-4.1 | **关键风险：仓库是否提供 webkit2gtk-4.1（libsoup3），需实测** |
+| openEuler | rpm | webkit2gtk-4.1 | 同上 |
+
+Linux 侧统一约束：X11 与 XWayland、fcitx5 中文输入、`.desktop` 与图标、
+AppImage 用较老基础镜像保证 glibc 兼容（沿用旧版经验，麒麟 V10 = glibc 2.28）。
+自动更新接口预留（`tauri-plugin-updater`），首发可后置。
+
+## 八、安全约束（沿用，全部保留）
+
+1. sidecar 与能力 MCP 只监听 127.0.0.1；密码/令牌随机生成、仅内存传递。
+2. accessToken/refreshToken/模型 API Key/数据库密码/外部 API 凭证 →
+   `keyring` crate（macOS Keychain / Windows Credential Manager / Linux Secret Service，
+   麒麟缺失 libsecret 时降级加密文件并提示）。不入 SQLite、不入日志。
+3. 数据库连接默认只读；`db_execute` 需 previewToken 确认；单语句、SQL ≤10000 字符、
+   默认 200 行/上限 5000、结果 ≤5MB、查询 30s 超时。
+4. 审计：本地记录时间/连接/操作/SQL 摘要（脱敏截断）/耗时/行数，可上报后台。
+5. 登录仅手机号（验证码/密码）；小程序约束不变；管理后台单 JAR 约束不变。
+6. 保留 OpenCode MIT 声明（关于对话框、`THIRD_PARTY_NOTICES.md`）。
+
+## 九、风险与缓解
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| 麒麟 V10 / openEuler 缺 webkit2gtk-4.1 | Linux 安装包无法运行 | T3 阶段第一时间在真实系统验证；必要时随包分发 webkit2gtk（AppImage）或与系统源沟通；极端情况麒麟走旧 KMP 包过渡 |
+| PPTX 生成无成熟 Rust crate | `heti_document_generate` 的 PPT 分支 | 模板 pptx + zip 改写 slide XML；先支持标题/正文/图片页三版式 |
+| Oracle 直连 | 企业场景缺失 | 明确标注不支持；后续以独立网关组件（服务端 JDBC）作为商业扩展 |
+| WebView 渲染差异（五平台） | UI 细节不一致 | 统一 WebView 内核检测页 + 截图回归；避免依赖非标准 API |
+| tesseract 未安装 | OCR 工具失败 | 工具返回结构化错误 + 安装指引；设置页增加"能力自检" |
+
+## 十、路线图
+
+### T0：骨架与清理（已完成）
+- 项目清理已由仓库维护者完成（`brand/`、`docs/` 移除，构建产物清理）。
+- `heti/client/` 落成：Tauri 2 + Vue3 + Vite，登录页 + 微信风格主界面
+  （任务列表/聊天/交付物抽屉/设置/权限确认/启动遮罩），Rust 侧 sidecar 管理、
+  网关认证 + WS 指令、任务/消息同步上报、能力 MCP 服务（10 工具）；
+  `vue-tsc` + `vite build` + `cargo build` 全部通过，图标全套生成。
+- 旧 KMP 客户端 `heti/desktop/` 已删除；`opencode-runtimes/` 移至
+  `client/opencode-runtimes/`（`stage-sidecar.sh` / `fetch-opencode.sh` 已同步更新）。
+
+### T1：核心链路（1~2 周）
+- 真实登录（验证码/密码/刷新/退出）、集成配置同步、设备注册 + WS 长连接
+  （心跳/重连/指令执行）、OpenCode 会话 CRUD + SSE 流式聊天 + 附件上传、
+  任务/消息/交付物上报后台、SQLite 本地持久化、keyring 安全存储。
+- 与后台（backend/）、小程序（miniapp/）三方联调：桌面建任务 → 后台入库 →
+  小程序可见并可下发指令；小程序下发 → 桌面执行 → 状态回传。
+- 验收：对照旧版 14.3 节全链路场景在 Tauri 客户端复现。
+
+### T2：能力服务 10 工具（2~3 周，可与 T1 部分并行）
+- db 4 工具（sqlx/tiberius）、api 2 工具、docs 2 工具（含 pptx 模板方案）、
+  ocr/图片 2 工具；审计与安全约束全量实现；工具级单测 + 真实 PostgreSQL 用例。
+
+### T3：五平台打包（1~2 周）
+- macOS DMG、Windows MSI、Ubuntu deb/AppImage、麒麟 deb/AppImage、openEuler rpm；
+  webkit2gtk 可用性实测；fcitx5/托盘/文件选择器验证；安装包体积与启动耗时基线。
+
+### T4：对齐验收与收尾（0.5 周）
+- 逐项功能清单验收通过后更新 README/ARCHITECTURE/DEPLOYMENT，打 tag v2.0.0。
+- （已完成）删除 `heti/desktop/`，`opencode-runtimes/` 移至 `client/` 管理。
+
+## 十一、回归纪律（不变）
+
+- 后台 `scripts/e2e.mjs`（108 项）不因客户端迁移而改动；
+- Tauri 客户端新增自身测试：Rust 单测（`cargo test`）+ 前端 `vue-tsc` 构建；
+- 每轮改动后：`npm run build`（vue-tsc 零错误）+ `cargo build`/`cargo test` 通过；
+- 实测结果以新的验收记录文档归档（原 `docs/ACCEPTANCE.md` 已随 docs/ 移除，
+  历史在 git 277ac18）。
+
+## 十二、项目文件清单（清理后保留）
+
+| 路径 | 状态 |
+| --- | --- |
+| `heti/client/` | Tauri 客户端（含 `opencode-runtimes/` sidecar 二进制源） |
+| `heti/backend/`、`heti/admin-ui/` | 保留不变 |
+| `heti/miniapp/` | 保留不变 |
+| `heti/contracts/`、`heti/scripts/` | 保留不变 |
+| `heti/desktop/` | 已删除（旧 KMP 客户端，历史在 git 277ac18） |
+| `heti/brand/`、`heti/docs/` | 已移除（历史在 git；图标资产改用 `admin-ui/public/logo.svg` 等） |
+| 构建产物（`*/build/`、`dist/`、`node_modules/`） | 不入 Git，本地可随时重建 |

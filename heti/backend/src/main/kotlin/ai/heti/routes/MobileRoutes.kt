@@ -9,6 +9,7 @@ import ai.heti.security.requireUser
 import ai.heti.service.ArtifactStore
 import ai.heti.service.AuditLog
 import ai.heti.service.GatewayHub
+import ai.heti.service.Notifier
 import ai.heti.service.SmsService
 import ai.heti.service.WeChatService
 import ai.heti.util.*
@@ -191,23 +192,46 @@ fun Route.mobileRoutes() {
             val session = WeChatService.code2Session(code)
                 ?: return@post call.respond(HttpStatusCode.BadGateway, obj("error" to "wechat_failed", "message" to "微信登录失败"))
             val openid = session.first
-            val bound = Db.one(
-                "SELECT u.id,u.phone,u.nickname FROM wechat_binding w JOIN app_user u ON u.id=w.user_id WHERE w.openid=?",
-                openid
-            ) { Triple(it.getString(1), it.getString(2), it.getString(3)) }
+            val unionid = session.second
+            // 1) 小程序 openid 已绑定；2) 同一开放平台 unionid 已绑定（服务号→小程序免登录）
+            var bound = WeChatService.userByMiniOpenid(openid)
+            if (bound == null && !unionid.isNullOrBlank()) {
+                bound = WeChatService.userByUnionid(unionid)
+            }
             if (bound != null) {
-                Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), bound.first)
-                return@post call.respond(issueLogin(bound.first, bound.second, bound.third))
+                val user = Db.one(
+                    "SELECT id,phone,nickname FROM app_user WHERE id=?", bound.first
+                ) { Triple(it.getString(1), it.getString(2), it.getString(3)) }
+                    ?: return@post call.notFound("账号不存在")
+                // 补齐 unionid / 小程序 openid，供后续服务号通知与免登录使用
+                WeChatService.updateUnionid(user.first, unionid)
+                Db.exec(
+                    "UPDATE wechat_binding SET openid=? WHERE user_id=? AND (openid IS NULL OR openid='')",
+                    openid, user.first
+                )
+                Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), user.first)
+                return@post call.respond(issueLogin(user.first, user.second, user.third))
             }
             val phone = b.str("phone")?.trim().orEmpty()
             val smsCode = b.str("smsCode")?.trim().orEmpty()
-            if (!phoneRegex.matches(phone)) return@post call.badRequest("首次绑定请输入手机号")
+            if (!phoneRegex.matches(phone)) {
+                return@post call.respond(
+                    HttpStatusCode.BadRequest,
+                    obj("error" to "bind_required", "message" to "首次微信登录需要绑定手机号")
+                )
+            }
             if (!verifySms(phone, smsCode, "bind")) return@post call.badRequest("验证码错误或已过期")
             val user = resolveUser(phone)
-            Db.exec(
-                "INSERT INTO wechat_binding(id,user_id,openid,unionid,created_at) VALUES(?,?,?,?,?)",
-                Db.uuid(), user.first, openid, session.second, Db.now()
-            )
+            // 复用该用户已有绑定行（可能来自服务号绑定），补齐小程序 openid
+            val existing = Db.one("SELECT id FROM wechat_binding WHERE user_id=? ORDER BY created_at ASC LIMIT 1", user.first) { it.getString(1) }
+            if (existing != null) {
+                Db.exec("UPDATE wechat_binding SET openid=?, unionid=COALESCE(?, unionid) WHERE id=?", openid, unionid, existing)
+            } else {
+                Db.exec(
+                    "INSERT INTO wechat_binding(id,user_id,openid,unionid,created_at) VALUES(?,?,?,?,?)",
+                    Db.uuid(), user.first, openid, unionid, Db.now()
+                )
+            }
             Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), user.first)
             call.respond(issueLogin(user.first, user.second, user.third))
         }
@@ -609,6 +633,19 @@ fun Route.mobileRoutes() {
                         "Running" -> "任务运行中"; "WaitingApproval" -> "任务等待审批"; else -> "任务状态更新"
                     }
                     AuditLog.record(userId, deviceId, id, "task", action, title, "状态：$status", model, createdAt = now)
+                    // 站内通知 + 服务号模板消息（任务完成/失败/待审批）
+                    when (status) {
+                        "Completed" -> Notifier.create(
+                            userId, "任务完成：$title", "任务已完成，可查看交付物。", "task_done", "task_done", id
+                        )
+                        "Failed" -> Notifier.create(
+                            userId, "任务失败：$title", "任务执行异常，请打开客户端查看详情。", "task_failed", "task_failed", id
+                        )
+                        "WaitingApproval" -> Notifier.create(
+                            userId, "需要审批：$title", "智能体请求权限，请确认。", "approval", "approval", id
+                        )
+                        else -> {}
+                    }
                 } else if (artifactsJson != "[]") {
                     AuditLog.record(userId, deviceId, id, "artifact", "同步交付物", title, artifactsJson.take(300), model, createdAt = now)
                 }

@@ -11,16 +11,6 @@
           </set>
         </option>
       </GradleProjectSettings>
-      <GradleProjectSettings>
-        <option name="externalProjectPath" value="$PROJECT_DIR$/heti/desktop" />
-        <option name="gradleJvm" value="26" />
-        <option name="modules">
-          <set>
-            <option value="$PROJECT_DIR$/heti/desktop" />
-            <option value="$PROJECT_DIR$/heti/desktop/composeApp" />
-          </set>
-        </option>
-      </GradleProjectSettings>
     </option>
   </component>
 </project>

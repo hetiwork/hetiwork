@@ -22,7 +22,17 @@ Page({
     size: 20,
     hasMore: true,
     loading: false,
-    loadingMore: false
+    loadingMore: false,
+    statusBarHeight: 20
+  },
+
+  onLoad() {
+    try {
+      const win = wx.getWindowInfo();
+      this.setData({ statusBarHeight: win.statusBarHeight || 20 });
+    } catch (e) {
+      this.setData({ statusBarHeight: 20 });
+    }
   },
 
   onShow() {

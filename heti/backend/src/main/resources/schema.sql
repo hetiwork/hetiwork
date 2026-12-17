@@ -164,10 +164,13 @@ CREATE INDEX IF NOT EXISTS idx_command_device ON device_command(device_id, statu
 CREATE TABLE IF NOT EXISTS wechat_binding (
   id         VARCHAR(36) PRIMARY KEY,
   user_id    VARCHAR(36) NOT NULL,
-  openid     VARCHAR(128) NOT NULL UNIQUE,
+  openid     VARCHAR(128) UNIQUE,
+  mp_openid  VARCHAR(128),
   unionid    VARCHAR(128),
   created_at BIGINT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_wechat_binding_user ON wechat_binding(user_id);
+CREATE INDEX IF NOT EXISTS idx_wechat_binding_unionid ON wechat_binding(unionid);
 
 CREATE TABLE IF NOT EXISTS system_setting (
   setting_key   VARCHAR(64) PRIMARY KEY,

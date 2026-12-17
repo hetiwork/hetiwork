@@ -1,20 +1,18 @@
 <view class="page">
   <drawer open="{{drawerOpen}}" user="{{user}}" active="tasks" bind:close="onCloseDrawer" bind:navigate="onDrawerNavigate" bind:logout="onLogout" />
 
-  <view class="header">
-    <view class="menu-btn" bindtap="onOpenDrawer">
-      <view class="menu-dot"></view>
-      <view class="menu-dot"></view>
-      <view class="menu-dot"></view>
-    </view>
-    <image class="header-logo logo-img" src="/images/logo.png" mode="aspectFit" />
-    <view class="header-title-wrap">
-      <view class="header-title">核体</view>
-      <view class="header-sub">任务列表 · 随时掌握智能体进展</view>
-    </view>
-    <view class="new-btn" bindtap="goNewTask">
-      <view class="new-btn-plus-h"></view>
-      <view class="new-btn-plus-v"></view>
+  <view class="nav" style="padding-top: {{statusBarHeight}}px">
+    <view class="nav-bar">
+      <view class="menu-btn" bindtap="onOpenDrawer">
+        <view class="menu-dot"></view>
+        <view class="menu-dot"></view>
+        <view class="menu-dot"></view>
+      </view>
+      <view class="nav-title">
+        <image class="nav-logo" src="/images/logo.png" mode="aspectFit" />
+        <text>核体HeTi</text>
+      </view>
+      <view class="nav-side"></view>
     </view>
   </view>
 

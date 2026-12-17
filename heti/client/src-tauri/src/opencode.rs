@@ -1,0 +1,637 @@
+// OpenCode sidecar 管理：配置生成、进程启动、REST 客户端、SSE 事件循环
+// 参照旧 Kotlin 客户端 OpenCodeConfigWriter / OpenCodeSidecarManager / KtorOpenCodeApi
+use crate::models::Settings;
+use crate::state::AppState;
+use crate::{secrets, settings as st};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub struct SidecarHandle {
+    pub child: Child,
+    pub port: u16,
+    pub password: String,
+}
+
+impl SidecarHandle {
+    pub fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+}
+
+impl Drop for SidecarHandle {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> Result<u16, String> {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("分配端口失败: {e}"))?
+        .local_addr()
+        .map(|a| a.port())
+        .map_err(|e| e.to_string())
+}
+
+fn resolve_binary() -> Result<PathBuf, String> {
+    if let Ok(path) = std::env::var("HETI_OPENCODE_BIN") {
+        let p = PathBuf::from(path);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    let home = st::heti_home()?;
+    let staged = home.join("bin").join("opencode");
+    if staged.is_file() {
+        return Ok(staged);
+    }
+    Err("未找到 OpenCode sidecar 可执行文件（~/.heti/bin/opencode），请先运行 scripts/stage-sidecar.sh".to_string())
+}
+
+fn sanitize_provider_key(raw: &str) -> String {
+    let key: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if key.is_empty() { "provider".to_string() } else { key }
+}
+
+fn is_local_base_url(url: &str) -> bool {
+    let lower = url.to_lowercase();
+    lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("0.0.0.0")
+}
+
+fn npm_for(provider_id: &str) -> &'static str {
+    match provider_id.to_lowercase().as_str() {
+        "anthropic" => "@ai-sdk/anthropic",
+        "google" | "gemini" => "@ai-sdk/google",
+        _ => "@ai-sdk/openai-compatible",
+    }
+}
+
+/// 生成 OpenCode 配置文件（模型 provider + 本地能力 MCP），返回 (配置文件路径, 默认模型)
+pub fn write_config(
+    settings: &Settings,
+    mcp_url: Option<&str>,
+    mcp_token: Option<&str>,
+    preferred_preset_id: Option<&str>,
+) -> Result<(PathBuf, Option<String>), String> {
+    let mut api_keys: HashMap<String, String> = HashMap::new();
+    for preset in &settings.model_presets {
+        if let Some(key) = secrets::get(&format!("{}{}", secrets::USER_MODEL_PREFIX, preset.id)) {
+            api_keys.insert(preset.id.clone(), key);
+        }
+    }
+
+    let usable: Vec<&crate::models::ModelPreset> = settings
+        .model_presets
+        .iter()
+        .filter(|p| {
+            p.enabled
+                && !p.default_model.is_empty()
+                && !p.base_url.is_empty()
+                && (api_keys.contains_key(&p.id) || (is_local_base_url(&p.base_url) && !p.id.starts_with("preset-")))
+        })
+        .collect();
+    let mut ordered = usable.clone();
+    ordered.sort_by_key(|p| {
+        let preferred = preferred_preset_id
+            .map(|id| id == p.id && !p.id.starts_with("preset-"))
+            .unwrap_or(false);
+        let has_key = api_keys.contains_key(&p.id);
+        (if preferred { 0 } else { 1 }, if has_key { 0 } else { 1 })
+    });
+
+    let mut grouped: HashMap<String, Vec<&crate::models::ModelPreset>> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for preset in &ordered {
+        let key = sanitize_provider_key(if preset.provider_id.is_empty() { "provider" } else { &preset.provider_id });
+        if !grouped.contains_key(&key) {
+            order.push(key.clone());
+        }
+        grouped.entry(key).or_default().push(preset);
+    }
+
+    let mut providers = serde_json::Map::new();
+    let mut default_model: Option<String> = None;
+    for key in order {
+        let presets = &grouped[&key];
+        let first = presets[0];
+        let mut models = serde_json::Map::new();
+        for preset in presets {
+            let model_id = preset.default_model.trim().to_string();
+            if model_id.is_empty() || models.contains_key(&model_id) {
+                continue;
+            }
+            let display = if preset.display_name.is_empty() { model_id.clone() } else { preset.display_name.clone() };
+            models.insert(model_id, json!({ "name": display }));
+        }
+        let api_key = presets
+            .iter()
+            .filter_map(|p| api_keys.get(&p.id).filter(|k| !k.is_empty()))
+            .next()
+            .cloned();
+        let api_key = if api_key.is_some() {
+            api_key
+        } else if first.provider_id == "ollama" || is_local_base_url(&first.base_url) {
+            Some("local".to_string())
+        } else {
+            None
+        };
+        let mut options = json!({ "baseURL": first.base_url.trim_end_matches('/') });
+        if let Some(k) = &api_key {
+            options["apiKey"] = json!(k);
+        }
+        providers.insert(
+            key.clone(),
+            json!({
+                "npm": npm_for(&first.provider_id),
+                "name": if first.display_name.is_empty() { first.provider_id.clone() } else { first.display_name.clone() },
+                "options": options,
+                "models": Value::Object(models),
+            }),
+        );
+        if default_model.is_none() && !first.default_model.trim().is_empty() {
+            default_model = Some(format!("{}/{}", key, first.default_model.trim()));
+        }
+    }
+
+    let mut config = json!({
+        "autoupdate": false,
+        "provider": Value::Object(providers),
+        "permission": { "bash": "allow", "edit": "allow", "webfetch": "allow" },
+    });
+    if let Some(model) = &default_model {
+        config["model"] = json!(model);
+    }
+    if let (Some(url), Some(token)) = (mcp_url, mcp_token) {
+        config["mcp"] = json!({
+            "heti-capabilities": {
+                "type": "remote",
+                "url": url,
+                "headers": { "X-Heti-Token": token },
+                "enabled": true,
+            }
+        });
+    }
+
+    let home = st::heti_home()?;
+    let dir = home.join("opencode-home").join("config");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join("opencode-config.json");
+    std::fs::write(&file, serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("写入 OpenCode 配置失败: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok((file, default_model))
+}
+
+/// 确保 sidecar 已启动（幂等）。启动前根据最新设置重写 OpenCode 配置。
+pub async fn ensure_started(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    {
+        let existing = {
+            let guard = state.sidecar.read().unwrap();
+            guard.as_ref().map(|h| (h.base_url(), h.password.clone()))
+        };
+        if let Some((base, password)) = existing {
+            if try_health(&base, &password).await {
+                return Ok(());
+            }
+        }
+    }
+    // 旧进程不可用，清理
+    {
+        let mut guard = state.sidecar.write().unwrap();
+        *guard = None;
+    }
+
+    let binary = resolve_binary()?;
+    let settings = state.settings.read().unwrap().clone();
+    let (mcp_url, mcp_token) = {
+        let caps = state.capabilities.read().unwrap();
+        match caps.as_ref() {
+            Some(c) => (Some(format!("http://127.0.0.1:{}/mcp", c.port)), Some(c.token.clone())),
+            None => (None, None),
+        }
+    };
+    let preferred = settings
+        .default_preset_id
+        .clone()
+        .filter(|id| settings.model_presets.iter().any(|p| &p.id == id));
+    let (config_file, _default_model) = write_config(&settings, mcp_url.as_deref(), mcp_token.as_deref(), preferred.as_deref())?;
+
+    let port = free_port()?;
+    let password = uuid::Uuid::new_v4().to_string();
+    let home = st::heti_home()?;
+    let work_dir = home.join("workspace");
+    let data_home = home.join("opencode-home");
+    std::fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
+    for sub in ["data", "config", "state", "cache"] {
+        std::fs::create_dir_all(data_home.join(sub)).map_err(|e| e.to_string())?;
+    }
+
+    let mut cmd = Command::new(&binary);
+    cmd.arg("serve")
+        .arg("--hostname").arg("127.0.0.1")
+        .arg("--port").arg(port.to_string())
+        .current_dir(&work_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("OPENCODE_SERVER_PASSWORD", &password)
+        .env("OPENCODE_HOSTNAME", "127.0.0.1")
+        .env("OPENCODE_PORT", port.to_string())
+        .env("OPENCODE_DISABLE_AUTOUPDATE", "true")
+        .env("OPENCODE_DISABLE_MODELS_FETCH", "true")
+        .env("OPENCODE_CONFIG", &config_file)
+        .env("HOME", &data_home)
+        .env("XDG_DATA_HOME", data_home.join("data"))
+        .env("XDG_CONFIG_HOME", data_home.join("config"))
+        .env("XDG_STATE_HOME", data_home.join("state"))
+        .env("XDG_CACHE_HOME", data_home.join("cache"));
+    let path_env = std::env::var("PATH").unwrap_or_default();
+    cmd.env("PATH", format!("/usr/local/bin:/usr/bin:/bin:{}", path_env));
+
+    let mut child = cmd.spawn().map_err(|e| format!("启动 OpenCode sidecar 失败: {e}"))?;
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    // 消费 stdout 防止管道阻塞；不打印避免泄漏敏感信息
+                }
+            }
+        });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {}
+            }
+        });
+    }
+
+    let mut handle = SidecarHandle { child, port, password: password.clone() };
+    // 就绪探针
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if handle.child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            return Err("OpenCode sidecar 启动后立即退出，请检查 ~/.heti/bin/opencode 是否可执行".to_string());
+        }
+        if try_health(&handle.base_url(), &handle.password).await {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("OpenCode sidecar 在 30 秒内未就绪（GET /global/health 无响应）".to_string());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+
+    *state.sidecar.write().unwrap() = Some(handle);
+    let _ = app;
+    Ok(())
+}
+
+async fn try_health(base: &str, password: &str) -> bool {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .ok();
+    let Some(client) = client else { return false };
+    for path in ["/global/health", "/health"] {
+        let req = client
+            .get(format!("{}{}", base, path))
+            .basic_auth("opencode", Some(password));
+        if let Ok(resp) = req.send().await {
+            if resp.status().is_success() || resp.status().as_u16() == 204 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 调用 OpenCode REST API（Basic auth），返回 JSON
+pub async fn oc_request(
+    state: &AppState,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, String> {
+    let (base, password) = {
+        let guard = state.sidecar.read().unwrap();
+        let handle = guard.as_ref().ok_or("OpenCode sidecar 尚未启动")?;
+        (handle.base_url(), handle.password.clone())
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client
+        .request(method, format!("{}{}", base, path))
+        .basic_auth("opencode", Some(&password));
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let resp = req.send().await.map_err(|e| format!("请求 OpenCode 失败: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let message = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v.get("message")
+                    .or_else(|| v.get("error").and_then(|e| e.get("message")))
+                    .and_then(|m| m.as_str().map(String::from))
+            })
+            .unwrap_or_else(|| {
+                if text.is_empty() { status.to_string() } else { text.chars().take(300).collect() }
+            });
+        return Err(message);
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|e| format!("解析 OpenCode 响应失败: {e}"))
+}
+
+pub fn model_ref_for(state: &AppState, preset_id: Option<&str>) -> Option<Value> {
+    let settings = state.settings.read().unwrap().clone();
+    let preset_id = preset_id
+        .map(String::from)
+        .or_else(|| settings.default_preset_id.clone())?;
+    let preset = settings
+        .model_presets
+        .iter()
+        .find(|p| p.id == preset_id && p.enabled)?;
+    let provider = sanitize_provider_key(if preset.provider_id.is_empty() { "provider" } else { &preset.provider_id });
+    Some(json!({ "providerID": provider, "modelID": preset.default_model }))
+}
+
+// ---------------------------------------------------------------------------
+// SSE 事件循环
+// ---------------------------------------------------------------------------
+
+pub fn spawn_event_loop(app: AppHandle) {
+    // 单例：重复调用（多次 connect）不会启动多个循环
+    {
+        let state = app.state::<AppState>();
+        if state
+            .event_loop_running
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut backoff = 2u64;
+        loop {
+            let state = app.state::<AppState>();
+            // sidecar 未启动（未登录/已退出）：静默等待，不产生任何提示
+            if state.sidecar.read().unwrap().is_none() {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                backoff = 2;
+                continue;
+            }
+            match consume_events(&app, &state).await {
+                Ok(()) => backoff = 2,
+                Err(e) => {
+                    let _ = app.emit(
+                        "notify",
+                        json!({ "message": format!("AI 引擎事件流中断，正在重连：{e}") }),
+                    );
+                    tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+                    backoff = (backoff * 2).min(15);
+                }
+            }
+        }
+    });
+}
+
+async fn consume_events(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let (base, password) = {
+        let guard = state.sidecar.read().unwrap();
+        let handle = guard.as_ref().ok_or("sidecar 未启动")?;
+        (handle.base_url(), handle.password.clone())
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(600))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(format!("{}/event", base))
+        .basic_auth("opencode", Some(&password))
+        .header("accept", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .send()
+        .await
+        .map_err(|e| format!("{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("事件流连接失败 HTTP {}", resp.status()));
+    }
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    loop {
+        let chunk = futures_util::StreamExt::next(&mut stream)
+            .await
+            .ok_or("事件流关闭")?
+            .map_err(|e| format!("{e}"))?;
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buf.find('\n') {
+            let line: String = buf.drain(..pos + 1).collect();
+            let line = line.trim_end_matches(['\r', '\n']);
+            if let Some(data) = line.strip_prefix("data:") {
+                let data = data.trim();
+                if !data.is_empty() {
+                    handle_event(app, state, data);
+                }
+            }
+        }
+    }
+}
+
+fn handle_event(app: &AppHandle, state: &AppState, data: &str) {
+    let Ok(value) = serde_json::from_str::<Value>(data) else { return };
+    let event_type = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    let props = value.get("properties").cloned().unwrap_or(Value::Null);
+
+    match event_type {
+        "session.created" | "session.updated" => {
+            let session_id = props
+                .get("info")
+                .and_then(|i| i.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !session_id.is_empty() {
+                state.status_map.lock().unwrap().entry(session_id.clone()).or_insert_with(|| "Pending".to_string());
+                state.queue_sync(&session_id);
+                let _ = app.emit("tasks:changed", ());
+            }
+        }
+        "session.deleted" => {
+            let session_id = props
+                .get("sessionID")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !session_id.is_empty() {
+                state.status_map.lock().unwrap().remove(&session_id);
+                state.remove_mapping_by_session(&session_id);
+                {
+                    let mut store = state.artifacts.lock().unwrap();
+                    store.remove(&session_id);
+                    st::save_artifacts(&store);
+                }
+                let _ = app.emit("tasks:changed", ());
+            }
+        }
+        "session.idle" => {
+            let session_id = props.get("sessionID").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !session_id.is_empty() {
+                state.set_status(&session_id, "Completed");
+                state.queue_sync(&session_id);
+                let _ = app.emit("tasks:changed", ());
+            }
+        }
+        "session.status" => {
+            let session_id = props.get("sessionID").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let status_type = props
+                .get("status")
+                .and_then(|s| s.get("type"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !session_id.is_empty() {
+                match status_type.as_str() {
+                    "busy" | "retry" => state.set_status(&session_id, "Running"),
+                    "idle" => state.set_status(&session_id, "Completed"),
+                    _ => {}
+                }
+                state.queue_sync(&session_id);
+                let _ = app.emit("tasks:changed", ());
+            }
+        }
+        "message.updated" | "message.removed" => {
+            let session_id = props
+                .get("info")
+                .and_then(|i| i.get("sessionID"))
+                .or_else(|| props.get("sessionID"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !session_id.is_empty() {
+                state.queue_sync(&session_id);
+                let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
+            }
+        }
+        "message.part.updated" | "message.part.removed" | "message.part.delta" => {
+            let session_id = props
+                .get("part")
+                .and_then(|p| p.get("sessionID"))
+                .or_else(|| props.get("sessionID"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !session_id.is_empty() {
+                state.queue_sync(&session_id);
+                let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
+            }
+        }
+        "permission.asked" => {
+            let permission = props.get("permission").and_then(|v| v.as_str()).unwrap_or("");
+            let id = props.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let session_id = props.get("sessionID").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let message_id = props.get("messageID").and_then(|v| v.as_str()).map(String::from);
+            let patterns = props
+                .get("patterns")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|p| p.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .filter(|s| !s.is_empty());
+            let request = crate::models::PermissionRequest {
+                id,
+                session_id,
+                message_id,
+                permission_type: permission.to_string(),
+                title: format!("智能体请求执行工具：{permission}"),
+                description: patterns.clone(),
+                pattern: patterns,
+            };
+            *state.pending_permission.write().unwrap() = Some(request.clone());
+            let _ = app.emit("permission:asked", request);
+        }
+        "permission.replied" => {
+            let request_id = props.get("requestID").and_then(|v| v.as_str()).unwrap_or("");
+            let current = state.pending_permission.read().unwrap();
+            if let Some(p) = current.as_ref() {
+                if p.id == request_id {
+                    drop(current);
+                    *state.pending_permission.write().unwrap() = None;
+                }
+            }
+        }
+        "artifact.created" => {
+            let artifact = props.get("artifact").cloned().unwrap_or(props.clone());
+            let session_id = artifact
+                .get("sessionID")
+                .or_else(|| props.get("sessionID"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !session_id.is_empty() {
+                let art = crate::models::Artifact {
+                    id: artifact.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    task_id: session_id.clone(),
+                    kind: artifact.get("type").and_then(|v| v.as_str()).unwrap_or("file").to_string(),
+                    name: artifact.get("name").and_then(|v| v.as_str()).unwrap_or("交付物").to_string(),
+                    summary: artifact
+                        .get("summary")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    path: artifact.get("path").and_then(|v| v.as_str()).map(String::from),
+                    created_at: artifact.get("createdAt").and_then(|v| v.as_i64()).unwrap_or_else(now_ms),
+                };
+                if !art.id.is_empty() {
+                    state.add_artifact(&session_id, art);
+                    let _ = app.emit("tasks:changed", ());
+                }
+            }
+        }
+        "error" => {
+            let message = props
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .or_else(|| props.get("message"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("AI 引擎发生未知错误");
+            let _ = app.emit("notify", json!({ "message": message }));
+        }
+        _ => {}
+    }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
