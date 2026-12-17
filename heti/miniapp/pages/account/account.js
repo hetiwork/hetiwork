@@ -1,11 +1,13 @@
 const auth = require('../../utils/auth');
 const { api } = require('../../utils/api');
+const config = require('../../config');
 const app = getApp();
 
 Page({
   data: {
     user: null,
-    maskedPhone: ''
+    maskedPhone: '',
+    wechatBound: false
   },
 
   onShow() {
@@ -32,16 +34,47 @@ Page({
         app.globalData.user = merged;
         this.setData({
           user: merged,
-          maskedPhone: auth.maskPhone(merged.phone || merged.mobile)
+          maskedPhone: auth.maskPhone(merged.phone || merged.mobile),
+          wechatBound: !!merged.wechatBound
         });
       } else if (res && (res.phone || res.nickname || res.id)) {
         const current = auth.getUser() || {};
         const merged = Object.assign({}, current, res);
         auth.setUser(merged);
         app.globalData.user = merged;
-        this.setData({ user: merged, maskedPhone: auth.maskPhone(merged.phone || merged.mobile) });
+        this.setData({
+          user: merged,
+          maskedPhone: auth.maskPhone(merged.phone || merged.mobile),
+          wechatBound: !!merged.wechatBound
+        });
       }
     }).catch(() => {});
+  },
+
+  onWechatBind() {
+    if (this.data.wechatBound) {
+      wx.showModal({
+        title: '微信通知已绑定',
+        content: '任务完成、执行失败或需要审批时，会通过「核体HeTi」服务号推送通知；点击通知可直接进入对应任务。',
+        showCancel: false,
+        confirmColor: '#07C160'
+      });
+      return;
+    }
+    const bindUrl = (config.baseUrl || '').replace(/\/+$/, '') + '/wechat/oauth';
+    wx.showModal({
+      title: '绑定微信通知',
+      content: '关注「核体HeTi」服务号，点击菜单「绑定账号」，或在微信中打开绑定链接完成手机号绑定。',
+      confirmText: '复制链接',
+      confirmColor: '#07C160',
+      success: (res) => {
+        if (!res.confirm) return;
+        wx.setClipboardData({
+          data: bindUrl,
+          success: () => wx.showToast({ title: '链接已复制', icon: 'success' })
+        });
+      }
+    });
   },
 
   onResetPassword() {

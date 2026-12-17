@@ -1,6 +1,6 @@
 {
   "description": "核体HeTi 微信小程序",
-  "appid": "touristappid",
+  "appid": "wxb9b5bfaf4593cc49",
   "compileType": "miniprogram",
   "setting": {
     "urlCheck": false,
@@ -23,7 +23,9 @@
       "ignore": [],
       "disablePlugins": [],
       "outputPath": ""
-    }
+    },
+    "disableUseStrict": false,
+    "useCompilerPlugins": false
   },
   "condition": {},
   "editorSetting": {
@@ -34,5 +36,6 @@
   "packOptions": {
     "ignore": [],
     "include": []
-  }
+  },
+  "simulatorPluginLibVersion": {}
 }

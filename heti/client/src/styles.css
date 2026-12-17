@@ -1,0 +1,205 @@
+/* 核体 HeTi 客户端全局样式 —— 微信电脑端配色（浅色/深色双主题） */
+:root {
+  --brand: #07c160;
+  --brand-soft: rgba(7, 193, 96, 0.1);
+  --danger: #fa5151;
+  --warning: #ff9f0a;
+  --user-avatar: #5b8ff9;
+  --bubble-user: #95ec69;
+  --bubble-user-dark: #2e7d4f;
+}
+
+html[data-theme="light"] {
+  --bg: #f5f5f5;
+  --sidebar: #ededed;
+  --card: #ffffff;
+  --border: #e5e5e5;
+  --border-strong: #dadada;
+  --text: #191919;
+  --text-sub: #888888;
+  --hover: rgba(0, 0, 0, 0.05);
+}
+
+html[data-theme="dark"] {
+  --bg: #191919;
+  --sidebar: #232323;
+  --card: #2a2a2a;
+  --border: #3a3a3a;
+  --border-strong: #3a3a3a;
+  --text: #e0e0e0;
+  --text-sub: #888888;
+  --hover: rgba(255, 255, 255, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  user-select: none;
+}
+
+button {
+  font-family: inherit;
+  border: none;
+  cursor: pointer;
+  background: none;
+  color: inherit;
+}
+
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  outline: none;
+}
+
+input:focus,
+textarea:focus {
+  border-color: var(--brand);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 通用按钮 */
+.btn {
+  border-radius: 8px;
+  padding: 8px 18px;
+  font-size: 14px;
+  transition: opacity 0.15s;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  opacity: 0.85;
+}
+
+.btn-plain {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.btn-plain:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+/* 对话框通用 */
+.heti-dialog-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.heti-dialog {
+  background: var(--card);
+  border-radius: 14px;
+  min-width: 360px;
+  max-width: 640px;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+
+.heti-dialog-title {
+  padding: 18px 20px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.heti-dialog-body {
+  padding: 14px 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.heti-dialog-footer {
+  padding: 12px 20px 16px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* 状态徽标 */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.status-dot.running {
+  background: var(--brand);
+}
+.status-dot.waiting {
+  background: var(--warning);
+}
+.status-dot.completed {
+  background: #90c860;
+}
+.status-dot.failed,
+.status-dot.cancelled {
+  background: var(--danger);
+}
+.status-dot.pending {
+  background: var(--text-sub);
+}

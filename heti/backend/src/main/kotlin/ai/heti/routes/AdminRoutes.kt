@@ -689,7 +689,9 @@ fun Route.adminRoutes() {
                     "serviceToken" to Db.setting("wechat.serviceToken"),
                     "templateTaskDone" to Db.setting("wechat.templateTaskDone"),
                     "templateApproval" to Db.setting("wechat.templateApproval"),
-                    "templateFailed" to Db.setting("wechat.templateFailed")
+                    "templateFailed" to Db.setting("wechat.templateFailed"),
+                    "bindUrl" to WeChatService.bindUrl(),
+                    "mpBoundUsers" to Db.count("SELECT COUNT(*) FROM wechat_binding WHERE mp_openid IS NOT NULL")
                 )
             )
         }
@@ -711,6 +713,37 @@ fun Route.adminRoutes() {
                 b.str(field)?.takeIf { it != "******" }?.let { Db.putSetting(key, it) }
             }
             call.ok("message" to "微信配置已保存")
+        }
+
+        // 发送一条测试模板消息，验证服务号配置与用户绑定是否生效
+        post("/settings/wechat/test") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val phone = b.str("phone")?.trim().orEmpty()
+            val userId = b.str("userId")?.trim().orEmpty()
+            val uid = when {
+                userId.isNotBlank() -> userId
+                phone.isNotBlank() -> Db.one("SELECT id FROM app_user WHERE phone=?", phone) { it.getString(1) }
+                else -> null
+            } ?: return@post call.notFound("用户不存在")
+            val result = WeChatService.notify(
+                uid, "task_done", "核体 HeTi 通知测试",
+                "收到这条消息说明服务号模板消息配置成功。", null
+            )
+            val mpOpenid = WeChatService.mpOpenidOf(uid)
+            val hint = when (result) {
+                "sent" -> "测试消息已发送"
+                "no_mp_openid" -> "该用户尚未绑定服务号（请打开绑定链接完成绑定）"
+                "no_template" -> "未配置任务完成模板 ID"
+                "disabled" -> "该用户已关闭任务完成通知"
+                else -> "发送失败，请检查服务号 AppID/Secret 与模板 ID"
+            }
+            call.ok(
+                "result" to result,
+                "message" to hint,
+                "mpBound" to (mpOpenid != null),
+                "bindUrl" to WeChatService.bindUrl()
+            )
         }
 
         // ---------------------------------------------------------- 组织架构（树形，增删改 + 用户归属）

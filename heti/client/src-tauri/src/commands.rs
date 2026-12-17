@@ -1,0 +1,837 @@
+// Tauri 命令层：全部经 #[tauri::command] 暴露给前端（网关/OpenCode/本地能力统一转发）
+use crate::capabilities::{api_tools, db_tools};
+use crate::gateway;
+use crate::models::*;
+use crate::opencode::{self, oc_request};
+use crate::secrets;
+use crate::state::AppState;
+use crate::{capabilities, settings as st};
+use chrono::Datelike;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, State};
+
+fn boot(app: &AppHandle, step: &str, ok: bool, message: &str) {
+    let _ = app.emit(
+        "boot:progress",
+        BootProgress { step: step.to_string(), ok, message: message.to_string() },
+    );
+}
+
+fn require_sidecar(state: &AppState) -> Result<(), String> {
+    if state.sidecar.read().unwrap().is_none() {
+        return Err("AI 引擎尚未启动，请稍候或重新登录".to_string());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 设置
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.settings.read().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn set_theme(app: AppHandle, state: State<'_, AppState>, theme: String) -> Result<(), String> {
+    {
+        let mut settings = state.settings.write().unwrap();
+        settings.theme = theme;
+        st::save_settings(&settings)?;
+    }
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_gateway_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
+    let mut settings = state.settings.write().unwrap();
+    settings.gateway_url = url.trim_end_matches('/').to_string();
+    st::save_settings(&settings)
+}
+
+#[tauri::command]
+pub fn set_default_preset(state: State<'_, AppState>, preset_id: String) -> Result<(), String> {
+    let mut settings = state.settings.write().unwrap();
+    settings.default_preset_id = Some(preset_id);
+    st::save_settings(&settings)
+}
+
+// ---------------------------------------------------------------------------
+// 会话与认证
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn restore_session(state: State<'_, AppState>) -> Option<AuthSession> {
+    let session = secrets::load_session();
+    *state.session.write().unwrap() = session.clone();
+    session
+}
+
+#[tauri::command]
+pub async fn send_sms_code(state: State<'_, AppState>, phone: String, purpose: String) -> Result<SmsResult, String> {
+    gateway::send_sms_code(&state, &phone, &purpose).await
+}
+
+async fn after_login(app: &AppHandle, state: &AppState, session: AuthSession) -> Result<(), String> {
+    *state.session.write().unwrap() = Some(session);
+    // 同步集成配置（模型 / 数据库 / API），失败不阻断登录
+    let _ = gateway::sync_integrations(app, state).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn login_with_code(app: AppHandle, state: State<'_, AppState>, phone: String, code: String) -> Result<AuthSession, String> {
+    let session = gateway::login_with_code(&state, &phone, &code).await?;
+    after_login(&app, &state, session.clone()).await?;
+    Ok(session)
+}
+
+#[tauri::command]
+pub async fn login_with_password(app: AppHandle, state: State<'_, AppState>, phone: String, password: String) -> Result<AuthSession, String> {
+    let session = gateway::login_with_password(&state, &phone, &password).await?;
+    after_login(&app, &state, session.clone()).await?;
+    Ok(session)
+}
+
+#[tauri::command]
+pub async fn reset_password(state: State<'_, AppState>, phone: String, code: String, new_password: String) -> Result<(), String> {
+    gateway::reset_password(&state, &phone, &code, &new_password).await
+}
+
+#[tauri::command]
+pub fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    secrets::clear_session();
+    *state.session.write().unwrap() = None;
+    *state.sidecar.write().unwrap() = None;
+    let _ = app.emit("gateway:status", json!({ "online": false }));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 启动连接（boot 流程）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn connect_all(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if state.session.read().unwrap().is_none() {
+        return Err("尚未登录".to_string());
+    }
+    // 1. 本地能力 MCP 服务
+    boot(&app, "capabilities", true, "启动能力服务…");
+    if let Err(e) = capabilities::ensure_started(&app).await {
+        boot(&app, "capabilities", false, &e);
+        return Err(e);
+    }
+    // 2. OpenCode sidecar
+    boot(&app, "sidecar", true, "启动本地 AI 引擎…");
+    if let Err(e) = opencode::ensure_started(&app, &state).await {
+        boot(&app, "sidecar", false, &e);
+        return Err(e);
+    }
+    boot(&app, "opencode", true, "OpenCode 已就绪");
+    // 3. 同步服务器数据：集成配置（模型/API/数据库）+ 服务器已有任务与历史消息
+    let _ = gateway::sync_integrations(&app, &state).await;
+    boot(&app, "sync", true, "同步任务列表…");
+    let _ = gateway::pull_server_tasks(&app, &state).await;
+    // 4. SSE 事件循环 / 同步消费者 / 网关 WS
+    opencode::spawn_event_loop(app.clone());
+    gateway::spawn_sync_consumer(app.clone());
+    gateway::spawn_ws_loop(app.clone());
+    boot(&app, "done", true, "就绪");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 任务
+// ---------------------------------------------------------------------------
+
+fn session_to_task(state: &AppState, session: &Value) -> TaskMeta {
+    let id = session.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let status = state
+        .get_status(&id)
+        .unwrap_or_else(|| "Completed".to_string());
+    let model = session
+        .pointer("/model/modelID")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    TaskMeta {
+        id: id.clone(),
+        title: session
+            .get("title")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("未命名任务")
+            .to_string(),
+        status,
+        model,
+        preset_id: None,
+        created_at: session
+            .pointer("/time/created")
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0)
+            .unwrap_or_else(opencode::now_ms),
+        updated_at: session
+            .pointer("/time/updated")
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0)
+            .unwrap_or_else(opencode::now_ms),
+        artifacts: state.artifacts_of(&id),
+        source: "local".to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn list_tasks(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<TaskMeta>, String> {
+    require_sidecar(&state)?;
+    let value = oc_request(&state, reqwest::Method::GET, "/session", None).await?;
+    let list = match value {
+        Value::Array(arr) => arr,
+        Value::Object(obj) => obj
+            .get("sessions")
+            .or_else(|| obj.get("data"))
+            .or_else(|| obj.get("items"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let _ = app;
+    Ok(list.iter().map(|s| session_to_task(&state, s)).collect())
+}
+
+#[tauri::command]
+pub async fn create_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    prompt: String,
+    preset_id: Option<String>,
+    recurrence: Option<String>,
+) -> Result<TaskMeta, String> {
+    require_sidecar(&state)?;
+    let body = json!({ "title": title });
+    let session = oc_request(&state, reqwest::Method::POST, "/session", Some(body)).await?;
+    let task = session_to_task(&state, &session);
+    let has_prompt = !prompt.trim().is_empty();
+    // 循环任务：不立即执行，保存规则等待设定时间点由定时器触发
+    let recurring = recurrence
+        .as_deref()
+        .and_then(parse_recurrence);
+    if let Some((rule_str, time)) = &recurring {
+        state.set_status(&task.id, "Pending");
+        let mut rules = st::load_recurrence();
+        rules.retain(|r| r.session_id != task.id);
+        rules.push(RecurrenceRule {
+            session_id: task.id.clone(),
+            title: title.clone(),
+            prompt: prompt.clone(),
+            preset_id: preset_id.clone(),
+            rule: rule_str.clone(),
+            last_run: String::new(),
+            time: time.clone(),
+        });
+        st::save_recurrence(&rules);
+    } else if has_prompt {
+        state.set_status(&task.id, "Running");
+        let model = opencode::model_ref_for(&state, preset_id.as_deref());
+        let mut body = json!({ "parts": [{ "type": "text", "text": prompt }] });
+        if let Some(m) = model {
+            body["model"] = m;
+        }
+        let _ = oc_request(&state, reqwest::Method::POST, &format!("/session/{}/message", task.id), Some(body)).await?;
+    }
+    state.queue_sync(&task.id);
+    let _ = app.emit("tasks:changed", ());
+    let mut created = task.clone();
+    if has_prompt && recurring.is_none() {
+        created.status = "Running".to_string();
+    }
+    Ok(created)
+}
+
+#[tauri::command]
+pub async fn send_message(
+    state: State<'_, AppState>,
+    task_id: String,
+    mut text: String,
+    preset_id: Option<String>,
+    attachments: Option<Vec<AttachmentPayload>>,
+) -> Result<(), String> {
+    require_sidecar(&state)?;
+    // 从服务器同步来的历史任务：续聊时把历史记录带入上下文（本地会话此前为空）
+    let imported = state.imported_of(&task_id);
+    if !imported.is_empty() {
+        let local = oc_request(
+            &state,
+            reqwest::Method::GET,
+            &format!("/session/{}/message", task_id),
+            None,
+        )
+        .await
+        .unwrap_or(Value::Null);
+        let has_user = local
+            .as_array()
+            .map(|arr| {
+                arr.iter().any(|m| {
+                    m.pointer("/info/role").and_then(|v| v.as_str()) == Some("user")
+                })
+            })
+            .unwrap_or(false);
+        if !has_user {
+            let mut ctx = String::from("【历史会话记录（已从服务器同步）】\n");
+            let recent: Vec<_> = imported.iter().rev().take(12).collect();
+            for m in recent.into_iter().rev() {
+                let role = if m.role == "user" { "用户" } else { "助手" };
+                let content: String = m.content.chars().take(1200).collect();
+                ctx.push_str(&format!("{role}: {content}\n"));
+            }
+            ctx.push_str("\n【本次指令】\n");
+            ctx.push_str(&text);
+            text = ctx;
+        }
+    }
+    let model = opencode::model_ref_for(&state, preset_id.as_deref());
+    let mut parts = vec![json!({ "type": "text", "text": text })];
+    let mut names: Vec<String> = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+    if let Some(list) = attachments.as_ref().filter(|l| !l.is_empty()) {
+        for a in list {
+            let data = a.data.trim();
+            if data.is_empty() {
+                continue;
+            }
+            // OpenCode file part：data URL 随消息发送，模型直接可见
+            let url = format!("data:{};base64,{}", a.mime, data);
+            parts.push(json!({ "type": "file", "mime": a.mime, "filename": a.name, "url": url }));
+            names.push(a.name.clone());
+            if let Some(p) = a.path.as_deref().filter(|s| !s.is_empty()) {
+                paths.push(p.to_string());
+            }
+        }
+    }
+    if !names.is_empty() {
+        let mut note = format!(
+            "\n\n（用户随本条消息上传了 {} 个附件：{}，内容已随消息提供）",
+            names.len(),
+            names.join("、")
+        );
+        if !paths.is_empty() {
+            note.push_str(&format!("\n附件已保存到本地，也可用工具按路径读取：{}", paths.join("；")));
+        }
+        parts[0] = json!({ "type": "text", "text": format!("{}{}", text, note) });
+    }
+    let mut body = json!({ "parts": parts });
+    if let Some(m) = model {
+        body["model"] = m;
+    }
+    oc_request(&state, reqwest::Method::POST, &format!("/session/{}/message", task_id), Some(body)).await?;
+    state.set_status(&task_id, "Running");
+    state.queue_sync(&task_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_task(state: State<'_, AppState>, task_id: String) -> Result<(), String> {
+    require_sidecar(&state)?;
+    oc_request(&state, reqwest::Method::POST, &format!("/session/{}/abort", task_id), None).await?;
+    state.set_status(&task_id, "Cancelled");
+    state.queue_sync(&task_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn rename_task(state: State<'_, AppState>, task_id: String, title: String) -> Result<(), String> {
+    require_sidecar(&state)?;
+    oc_request(
+        &state,
+        reqwest::Method::PATCH,
+        &format!("/session/{}", task_id),
+        Some(json!({ "title": title })),
+    )
+    .await?;
+    state.queue_sync(&task_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_task(app: AppHandle, state: State<'_, AppState>, task_id: String) -> Result<(), String> {
+    require_sidecar(&state)?;
+    // 先取出服务器任务 ID，尝试同步删除；本地记录隐藏，避免下次启动被重新拉回
+    let backend_id = state.session_to_backend(&task_id);
+    state.hide_backend(&backend_id);
+    if state.session.read().unwrap().is_some() && secrets::load_device_token().is_some() {
+        let _ = gateway::delete_server_task(&state, &backend_id).await;
+    }
+    oc_request(&state, reqwest::Method::DELETE, &format!("/session/{}", task_id), None).await?;
+    state.status_map.lock().unwrap().remove(&task_id);
+    state.remove_mapping_by_session(&task_id);
+    {
+        let mut store = state.artifacts.lock().unwrap();
+        store.remove(&task_id);
+        st::save_artifacts(&store);
+    }
+    // 同步清理循环任务规则
+    {
+        let mut rules = st::load_recurrence();
+        let before = rules.len();
+        rules.retain(|r| r.session_id != task_id);
+        if rules.len() != before {
+            st::save_recurrence(&rules);
+        }
+    }
+    let _ = app.emit("tasks:changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result<Vec<ChatMessage>, String> {
+    require_sidecar(&state)?;
+    let value = oc_request(
+        &state,
+        reqwest::Method::GET,
+        &format!("/session/{}/message", task_id),
+        None,
+    )
+    .await?;
+    let list = match value {
+        Value::Array(arr) => arr,
+        Value::Object(obj) => obj
+            .get("messages")
+            .or_else(|| obj.get("data"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mut messages: Vec<ChatMessage> = list
+        .iter()
+        .filter_map(|m| {
+            let info = m.get("info")?;
+            Some(ChatMessage {
+                id: info.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                role: info
+                    .get("role")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("assistant")
+                    .to_string(),
+                parts: m.get("parts").and_then(|v| v.as_array()).cloned().unwrap_or_default(),
+                created_at: info
+                    .pointer("/time/created")
+                    .and_then(|v| v.as_i64())
+                    .filter(|v| *v > 0)
+                    .unwrap_or_else(opencode::now_ms),
+                model: info.get("modelID").and_then(|v| v.as_str()).map(String::from),
+            })
+        })
+        .collect();
+    // 合并从服务器拉取的历史消息（按角色+内容去重）
+    let imported = state.imported_of(&task_id);
+    if !imported.is_empty() {
+        for im in imported {
+            let duplicate = messages.iter().any(|m| {
+                m.role == im.role
+                    && m.parts.iter().any(|p| {
+                        p.get("text").and_then(|v| v.as_str()) == Some(im.content.as_str())
+                    })
+            });
+            if duplicate {
+                continue;
+            }
+            messages.push(ChatMessage {
+                id: im.id,
+                role: im.role,
+                parts: vec![json!({ "type": "text", "text": im.content })],
+                created_at: im.created_at,
+                model: None,
+            });
+        }
+        messages.sort_by_key(|m| m.created_at);
+    }
+    Ok(messages)
+}
+
+// ---------------------------------------------------------------------------
+// 附件：暂存到工作区（sidecar 无 attachment 端点，文件随消息以 file part 发送）
+// ---------------------------------------------------------------------------
+
+fn stage_dir(task_id: &str) -> Result<std::path::PathBuf, String> {
+    let dir = st::heti_home()?
+        .join("workspace")
+        .join("attachments")
+        .join(task_id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建附件目录失败：{e}"))?;
+    Ok(dir)
+}
+
+fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || "-_.（）() ".contains(c) { c } else { '_' })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        String::from("attachment")
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}
+
+fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s.to_string(), e.to_string()),
+        None => (name.to_string(), String::new()),
+    };
+    for i in 2..1000 {
+        let candidate = if ext.is_empty() {
+            dir.join(format!("{stem}-{i}"))
+        } else {
+            dir.join(format!("{stem}-{i}.{ext}"))
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!(
+        "{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0),
+        name
+    ))
+}
+
+fn stage_attachment(
+    task_id: &str,
+    name: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+) -> Result<StagedAttachment, String> {
+    use base64::Engine as _;
+    if bytes.is_empty() {
+        return Err("附件内容为空".to_string());
+    }
+    if bytes.len() > 30 * 1024 * 1024 {
+        return Err("附件过大（超过 30MB）".to_string());
+    }
+    let dir = stage_dir(task_id)?;
+    let name = sanitize_file_name(name);
+    let path = unique_path(&dir, &name);
+    std::fs::write(&path, &bytes).map_err(|e| format!("保存附件失败：{e}"))?;
+    Ok(StagedAttachment {
+        name: path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&name)
+            .to_string(),
+        mime: mime.to_string(),
+        path: path.to_string_lossy().to_string(),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+#[tauri::command]
+pub async fn upload_attachment(
+    state: State<'_, AppState>,
+    task_id: String,
+    file_path: String,
+) -> Result<StagedAttachment, String> {
+    let _ = &state;
+    let bytes = std::fs::read(&file_path).map_err(|e| format!("读取附件失败：{e}"))?;
+    let name = std::path::Path::new(&file_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("attachment")
+        .to_string();
+    let mime = mime_guess::from_path(&file_path).first_or_octet_stream().to_string();
+    stage_attachment(&task_id, &name, &mime, bytes)
+}
+
+// 粘贴上传：前端将剪贴板文件读为 base64 传入（无磁盘路径）
+#[tauri::command]
+pub async fn upload_attachment_base64(
+    state: State<'_, AppState>,
+    task_id: String,
+    file_name: String,
+    mime: String,
+    data: String,
+) -> Result<StagedAttachment, String> {
+    let _ = &state;
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|e| format!("解码附件失败：{e}"))?;
+    stage_attachment(&task_id, &file_name, &mime, bytes)
+}
+
+const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const TEXT_EXTS: [&str; 21] = [
+    "txt", "md", "json", "csv", "xml", "yml", "yaml", "html", "css", "js", "ts", "py", "java",
+    "rs", "go", "sql", "log", "toml", "ini", "sh", "conf",
+];
+
+// 交付物预览：图片返回 dataUrl，文本返回内容，其余返回元信息
+#[tauri::command]
+pub async fn preview_artifact(path: String) -> Result<ArtifactPreview, String> {
+    use base64::Engine as _;
+    let p = std::path::Path::new(&path);
+    if !p.is_file() {
+        return Err("文件不存在或已被移动".to_string());
+    }
+    let name = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("artifact")
+        .to_string();
+    let meta = std::fs::metadata(p).map_err(|e| format!("读取文件信息失败：{e}"))?;
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = mime_guess::from_path(p).first_or_octet_stream().to_string();
+    let base = ArtifactPreview {
+        kind: "binary".to_string(),
+        name,
+        size: meta.len(),
+        mime,
+        data_url: None,
+        text: None,
+    };
+    if IMAGE_EXTS.contains(&ext.as_str()) {
+        if meta.len() > 8 * 1024 * 1024 {
+            return Ok(ArtifactPreview { kind: "binary".to_string(), ..base });
+        }
+        let bytes = std::fs::read(p).map_err(|e| format!("读取文件失败：{e}"))?;
+        let data_url = format!(
+            "data:{};base64,{}",
+            base.mime,
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
+        return Ok(ArtifactPreview { kind: "image".to_string(), data_url: Some(data_url), ..base });
+    }
+    if TEXT_EXTS.contains(&ext.as_str()) || base.mime.starts_with("text/") {
+        if meta.len() > 256 * 1024 {
+            return Ok(ArtifactPreview { kind: "binary".to_string(), ..base });
+        }
+        let bytes = std::fs::read(p).map_err(|e| format!("读取文件失败：{e}"))?;
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        return Ok(ArtifactPreview { kind: "text".to_string(), text: Some(text), ..base });
+    }
+    Ok(base)
+}
+
+// 交付物另存为（下载）：目标路径由前端保存对话框选择
+#[tauri::command]
+pub async fn copy_artifact(path: String, dest: String) -> Result<(), String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
+    std::fs::write(&dest, bytes).map_err(|e| format!("写入文件失败：{e}"))?;
+    Ok(())
+}
+
+fn today_local() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+// 解析循环规则："daily@HH:MM" / "weekly:1,3,5@HH:MM"（旧格式无 @ 时默认 09:00）
+fn parse_recurrence(raw: &str) -> Option<(String, String)> {
+    if raw.is_empty() || raw == "none" {
+        return None;
+    }
+    let (rule, time) = match raw.split_once('@') {
+        Some((r, t)) => (r.to_string(), t.to_string()),
+        None => (raw.to_string(), String::from("09:00")),
+    };
+    let valid_time = time.len() == 5
+        && time.as_bytes()[2] == b':'
+        && time[..2].bytes().all(|b| b.is_ascii_digit())
+        && time[3..].bytes().all(|b| b.is_ascii_digit());
+    let time = if valid_time { time } else { String::from("09:00") };
+    Some((rule, time))
+}
+
+// 到期判断：当天匹配（daily / weekly 星期）且当前时间落在 [设定时间, +10min] 窗口内，
+// 当天已执行过（last_run=today）或错过窗口则不触发
+fn recurrence_due(rule: &RecurrenceRule, now: chrono::DateTime<chrono::Local>) -> bool {
+    let today = now.format("%Y-%m-%d").to_string();
+    if rule.last_run == today {
+        return false;
+    }
+    let scheduled = chrono::NaiveTime::parse_from_str(&rule.time, "%H:%M")
+        .unwrap_or_else(|_| chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap_or_default());
+    let now_t = now.time();
+    let window_end = scheduled
+        + chrono::TimeDelta::new(10 * 60, 0).unwrap_or_default();
+    if now_t < scheduled || now_t > window_end {
+        return false;
+    }
+    if rule.rule == "daily" {
+        return true;
+    }
+    if let Some(days) = rule.rule.strip_prefix("weekly:") {
+        let weekday = now.weekday().number_from_monday();
+        return days.split(',').any(|d| d.trim() == weekday.to_string());
+    }
+    false
+}
+
+/// 循环任务检查：由定时器周期调用（也供手动命令触发），到点未执行的规则在绑定会话中发送 prompt
+pub async fn run_recurrence_check(app: &AppHandle, state: &AppState) -> Result<u32, String> {
+    if state.sidecar.read().unwrap().is_none() {
+        return Ok(0);
+    }
+    let now = chrono::Local::now();
+    let today = today_local();
+    let rules = st::load_recurrence();
+    let mut spawned = 0u32;
+    let mut updated: Vec<RecurrenceRule> = Vec::new();
+    for rule in rules {
+        if rule.prompt.trim().is_empty() {
+            updated.push(rule);
+            continue;
+        }
+        if !recurrence_due(&rule, now) {
+            updated.push(rule);
+            continue;
+        }
+        let mut msg = json!({ "parts": [{ "type": "text", "text": rule.prompt }] });
+        if let Some(m) = opencode::model_ref_for(state, rule.preset_id.as_deref()) {
+            msg["model"] = m;
+        }
+        match oc_request(
+            state,
+            reqwest::Method::POST,
+            &format!("/session/{}/message", rule.session_id),
+            Some(msg),
+        )
+        .await
+        {
+            Ok(_) => {
+                state.set_status(&rule.session_id, "Running");
+                state.queue_sync(&rule.session_id);
+                spawned += 1;
+                updated.push(RecurrenceRule { last_run: today.clone(), ..rule });
+            }
+            Err(_) => {
+                // 会话可能已被删除或引擎暂不可用：保留规则，窗口内下轮重试
+                updated.push(rule);
+            }
+        }
+    }
+    if spawned > 0 {
+        let _ = app.emit("tasks:changed", ());
+    }
+    st::save_recurrence(&updated);
+    Ok(spawned)
+}
+
+#[tauri::command]
+pub async fn check_recurring_tasks(app: AppHandle, state: State<'_, AppState>) -> Result<u32, String> {
+    run_recurrence_check(&app, &state).await
+}
+
+#[tauri::command]
+pub async fn reply_permission(state: State<'_, AppState>, permission_id: String, allow: bool) -> Result<(), String> {
+    require_sidecar(&state)?;
+    let reply = if allow { "once" } else { "reject" };
+    let body = json!({ "reply": reply, "response": reply });
+    let primary = oc_request(
+        &state,
+        reqwest::Method::POST,
+        &format!("/permission/{}/reply", permission_id),
+        Some(body.clone()),
+    )
+    .await;
+    if primary.is_err() {
+        oc_request(
+            &state,
+            reqwest::Method::POST,
+            &format!("/session/permission/{}/reply", permission_id),
+            Some(body),
+        )
+        .await?;
+    }
+    *state.pending_permission.write().unwrap() = None;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 集成测试
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn test_model_preset(state: State<'_, AppState>, preset_id: String) -> Result<String, String> {
+    let settings = state.settings.read().unwrap().clone();
+    let preset = settings
+        .model_presets
+        .iter()
+        .find(|p| p.id == preset_id)
+        .ok_or_else(|| format!("未找到模型预设：{preset_id}"))?;
+    let api_key = secrets::get(&format!("{}{}", secrets::USER_MODEL_PREFIX, preset.id)).unwrap_or_default();
+    let base = preset.base_url.trim_end_matches('/');
+    let url = if base.ends_with("/models") {
+        base.to_string()
+    } else {
+        format!("{}/models", base)
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.get(&url);
+    if !api_key.is_empty() {
+        req = req.bearer_auth(&api_key);
+    }
+    let started = std::time::Instant::now();
+    let resp = req.send().await.map_err(|e| format!("连接失败：{e}"))?;
+    Ok(format!("HTTP {}（{}ms）", resp.status(), started.elapsed().as_millis()))
+}
+
+#[tauri::command]
+pub async fn test_db_connection(connection_id: String) -> Result<String, String> {
+    db_tools::test_connection(&connection_id).await
+}
+
+#[tauri::command]
+pub async fn test_api_connector(connector_id: String, endpoint_id: String) -> Result<String, String> {
+    api_tools::test_connector(&connector_id, &endpoint_id).await
+}
+
+// ---------------------------------------------------------------------------
+// 其他
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_capabilities_status(state: State<'_, AppState>) -> Result<CapabilitiesStatus, String> {
+    let guard = state.capabilities.read().unwrap();
+    let handle = guard.as_ref().ok_or("能力服务未启动")?;
+    Ok(CapabilitiesStatus {
+        port: handle.port,
+        token: handle.token.clone(),
+        tools: TOOLS.map(String::from).to_vec(),
+    })
+}
+
+const TOOLS: [&str; 10] = [
+    "heti_db_list_connections",
+    "heti_db_inspect_schema",
+    "heti_db_query",
+    "heti_db_execute",
+    "heti_api_list",
+    "heti_api_call",
+    "heti_document_parse",
+    "heti_document_generate",
+    "heti_image_ocr",
+    "heti_image_generate",
+];
+
+#[tauri::command]
+pub fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}

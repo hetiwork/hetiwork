@@ -11,28 +11,14 @@
       <text class="value">{{maskedPhone || '未绑定'}}</text>
     </view>
     <view class="divider"></view>
+    <view class="row" bindtap="onWechatBind">
+      <text class="label">微信通知</text>
+      <text class="value">{{wechatBound ? '已绑定' : '去绑定 ›'}}</text>
+    </view>
+    <view class="divider"></view>
     <view class="row">
       <text class="label">用户ID</text>
       <text class="value id">{{user.id || '-'}}</text>
-    </view>
-  </view>
-
-  <view class="section-title">安全</view>
-  <view class="card">
-    <view class="row link" bindtap="onResetPassword">
-      <view class="row-left">
-        <view class="label">重置密码</view>
-        <view class="desc">通过短信验证码设置新密码（需后端支持）</view>
-      </view>
-      <text class="arrow">›</text>
-    </view>
-    <view class="divider"></view>
-    <view class="row link" bindtap="onRebindPhone">
-      <view class="row-left">
-        <view class="label">更换手机号</view>
-        <view class="desc">请在安全验证后更换绑定手机号</view>
-      </view>
-      <text class="arrow">›</text>
     </view>
   </view>
 

@@ -103,13 +103,13 @@
 
 .login-btn {
   margin-top: 30rpx;
+  padding-top: 13px;
   background: #07C160;
   color: #FFFFFF;
   border: none;
   border-radius: 14rpx;
   font-size: 32rpx;
   height: 92rpx;
-  line-height: 92rpx;
 }
 .login-btn::after { border: none; }
 .login-btn[disabled] { background: #A8DBBF; color: #fff; }

@@ -1,4 +1,5 @@
 {
+  "navigationStyle": "custom",
   "navigationBarTitleText": "核体HeTi",
   "enablePullDownRefresh": true,
   "backgroundTextStyle": "dark",

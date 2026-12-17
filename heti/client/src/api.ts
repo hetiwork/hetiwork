@@ -1,0 +1,153 @@
+// 统一的 Tauri invoke 封装。所有后端调用（网关/OpenCode/本地能力）都经 Rust 命令转发。
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  ArtifactPreview,
+  AttachmentPayload,
+  AuthSession,
+  BootProgress,
+  CapabilitiesStatus,
+  ChatMessage,
+  PermissionRequest,
+  Settings,
+  SmsResult,
+  StagedAttachment,
+  TaskMeta,
+} from "./types";
+
+export async function getSettings(): Promise<Settings> {
+  return invoke<Settings>("get_settings");
+}
+
+export async function setTheme(theme: string): Promise<void> {
+  return invoke("set_theme", { theme });
+}
+
+export async function setGatewayUrl(url: string): Promise<void> {
+  return invoke("set_gateway_url", { url });
+}
+
+export async function restoreSession(): Promise<AuthSession | null> {
+  return invoke<AuthSession | null>("restore_session");
+}
+
+export async function sendSmsCode(phone: string, purpose: string): Promise<SmsResult> {
+  return invoke<SmsResult>("send_sms_code", { phone, purpose });
+}
+
+export async function loginWithCode(phone: string, code: string): Promise<AuthSession> {
+  return invoke<AuthSession>("login_with_code", { phone, code });
+}
+
+export async function loginWithPassword(phone: string, password: string): Promise<AuthSession> {
+  return invoke<AuthSession>("login_with_password", { phone, password });
+}
+
+export async function resetPassword(phone: string, code: string, newPassword: string): Promise<void> {
+  return invoke("reset_password", { phone, code, newPassword });
+}
+
+export async function logout(): Promise<void> {
+  return invoke("logout");
+}
+
+export async function connectAll(): Promise<void> {
+  return invoke("connect_all");
+}
+
+export async function listTasks(): Promise<TaskMeta[]> {
+  return invoke<TaskMeta[]>("list_tasks");
+}
+
+export async function createTask(
+  title: string,
+  prompt: string,
+  presetId: string | null,
+  recurrence: string | null
+): Promise<TaskMeta> {
+  return invoke<TaskMeta>("create_task", { title, prompt, presetId, recurrence });
+}
+
+export async function sendMessage(
+  taskId: string,
+  text: string,
+  presetId: string | null,
+  attachments: AttachmentPayload[] | null
+): Promise<void> {
+  return invoke("send_message", { taskId, text, presetId, attachments });
+}
+
+export async function stopTask(taskId: string): Promise<void> {
+  return invoke("stop_task", { taskId });
+}
+
+export async function renameTask(taskId: string, title: string): Promise<void> {
+  return invoke("rename_task", { taskId, title });
+}
+
+export async function deleteTask(taskId: string): Promise<void> {
+  return invoke("delete_task", { taskId });
+}
+
+export async function getMessages(taskId: string): Promise<ChatMessage[]> {
+  return invoke<ChatMessage[]>("get_messages", { taskId });
+}
+
+export async function uploadAttachment(taskId: string, filePath: string): Promise<StagedAttachment> {
+  return invoke<StagedAttachment>("upload_attachment", { taskId, filePath });
+}
+
+export async function uploadAttachmentBase64(
+  taskId: string,
+  fileName: string,
+  mime: string,
+  base64: string
+): Promise<StagedAttachment> {
+  return invoke<StagedAttachment>("upload_attachment_base64", {
+    taskId,
+    fileName,
+    mime,
+    data: base64,
+  });
+}
+
+export async function previewArtifact(path: string): Promise<ArtifactPreview> {
+  return invoke<ArtifactPreview>("preview_artifact", { path });
+}
+
+export async function copyArtifact(path: string, dest: string): Promise<void> {
+  return invoke("copy_artifact", { path, dest });
+}
+
+export async function checkRecurringTasks(): Promise<number> {
+  return invoke<number>("check_recurring_tasks");
+}
+
+export async function replyPermission(permissionId: string, allow: boolean): Promise<void> {
+  return invoke("reply_permission", { permissionId, allow });
+}
+
+export async function testModelPreset(presetId: string): Promise<string> {
+  return invoke<string>("test_model_preset", { presetId });
+}
+
+export async function setDefaultPreset(presetId: string): Promise<void> {
+  return invoke("set_default_preset", { presetId });
+}
+
+export async function testDbConnection(connectionId: string): Promise<string> {
+  return invoke<string>("test_db_connection", { connectionId });
+}
+
+export async function testApiConnector(connectorId: string, endpointId: string): Promise<string> {
+  return invoke<string>("test_api_connector", { connectorId, endpointId });
+}
+
+export async function getCapabilitiesStatus(): Promise<CapabilitiesStatus> {
+  return invoke<CapabilitiesStatus>("get_capabilities_status");
+}
+
+export async function getAppVersion(): Promise<string> {
+  return invoke<string>("get_app_version");
+}
+
+export type { BootProgress, PermissionRequest };

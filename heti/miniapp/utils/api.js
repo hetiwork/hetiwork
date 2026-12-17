@@ -80,8 +80,8 @@ const api = {
   login(data) {
     return request({ url: '/api/mobile/auth/login', method: 'POST', data, authRequired: false });
   },
-  bindWechat(data) {
-    return request({ url: '/api/mobile/auth/bind-wechat', method: 'POST', data, authRequired: false });
+  bindWechat(data, options) {
+    return request(Object.assign({ url: '/api/mobile/auth/bind-wechat', method: 'POST', data, authRequired: false }, options || {}));
   },
   me() {
     return request({ url: '/api/mobile/auth/me', method: 'GET' });

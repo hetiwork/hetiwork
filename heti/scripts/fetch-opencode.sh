@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# 获取多平台 OpenCode sidecar（v1.19.6，MIT）到 desktop/opencode-runtimes/
+# 获取多平台 OpenCode sidecar（v1.19.6，MIT）到 client/opencode-runtimes/
 # 用法：scripts/fetch-opencode.sh [linux-x64|linux-arm64|macos-arm64|macos-x64|windows-x64|windows-arm64|all]
 set -euo pipefail
 VERSION="${OPENCODE_VERSION:-1.19.6}"
 TARGET="${1:-all}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="$ROOT/desktop/opencode-runtimes"
+DEST="$ROOT/client/opencode-runtimes"
 mkdir -p "$DEST"
 
 asset_for() {

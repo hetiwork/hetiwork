@@ -1,0 +1,223 @@
+// 全局应用状态：设置 / 会话 / 任务 / 聊天 / 事件监听
+import { defineStore } from "pinia";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import * as api from "../api";
+import type {
+  AttachmentPayload,
+  AuthSession,
+  BootProgress,
+  ChatMessage,
+  ModelPreset,
+  PermissionRequest,
+  Settings,
+  TaskMeta,
+} from "../types";
+
+interface AppState {
+  settings: Settings | null;
+  session: AuthSession | null;
+  tasks: TaskMeta[];
+  currentTaskId: string | null;
+  messages: ChatMessage[];
+  permission: PermissionRequest | null;
+  gatewayOnline: boolean;
+  boot: BootProgress | null;
+  bootReady: boolean;
+  toast: string | null;
+}
+
+export const useAppStore = defineStore("app", {
+  state: (): AppState => ({
+    settings: null,
+    session: null,
+    tasks: [],
+    currentTaskId: null,
+    messages: [],
+    permission: null,
+    gatewayOnline: false,
+    boot: null,
+    bootReady: false,
+    toast: null,
+  }),
+
+  getters: {
+    currentTask(state): TaskMeta | null {
+      return state.tasks.find((t) => t.id === state.currentTaskId) ?? null;
+    },
+    availablePresets(state): ModelPreset[] {
+      return (state.settings?.modelPresets ?? []).filter((p) => p.enabled);
+    },
+  },
+
+  actions: {
+    async init() {
+      this.settings = await api.getSettings();
+      this.applyTheme();
+      this.session = await api.restoreSession();
+      this.registerListeners();
+      if (this.session) {
+        await this.connect();
+      }
+    },
+
+    applyTheme() {
+      const theme = this.settings?.theme || "system";
+      const dark =
+        theme === "dark" ||
+        (theme === "system" &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    },
+
+    async setTheme(theme: string) {
+      await api.setTheme(theme);
+      if (this.settings) this.settings.theme = theme;
+      this.applyTheme();
+    },
+
+    registerListeners() {
+      const bindings: Array<[string, (e: { payload: unknown }) => void]> = [
+        [
+          "boot:progress",
+          (e) => {
+            this.boot = e.payload as BootProgress;
+            if (this.boot.step === "done" && this.boot.ok) {
+              this.bootReady = true;
+            }
+          },
+        ],
+        [
+          "gateway:status",
+          (e) => {
+            const p = e.payload as { online: boolean };
+            this.gatewayOnline = p.online;
+          },
+        ],
+        [
+          "tasks:changed",
+          async () => {
+            this.tasks = await api.listTasks();
+          },
+        ],
+        [
+          "chat:changed",
+          async (e) => {
+            const p = e.payload as { taskId: string };
+            if (p.taskId === this.currentTaskId) {
+              this.messages = await api.getMessages(p.taskId);
+            }
+          },
+        ],
+        [
+          "permission:asked",
+          (e) => {
+            this.permission = e.payload as PermissionRequest;
+          },
+        ],
+        [
+          "notify",
+          (e) => {
+            const p = e.payload as { message: string };
+            this.showToast(p.message);
+          },
+        ],
+      ];
+      for (const [event, handler] of bindings) {
+        listen(event, handler).then((un: UnlistenFn) => {
+          window.addEventListener("beforeunload", () => un());
+        });
+      }
+    },
+
+    showToast(message: string) {
+      this.toast = message;
+      window.setTimeout(() => {
+        if (this.toast === message) this.toast = null;
+      }, 2600);
+    },
+
+    async connect() {
+      this.bootReady = false;
+      this.boot = null;
+      await api.connectAll();
+      // connectAll 期间会同步服务器集成配置（模型预设/数据库/API），重新加载保证界面与服务器一致
+      this.settings = await api.getSettings();
+      this.tasks = await api.listTasks();
+      // 循环任务由 Rust 定时器按设定时间点触发，启动时不执行
+    },
+
+    async loginWithCode(phone: string, code: string) {
+      this.session = await api.loginWithCode(phone, code);
+      await this.connect();
+    },
+
+    async loginWithPassword(phone: string, password: string) {
+      this.session = await api.loginWithPassword(phone, password);
+      await this.connect();
+    },
+
+    async logout() {
+      await api.logout();
+      this.session = null;
+      this.tasks = [];
+      this.messages = [];
+      this.currentTaskId = null;
+      this.bootReady = false;
+      this.gatewayOnline = false;
+    },
+
+    async refreshTasks() {
+      this.tasks = await api.listTasks();
+    },
+
+    async selectTask(taskId: string | null) {
+      this.currentTaskId = taskId;
+      this.messages = taskId ? await api.getMessages(taskId) : [];
+    },
+
+    async createTask(title: string, prompt: string, presetId: string | null, recurrence: string | null) {
+      const task = await api.createTask(title, prompt, presetId, recurrence);
+      this.tasks = await api.listTasks();
+      await this.selectTask(task.id);
+      return task;
+    },
+
+    async sendMessage(
+      text: string,
+      presetId: string | null,
+      attachments: AttachmentPayload[] | null
+    ) {
+      if (!this.currentTaskId) return;
+      await api.sendMessage(this.currentTaskId, text, presetId, attachments);
+    },
+
+    async renameTask(taskId: string, title: string) {
+      await api.renameTask(taskId, title);
+      this.tasks = await api.listTasks();
+    },
+
+    async deleteTask(taskId: string) {
+      await api.deleteTask(taskId);
+      this.tasks = await api.listTasks();
+    },
+
+    async stopTask(taskId: string) {
+      await api.stopTask(taskId);
+    },
+
+    async uploadAttachment(taskId: string, filePath: string) {
+      await api.uploadAttachment(taskId, filePath);
+    },
+
+    async replyPermission(allow: boolean) {
+      if (!this.permission) return;
+      await api.replyPermission(this.permission.id, allow);
+      this.permission = null;
+    },
+
+    async setGatewayUrl(url: string) {
+      await api.setGatewayUrl(url);
+      if (this.settings) this.settings.gatewayUrl = url;
+    },
+  },
+});

@@ -1,6 +1,7 @@
 const TOKEN_KEY = 'heti_token';
 const REFRESH_KEY = 'heti_refresh_token';
 const USER_KEY = 'heti_user';
+const LOGOUT_KEY = 'heti_logout_marked';
 
 function getToken() {
   return wx.getStorageSync(TOKEN_KEY) || '';
@@ -43,6 +44,19 @@ function clearSession() {
   wx.removeStorageSync(USER_KEY);
 }
 
+// 用户主动退出后，本次不再自动静默登录（再次手动登录或重新绑定后解除）
+function markLogout() {
+  wx.setStorageSync(LOGOUT_KEY, 1);
+}
+
+function clearLogoutMark() {
+  wx.removeStorageSync(LOGOUT_KEY);
+}
+
+function isLogoutMarked() {
+  return !!wx.getStorageSync(LOGOUT_KEY);
+}
+
 function isLoggedIn() {
   return !!getToken();
 }
@@ -69,6 +83,9 @@ module.exports = {
   setUser,
   setSession,
   clearSession,
+  markLogout,
+  clearLogoutMark,
+  isLogoutMarked,
   isLoggedIn,
   requireLogin,
   maskPhone
