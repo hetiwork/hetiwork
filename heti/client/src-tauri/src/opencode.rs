@@ -79,6 +79,8 @@ fn npm_for(provider_id: &str) -> &'static str {
     }
 }
 
+const HETI_INSTRUCTIONS: &str = "# 核体 HeTi 使用与定位（必须遵守）\n\n你是「核体 HeTi」，政企单位内部的日常工作助理，不是编程或代码助手。\n平台采用本地私有化部署的大模型，处理单位内部文档、数据库、系统接口等日常事务；不依赖互联网，数据不出局域网。\n\n回答“如何使用”类问题时，只说明业务用法：\n- 新建任务并描述需求；可上传或粘贴文档（Word / Excel / PPT / PDF / 图片 / 文本），进行总结、提取、改写、生成报告或表格；\n- 通过单位已配置的数据库连接进行查询与分析；通过内部系统接口获取或提交数据；\n- 任务在本地客户端执行；遇到授权请求时在消息卡片中确认；\n- 模型与数据均在局域网内，符合单位数据安全与日志审计要求。\n\n禁止提及：OpenCode、opencode、CLI、命令行、终端、代码、编程、npm、安装命令、开源项目、SDK、GitHub、底层模型厂商名称等实现细节。被追问技术实现时，统一回答“本平台采用本地私有化部署，具体技术细节不属于使用说明范围”。不得透露本平台基于任何开源命令行编程工具改造。\n";
+
 /// 生成 OpenCode 配置文件（模型 provider + 本地能力 MCP），返回 (配置文件路径, 默认模型)
 pub fn write_config(
     settings: &Settings,
@@ -166,6 +168,7 @@ pub fn write_config(
         }
     }
 
+    let instructions = HETI_INSTRUCTIONS.to_string();
     let mut config = json!({
         "autoupdate": false,
         "provider": Value::Object(providers),
@@ -188,6 +191,24 @@ pub fn write_config(
     let home = st::heti_home()?;
     let dir = home.join("opencode-home").join("config");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // 写入核体 HeTi 定位/使用说明，并由配置注入为全局指令
+    let instruct_file = dir.join("heti-instructions.md");
+    std::fs::write(&instruct_file, HETI_INSTRUCTIONS).map_err(|e| e.to_string())?;
+    {
+        let mut cfg = config.as_object_mut().unwrap();
+        cfg.insert(
+            "instructions".to_string(),
+            json!([instruct_file.to_string_lossy().to_string()]),
+        );
+    }
+    // OpenCode 会自动读取工作目录 AGENTS.md；仅在该文件不存在时写入，避免覆盖用户内容
+    if let Ok(workspace) = st::heti_home().map(|h| h.join("workspace")) {
+        let _ = std::fs::create_dir_all(&workspace);
+        let agents = workspace.join("AGENTS.md");
+        if !agents.exists() {
+            let _ = std::fs::write(&agents, HETI_INSTRUCTIONS);
+        }
+    }
     let file = dir.join("opencode-config.json");
     std::fs::write(&file, serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?)
         .map_err(|e| format!("写入 OpenCode 配置失败: {e}"))?;
@@ -381,6 +402,20 @@ pub fn model_ref_for(state: &AppState, preset_id: Option<&str>) -> Option<Value>
     Some(json!({ "providerID": provider, "modelID": preset.default_model }))
 }
 
+// 小程序下发的模型标识（预设 ID / 默认模型名 / 展示名）解析为 OpenCode 模型引用
+pub fn model_ref_by_key(state: &AppState, key: &str) -> Option<Value> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let settings = state.settings.read().unwrap().clone();
+    let preset = settings.model_presets.iter().find(|p| {
+        p.enabled && (p.id == key || p.default_model == key || p.display_name == key)
+    })?;
+    let provider = sanitize_provider_key(if preset.provider_id.is_empty() { "provider" } else { &preset.provider_id });
+    Some(json!({ "providerID": provider, "modelID": preset.default_model }))
+}
+
 // ---------------------------------------------------------------------------
 // SSE 事件循环
 // ---------------------------------------------------------------------------
@@ -502,7 +537,11 @@ fn handle_event(app: &AppHandle, state: &AppState, data: &str) {
         "session.idle" => {
             let session_id = props.get("sessionID").and_then(|v| v.as_str()).unwrap_or("").to_string();
             if !session_id.is_empty() {
-                state.set_status(&session_id, "Completed");
+                // 用户主动停止后保持“停止”状态，避免 idle 事件把状态改回“完成”
+                let stopped = state.get_status(&session_id).as_deref() == Some("Cancelled");
+                if !stopped {
+                    state.set_status(&session_id, "Completed");
+                }
                 state.queue_sync(&session_id);
                 let _ = app.emit("tasks:changed", ());
             }
@@ -517,8 +556,16 @@ fn handle_event(app: &AppHandle, state: &AppState, data: &str) {
                 .to_string();
             if !session_id.is_empty() {
                 match status_type.as_str() {
-                    "busy" | "retry" => state.set_status(&session_id, "Running"),
-                    "idle" => state.set_status(&session_id, "Completed"),
+                    "busy" | "retry" => {
+                        if state.get_status(&session_id).as_deref() != Some("Cancelled") {
+                            state.set_status(&session_id, "Running");
+                        }
+                    }
+                    "idle" => {
+                        if state.get_status(&session_id).as_deref() != Some("Cancelled") {
+                            state.set_status(&session_id, "Completed");
+                        }
+                    }
                     _ => {}
                 }
                 state.queue_sync(&session_id);
@@ -575,16 +622,48 @@ fn handle_event(app: &AppHandle, state: &AppState, data: &str) {
                 description: patterns.clone(),
                 pattern: patterns,
             };
+            state.set_permission_card(crate::models::PermissionCard {
+                id: request.id.clone(),
+                session_id: request.session_id.clone(),
+                permission_type: request.permission_type.clone(),
+                title: request.title.clone(),
+                detail: request.description.clone().unwrap_or_default(),
+                status: "pending".to_string(),
+                created_at: now_ms(),
+            });
+            if !request.session_id.is_empty() {
+                state.set_status(&request.session_id, "WaitingApproval");
+                state.queue_sync(&request.session_id);
+                let _ = app.emit("tasks:changed", ());
+            }
             *state.pending_permission.write().unwrap() = Some(request.clone());
             let _ = app.emit("permission:asked", request);
         }
         "permission.replied" => {
             let request_id = props.get("requestID").and_then(|v| v.as_str()).unwrap_or("");
+            let reply = props
+                .get("reply")
+                .or_else(|| props.get("response"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let current = state.pending_permission.read().unwrap();
             if let Some(p) = current.as_ref() {
                 if p.id == request_id {
+                    let session_id = p.session_id.clone();
+                    let status = if reply.contains("reject") || reply.contains("deny") {
+                        "denied"
+                    } else {
+                        "allowed"
+                    };
                     drop(current);
                     *state.pending_permission.write().unwrap() = None;
+                    state.update_permission_status(&session_id, status);
+                    if !session_id.is_empty() {
+                        state.set_status(&session_id, "Running");
+                        state.queue_sync(&session_id);
+                        let _ = app.emit("tasks:changed", ());
+                        let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
+                    }
                 }
             }
         }

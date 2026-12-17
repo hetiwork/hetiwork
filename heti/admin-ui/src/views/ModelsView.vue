@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page page-fill">
     <div class="page-header">
       <div>
         <h1 class="page-title">模型预设</h1>
@@ -8,7 +8,7 @@
       <el-button type="primary" :icon="Plus" @click="openCreate">新增预设</el-button>
     </div>
 
-    <div class="page-card">
+    <div class="page-card list-fill">
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input v-model="keyword" placeholder="搜索名称 / 提供商 / 模型" clearable style="width: 260px" :prefix-icon="Search" />
@@ -18,6 +18,7 @@
         </div>
       </div>
 
+      <div class="list-scroll">
       <div v-loading="loading" class="entity-grid">
         <div v-for="row in filteredRows" :key="row.id" class="entity-card">
           <div class="entity-head">
@@ -51,6 +52,7 @@
       </div>
 
       <el-empty v-if="!loading && filteredRows.length === 0" description="暂无模型预设" />
+      </div>
     </div>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑模型预设' : '新增模型预设'" width="560px" :close-on-click-modal="false">

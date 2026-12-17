@@ -148,12 +148,13 @@ function formatTime(ts: number): string {
 
 function statusText(status: string): string {
   const map: Record<string, string> = {
-    Pending: "等待中",
+    Pending: "运行中",
     Running: "运行中",
     WaitingApproval: "待审批",
-    Completed: "已完成",
+    Completed: "完成",
     Failed: "失败",
-    Cancelled: "已取消",
+    Cancelled: "停止",
+    Stopped: "停止",
   };
   return map[status] ?? status;
 }

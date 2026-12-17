@@ -1,5 +1,5 @@
 // ~/.heti 目录与 settings.json / task-map.json / artifacts.json / recurrence.json / task-status.json / imported-messages.json 持久化
-use crate::models::{ImportedMessage, RecurrenceRule, Settings};
+use crate::models::{AccountBinding, ImportedMessage, RecurrenceRule, Settings};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -19,6 +19,21 @@ pub fn ensure_dirs() -> Result<(), String> {
         std::fs::create_dir_all(home.join(dir)).map_err(|e| format!("创建目录失败 {dir}: {e}"))?;
     }
     Ok(())
+}
+
+// 当前本地缓存归属的账号（userId + gatewayUrl），用于登录切换账号时清空缓存
+pub fn load_account_binding() -> Option<AccountBinding> {
+    let home = heti_home().ok()?;
+    std::fs::read_to_string(home.join("account.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+}
+
+pub fn save_account_binding(binding: &AccountBinding) -> Result<(), String> {
+    ensure_dirs()?;
+    let home = heti_home()?;
+    let text = serde_json::to_string_pretty(binding).map_err(|e| e.to_string())?;
+    std::fs::write(home.join("account.json"), text).map_err(|e| format!("写入账号信息失败: {e}"))
 }
 
 pub fn load_settings() -> Settings {

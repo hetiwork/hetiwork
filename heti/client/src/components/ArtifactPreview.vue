@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../stores/app";
@@ -8,6 +9,7 @@ const props = defineProps<{ preview: ArtifactPreview; path: string | null }>();
 const emit = defineEmits<{ (e: "close"): void }>();
 
 const store = useAppStore();
+const zoomed = ref(false);
 
 function formatSize(size: number): string {
   if (size < 1024) return `${size} B`;
@@ -57,7 +59,14 @@ async function openFile() {
         <button class="preview-close" title="关闭" @click="emit('close')">×</button>
       </div>
       <div class="preview-body">
-        <img v-if="preview.kind === 'image' && preview.dataUrl" class="preview-img" :src="preview.dataUrl" :alt="preview.name" />
+        <img
+          v-if="preview.kind === 'image' && preview.dataUrl"
+          class="preview-img"
+          :class="{ zoomed }"
+          :src="preview.dataUrl"
+          :alt="preview.name"
+          @click="zoomed = !zoomed"
+        />
         <pre v-else-if="preview.kind === 'text' && preview.text" class="preview-text">{{ preview.text }}</pre>
         <div v-else class="preview-binary">
           <svg class="preview-binary-icon" viewBox="0 0 24 24" width="44" height="44">
@@ -187,5 +196,14 @@ html[data-theme="dark"] .preview-text {
   padding: 12px 16px;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.preview-img {
+  cursor: zoom-in;
+  transition: transform 0.18s ease;
+}
+.preview-img.zoomed {
+  cursor: zoom-out;
+  transform: scale(1.6);
 }
 </style>

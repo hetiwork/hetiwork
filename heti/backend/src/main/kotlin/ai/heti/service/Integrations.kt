@@ -304,6 +304,8 @@ object WeChatService {
             "task_done" -> "taskDone"
             "approval" -> "approval"
             "task_failed" -> "taskFailed"
+            "offline" -> "offline"
+            "ops" -> "ops"
             else -> return true
         }
         val raw = Db.one("SELECT notify_json FROM app_user WHERE id=?", userId) { it.getString(1) } ?: return true

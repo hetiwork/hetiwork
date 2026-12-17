@@ -413,3 +413,88 @@ a {
 .el-scrollbar__bar {
   transition: opacity 0.2s ease;
 }
+
+/* ===== 列表页统一布局：页头/翻页器固定，数据区域仅纵向滚动 ===== */
+.page-fill {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-fill > .page-header {
+  flex-shrink: 0;
+}
+.page-fill .page-card {
+  min-width: 0;
+}
+.list-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.list-head .list-head-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.list-head .el-pagination {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.pagination-wrap.inline {
+  margin: 0;
+}
+/* 禁止纵向滚动容器出现横向滚动条 */
+.list-scroll,
+.list-fill {
+  overflow-x: hidden;
+}
+.list-fill .entity-grid {
+  min-width: 0;
+}
+/* 审计页 Tabs 铺满剩余高度 */
+.list-fill .el-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.list-fill .el-tabs__content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.list-fill .el-tab-pane {
+  height: 100%;
+}
+.audit-pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.audit-pane > .audit-pane-head {
+  flex-shrink: 0;
+}
+.page-fill > .page-card { flex-shrink: 0; }
+.page-fill > .page-card.list-fill { flex: 1 1 auto; }
+.page-fill > .audit-stats { flex-shrink: 0; }
+.page-fill .page-card + .page-card { margin-top: 10px; }

@@ -1,6 +1,7 @@
 const { api } = require('../../utils/api');
 const auth = require('../../utils/auth');
 const { relativeTime, truncate } = require('../../utils/format');
+const config = require('../../config');
 const app = getApp();
 
 function normalizeList(res) {
@@ -44,6 +45,47 @@ Page({
     }
     this.loadDevices();
     this.refreshTasks();
+    this.startListPolling();
+  },
+
+  onHide() {
+    this.stopListPolling();
+  },
+
+  onUnload() {
+    this.stopListPolling();
+  },
+
+  startListPolling() {
+    this.stopListPolling();
+    this._listTimer = setInterval(() => {
+      this.refreshTasksSilent();
+    }, config.listPollInterval || 8000);
+  },
+
+  stopListPolling() {
+    if (this._listTimer) {
+      clearInterval(this._listTimer);
+      this._listTimer = null;
+    }
+  },
+
+  // 静默同步服务器任务列表：仅在首页第一页且无进行中请求时刷新，避免打断分页浏览
+  refreshTasksSilent() {
+    if (this.data.loading || this.data.loadingMore || this.data.page !== 1) return;
+    const params = { page: 1, size: this.data.size };
+    if (this.data.selectedDeviceId) params.deviceId = this.data.selectedDeviceId;
+    api.listTasks(params).then((res) => {
+      if (this.data.page !== 1) return;
+      const { items } = normalizeList(res);
+      const mapped = items.map(t => this.mapTask(t));
+      mapped.sort((a, b) => {
+        const ta = new Date(a.updatedAt || a.createdAt || 0).getTime();
+        const tb = new Date(b.updatedAt || b.createdAt || 0).getTime();
+        return tb - ta;
+      });
+      this.setData({ tasks: mapped });
+    }).catch(() => {});
   },
 
   onPullDownRefresh() {
@@ -112,7 +154,7 @@ Page({
       const list = normalizeList(res).items;
       // normalize status/online
       const devices = list.map(d => ({
-        id: d.id || d.deviceId || '',
+        id: d.deviceId || d.id || '',
         name: d.name || d.deviceName || '未命名客户端',
         status: d.status || ((d.online || d.isOnline) ? 'online' : 'offline'),
         online: d.online || d.isOnline || d.status === 'online',

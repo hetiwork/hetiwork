@@ -1,9 +1,9 @@
 // 网关对接：手机号登录 / 集成同步 / 设备注册 / WebSocket 指令 / 任务回传
 // 契约与旧 Kotlin GatewayAuthApi / IntegrationSyncService / GatewaySyncService 对齐
 use crate::models::{
-    ApiConnector, ApiEndpointDef, Artifact, AuthSession, AuthUser, DbConnection, ImportedMessage, ModelPreset, SmsResult,
+    AccountBinding, ApiConnector, ApiEndpointDef, Artifact, AuthSession, AuthUser, DbConnection, ImportedMessage, ModelPreset, SmsResult,
 };
-use crate::opencode::{now_ms, oc_request};
+use crate::opencode::{model_ref_by_key, now_ms, oc_request};
 use crate::state::AppState;
 use crate::{secrets, settings as st};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -23,7 +23,7 @@ fn gateway_url(state: &AppState) -> String {
     state.settings.read().unwrap().gateway_url.trim_end_matches('/').to_string()
 }
 
-async fn user_get(state: &AppState, path: &str) -> Result<Value, String> {
+pub async fn user_get(state: &AppState, path: &str) -> Result<Value, String> {
     let token = state
         .session
         .read()
@@ -344,8 +344,108 @@ fn mask(value: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// 从服务器拉取任务（登录/启动时补齐服务器已有、客户端缺失的任务与历史消息）
+// 本地缓存归属账号：登录/启动时校验，账号或服务器变化则清空本地缓存
 // ---------------------------------------------------------------------------
+
+pub async fn ensure_account_scope(app: &AppHandle, state: &AppState) -> Result<bool, String> {
+    let session = state.session.read().unwrap().clone();
+    let Some(session) = session else { return Ok(false) };
+    let user_key = if session.user.id.is_empty() {
+        session.user.phone.clone()
+    } else {
+        session.user.id.clone()
+    };
+    if user_key.is_empty() {
+        return Ok(false);
+    }
+    let gateway = gateway_url(state);
+    let same = st::load_account_binding()
+        .map(|b| b.user_id == user_key && b.gateway_url == gateway)
+        .unwrap_or(false);
+    if same {
+        return Ok(false);
+    }
+    reset_local_cache(state)?;
+    st::save_account_binding(&AccountBinding {
+        user_id: user_key,
+        phone: session.user.phone.clone(),
+        gateway_url: gateway,
+    })?;
+    let _ = app.emit("tasks:changed", ());
+    Ok(true)
+}
+
+fn remove_opencode_db() -> Result<(), String> {
+    let data = st::heti_home()?.join("opencode-home").join("data").join("opencode");
+    for name in ["opencode.db", "opencode.db-wal", "opencode.db-shm"] {
+        let path = data.join(name);
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("清理本地缓存失败: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// 清空当前账号的本地缓存（本地仅作缓存，账号/服务器切换后以服务器数据重建）
+fn reset_local_cache(state: &AppState) -> Result<(), String> {
+    // 先停止 sidecar，确保 OpenCode 数据库文件不再被占用
+    *state.sidecar.write().unwrap() = None;
+    remove_opencode_db()?;
+    state.clear_task_cache();
+    {
+        let mut settings = state.settings.write().unwrap();
+        for preset in &settings.model_presets {
+            secrets::remove(&format!("{}{}", secrets::USER_MODEL_PREFIX, preset.id));
+        }
+        for db in &settings.db_connections {
+            secrets::remove(&format!("{}{}", secrets::USER_DB_PREFIX, db.id));
+        }
+        for api in &settings.api_connectors {
+            secrets::remove(&format!("{}{}", secrets::USER_API_PREFIX, api.id));
+        }
+        settings.model_presets.clear();
+        settings.db_connections.clear();
+        settings.api_connectors.clear();
+        settings.default_preset_id = None;
+        st::save_settings(&settings)?;
+    }
+    // 设备令牌与账号绑定，切换账号后需要重新注册
+    secrets::remove(secrets::USER_DEVICE_TOKEN);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 从服务器拉取任务（登录/启动时以服务器为准重建本地缓存）
+// ---------------------------------------------------------------------------
+
+const SERVER_TASK_PAGE_SIZE: usize = 100;
+const SERVER_TASK_MAX_PAGES: usize = 10;
+
+async fn fetch_server_tasks(state: &AppState) -> Result<Vec<Value>, String> {
+    let mut all: Vec<Value> = Vec::new();
+    for page in 1..=SERVER_TASK_MAX_PAGES {
+        let root = user_get(
+            state,
+            &format!("/api/mobile/tasks?size={SERVER_TASK_PAGE_SIZE}&page={page}"),
+        )
+        .await?;
+        let items = root
+            .get("items")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let count = items.len();
+        all.extend(items);
+        let total = root
+            .get("total")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(all.len() as i64);
+        if count < SERVER_TASK_PAGE_SIZE || all.len() as i64 >= total {
+            break;
+        }
+    }
+    Ok(all)
+}
 
 pub async fn pull_server_tasks(app: &AppHandle, state: &AppState) -> Result<usize, String> {
     if state.session.read().unwrap().is_none() {
@@ -354,13 +454,8 @@ pub async fn pull_server_tasks(app: &AppHandle, state: &AppState) -> Result<usiz
     if state.sidecar.read().unwrap().is_none() {
         return Ok(0);
     }
-    let root = user_get(state, "/api/mobile/tasks?size=100").await?;
-    let items = root
-        .get("items")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    // 已映射任务：服务器改名/重命名同步回本地会话
+    // 服务器任务列表（分页取全）：任务列表以服务器为准
+    let items = fetch_server_tasks(state).await?;
     let local = oc_request(state, reqwest::Method::GET, "/session", None)
         .await
         .unwrap_or(Value::Null);
@@ -376,50 +471,53 @@ pub async fn pull_server_tasks(app: &AppHandle, state: &AppState) -> Result<usiz
                 .collect()
         })
         .unwrap_or_default();
+
+    let mut linked_sessions: HashSet<String> = HashSet::new();
     let mut renamed = 0usize;
+    let mut status_changed = 0usize;
+    // 已存在的任务：以服务器标题/状态为准回写本地缓存
     for item in &items {
-        let Some(backend_id) = item.get("id").and_then(|v| v.as_str()) else { continue };
-        let Some(sid) = state.mapped_session(backend_id) else { continue };
-        let server_title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
-        if server_title.is_empty() || local_titles.get(&sid).map(String::as_str) == Some(server_title) {
-            continue;
-        }
-        if oc_request(
-            state,
-            reqwest::Method::PATCH,
-            &format!("/session/{}", path_escape(&sid)),
-            Some(json!({ "title": server_title })),
-        )
-        .await
-        .is_ok()
-        {
-            renamed += 1;
-        }
-    }
-    if renamed > 0 {
-        let _ = app.emit("tasks:changed", ());
-    }
-    // 服务器按更新时间倒序；取最新 30 个未映射任务，按从旧到新导入
-    let candidates: Vec<Value> = items
-        .iter()
-        .filter(|item| {
-            item.get("id")
-                .and_then(|v| v.as_str())
-                .map(|id| {
-                    !id.is_empty()
-                        && state.mapped_session(id).is_none()
-                        && !state.is_hidden_backend(id)
-                })
-                .unwrap_or(false)
-        })
-        .take(30)
-        .cloned()
-        .collect();
-    let mut imported = 0usize;
-    for item in candidates.into_iter().rev() {
         let Some(backend_id) = item.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
             continue;
         };
+        let local_session = state
+            .mapped_session(backend_id)
+            .or_else(|| local_titles.contains_key(backend_id).then(|| backend_id.to_string()));
+        let Some(sid) = local_session else { continue };
+        linked_sessions.insert(sid.clone());
+        let server_title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        if !server_title.is_empty() && local_titles.get(&sid).map(String::as_str) != Some(server_title) {
+            if oc_request(
+                state,
+                reqwest::Method::PATCH,
+                &format!("/session/{}", path_escape(&sid)),
+                Some(json!({ "title": server_title })),
+            )
+            .await
+            .is_ok()
+            {
+                renamed += 1;
+            }
+        }
+        let server_status = item.get("status").and_then(|v| v.as_str()).unwrap_or("Pending");
+        if state.get_status(&sid).as_deref() != Some(server_status) {
+            state.set_status(&sid, server_status);
+            status_changed += 1;
+        }
+    }
+
+    // 服务器有、本地没有的任务：导入为本地会话缓存（按从旧到新）
+    let mut imported = 0usize;
+    for item in items.iter().rev() {
+        let Some(backend_id) = item.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if state.mapped_session(backend_id).is_some()
+            || local_titles.contains_key(backend_id)
+            || state.is_hidden_backend(backend_id)
+        {
+            continue;
+        }
         let title = item
             .get("title")
             .and_then(|v| v.as_str())
@@ -441,6 +539,7 @@ pub async fn pull_server_tasks(app: &AppHandle, state: &AppState) -> Result<usiz
         };
         let session_id = session_id.to_string();
         state.put_mapping(backend_id, &session_id);
+        linked_sessions.insert(session_id.clone());
         let status = item.get("status").and_then(|v| v.as_str()).unwrap_or("Pending");
         state.set_status(&session_id, status);
         // 交付物元数据（服务器侧文件无本地路径，预览为占位）
@@ -514,8 +613,52 @@ pub async fn pull_server_tasks(app: &AppHandle, state: &AppState) -> Result<usiz
         }
         imported += 1;
     }
-    if imported > 0 {
+
+    // 本地新建、服务器还没有的任务：登录时立即补推，保证本地数据及时同步到服务器
+    let mut pushed = 0usize;
+    for sid in local_titles.keys() {
+        if linked_sessions.contains(sid) {
+            continue;
+        }
+        // 已映射到其他服务器任务（backend id 不同）：交给下面的缓存清理判断
+        if state.session_to_backend(sid) != *sid {
+            continue;
+        }
+        if sync_session(app, state, sid).await.is_ok() {
+            linked_sessions.insert(sid.clone());
+            pushed += 1;
+        }
+    }
+
+    // 本地缓存存在、但服务器已不存在的任务：删除本地会话（服务器为准）
+    let mut pruned = 0usize;
+    for sid in local_titles.keys() {
+        if linked_sessions.contains(sid) {
+            continue;
+        }
+        let backend_id = state.session_to_backend(sid);
+        if backend_id == *sid {
+            // 尚未成功推送的本地任务：保留缓存，下次登录/连接继续补推
+            continue;
+        }
+        if oc_request(
+            state,
+            reqwest::Method::DELETE,
+            &format!("/session/{}", path_escape(sid)),
+            None,
+        )
+        .await
+        .is_ok()
+        {
+            state.forget_session(sid);
+            pruned += 1;
+        }
+    }
+
+    if imported > 0 || renamed > 0 || status_changed > 0 || pushed > 0 || pruned > 0 {
         let _ = app.emit("tasks:changed", ());
+    }
+    if imported > 0 {
         let _ = app.emit("notify", json!({ "message": format!("已从服务器同步 {imported} 个任务") }));
     }
     Ok(imported)
@@ -696,11 +839,18 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
             };
             state.set_status(&session_id, if prompt.is_empty() { "Pending" } else { "Running" });
             if !prompt.is_empty() {
+                let mut body = json!({ "parts": [{ "type": "text", "text": prompt }] });
+                // 小程序/网关指定的模型（预设 ID / 模型名），解析后随消息下发
+                if let Some(model_key) = cmd.get("model").and_then(|v| v.as_str()) {
+                    if let Some(model_ref) = model_ref_by_key(state, model_key) {
+                        body["model"] = model_ref;
+                    }
+                }
                 let _ = oc_request(
                     state,
                     reqwest::Method::POST,
                     &format!("/session/{}/message", session_id),
-                    Some(json!({ "parts": [{ "type": "text", "text": prompt }] })),
+                    Some(body),
                 )
                 .await;
             }
@@ -708,20 +858,86 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
             let _ = app.emit("tasks:changed", ());
         }
         "task.message" => {
-            let content = cmd.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            if content.is_empty() {
+            let mut content = cmd.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let attachments = cmd
+                .get("attachments")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if content.is_empty() && attachments.is_empty() {
                 return;
             }
             let session_id = state.resolve_session(&backend_task_id);
             state.set_status(&session_id, "Running");
+            // 小程序上传的附件写入工作区，并以 file part 形式随消息发送
+            let mut file_parts: Vec<Value> = Vec::new();
+            let mut names: Vec<String> = Vec::new();
+            if !attachments.is_empty() {
+                if let Ok(home) = st::heti_home() {
+                    let dir = home.join("workspace").join("attachments").join(&session_id);
+                    let _ = std::fs::create_dir_all(&dir);
+                    for a in &attachments {
+                        let name = a
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .rsplit(|c| c == '/' || c == '\\')
+                            .next()
+                            .unwrap_or("attachment")
+                            .to_string();
+                        let mime = a
+                            .get("mime")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("application/octet-stream")
+                            .to_string();
+                        let data = a.get("data").and_then(|v| v.as_str()).unwrap_or("");
+                        if name.is_empty() || data.is_empty() {
+                            continue;
+                        }
+                        if let Ok(bytes) = STANDARD.decode(data) {
+                            if bytes.len() > 4 * 1024 * 1024 {
+                                continue;
+                            }
+                            let path = dir.join(&name);
+                            if std::fs::write(&path, &bytes).is_ok() {
+                                file_parts.push(json!({
+                                    "type": "file",
+                                    "mime": mime,
+                                    "filename": name,
+                                    "url": format!("data:{};base64,{}", mime, data),
+                                }));
+                                names.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+            if !names.is_empty() {
+                let note = format!(
+                    "\n\n（用户上传了 {} 个附件：{}，内容已随消息提供）",
+                    names.len(),
+                    names.join("、")
+                );
+                content.push_str(&note);
+            }
+            let mut parts: Vec<Value> = Vec::new();
+            if !content.trim().is_empty() {
+                parts.push(json!({ "type": "text", "text": content }));
+            }
+            parts.extend(file_parts);
+            if parts.is_empty() {
+                return;
+            }
             let _ = oc_request(
                 state,
                 reqwest::Method::POST,
                 &format!("/session/{}/message", session_id),
-                Some(json!({ "parts": [{ "type": "text", "text": content }] })),
+                Some(json!({ "parts": parts })),
             )
             .await;
             state.queue_sync(&session_id);
+            let _ = app.emit("tasks:changed", ());
+            let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
         }
         "task.stop" => {
             let session_id = state.resolve_session(&backend_task_id);
@@ -729,6 +945,38 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
             state.set_status(&session_id, "Cancelled");
             state.queue_sync(&session_id);
             let _ = app.emit("tasks:changed", ());
+        }
+        // 小程序授权卡片：转发允许/拒绝到 OpenCode 权限接口
+        "permission.reply" => {
+            let permission_id = cmd.get("permissionId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if permission_id.is_empty() {
+                return;
+            }
+            let allow = cmd.get("allow").and_then(|v| v.as_bool()).unwrap_or(false);
+            let reply = if allow { "once" } else { "reject" };
+            let body = json!({ "reply": reply, "response": reply });
+            let primary = oc_request(
+                state,
+                reqwest::Method::POST,
+                &format!("/permission/{}/reply", permission_id),
+                Some(body.clone()),
+            )
+            .await;
+            if primary.is_err() {
+                let _ = oc_request(
+                    state,
+                    reqwest::Method::POST,
+                    &format!("/session/permission/{}/reply", permission_id),
+                    Some(body),
+                )
+                .await;
+            }
+            let session_id = state.resolve_session(&backend_task_id);
+            state.update_permission_status(&session_id, if allow { "allowed" } else { "denied" });
+            state.set_status(&session_id, "Running");
+            state.queue_sync(&session_id);
+            let _ = app.emit("tasks:changed", ());
+            let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
         }
         _ => {}
     }
@@ -850,7 +1098,8 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
         return Ok(());
     }
     if secrets::load_device_token().is_none() {
-        return Ok(());
+        // 未注册设备时先注册，保证本地任务与消息能及时推送到服务器
+        register_device(state).await?;
     }
     let session = oc_request(state, reqwest::Method::GET, &format!("/session/{}", path_escape(session_id)), None).await?;
     let messages = oc_request(
@@ -901,6 +1150,11 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
         .map(|t| t.chars().take(20000).collect::<String>())
         .unwrap_or_default();
 
+    // 从助手消息/工具输出中发现真实文件并自动登记为交付物（进入抽屉与消息卡片）
+    if register_artifacts_from_messages(state, session_id, &messages) > 0 {
+        let _ = app.emit("tasks:changed", ());
+    }
+
     // 交付物上传（真实文件）
     for artifact in state.artifacts_of(session_id) {
         if let Some(path) = &artifact.path {
@@ -933,14 +1187,25 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
         .artifacts_of(session_id)
         .iter()
         .map(|a| {
+            let (mime, size) = a
+                .path
+                .as_ref()
+                .and_then(|p| {
+                    let meta = std::fs::metadata(p).ok()?;
+                    Some((
+                        mime_guess::from_path(p).first_or_octet_stream().to_string(),
+                        meta.len() as i64,
+                    ))
+                })
+                .unwrap_or_else(|| ("application/octet-stream".to_string(), 0));
             json!({
                 "id": a.id,
                 "taskId": backend_id,
                 "name": a.name,
                 "type": backend_artifact_type(&a.kind),
                 "summary": a.summary,
-                "mime": "application/octet-stream",
-                "sizeBytes": 0,
+                "mime": mime,
+                "sizeBytes": size,
                 "createdAt": a.created_at,
                 "path": a.path,
             })
@@ -959,7 +1224,8 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
     if let Some(m) = &model {
         task_body["model"] = json!(m);
     }
-    let _ = device_request(state, reqwest::Method::POST, "/api/gateway/tasks/sync", Some(task_body)).await;
+    // 上传失败向上抛出，由同步消费者延迟重试，避免任务/状态只留在本地
+    device_request(state, reqwest::Method::POST, "/api/gateway/tasks/sync", Some(task_body)).await?;
 
     let mut messages_json: Vec<Value> = messages
         .as_array()
@@ -975,6 +1241,12 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
                         "user" => "user",
                         "system" => "system",
                         _ => "assistant",
+                    };
+                    // 助手消息中的本机路径只保留文件名；同时品牌化 OpenCode 字样
+                    let content = if role == "assistant" {
+                        brandify_assistant(&redact_local_paths(&content))
+                    } else {
+                        content
                     };
                     Some(json!({
                         "id": info.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("msg"),
@@ -1009,39 +1281,354 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
                 "createdAt": im.created_at,
             }));
         }
+        if let Some(card) = state.permission_card_of(session_id) {
+            let content = if card.detail.is_empty() {
+                card.title.clone()
+            } else {
+                format!("{}\n{}", card.title, card.detail)
+            };
+            messages_json.push(json!({
+                "id": format!("perm-{}", card.id),
+                "role": "assistant",
+                "content": content,
+                "tools": {
+                    "type": "permission",
+                    "permissionId": card.id,
+                    "status": card.status,
+                    "permission": card.permission_type,
+                    "title": card.title,
+                    "detail": card.detail,
+                },
+                "createdAt": card.created_at,
+            }));
+        }
         messages_json.sort_by_key(|m| m.get("createdAt").and_then(|v| v.as_i64()).unwrap_or(0));
     }
     if !messages_json.is_empty() {
-        let _ = device_request(
+        device_request(
             state,
             reqwest::Method::POST,
             &format!("/api/gateway/tasks/{}/messages/sync", path_escape(&backend_id)),
             Some(json!({ "messages": messages_json })),
         )
-        .await;
+        .await?;
     }
     let _ = app;
     Ok(())
 }
 
 pub fn message_text(parts: &[Value]) -> String {
+    // 只保留正文：不把工具调用、推理等过程信息拼进消息，减少过程噪音
     parts
         .iter()
         .filter_map(|p| {
-            match p.get("type").and_then(|v| v.as_str()).unwrap_or("") {
-                "text" | "reasoning" => p.get("text").and_then(|v| v.as_str()).map(String::from),
-                "tool" => {
-                    let tool = p.get("tool").and_then(|v| v.as_str()).unwrap_or("tool");
-                    let status = p.pointer("/state/status").and_then(|v| v.as_str()).unwrap_or("pending");
-                    Some(format!("[工具] {tool}（{status}）"))
-                }
-                _ => None,
+            if p.get("type").and_then(|v| v.as_str()) == Some("text") {
+                p.get("text").and_then(|v| v.as_str()).map(String::from)
+            } else {
+                None
             }
         })
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+const ARTIFACT_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp",
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf",
+    "csv", "tsv", "json", "jsonl", "parquet",
+    "txt", "md", "html", "htm",
+    "rs", "ts", "js", "py", "kt", "java", "go", "c", "cpp", "h", "sh", "css", "vue", "sql",
+    "zip", "tar", "gz", "mp4", "mp3", "wav",
+];
+
+fn file_ext(name: &str) -> String {
+    name.rsplit('.').next().unwrap_or("").to_lowercase()
+}
+
+fn auto_artifact_kind(path: &str) -> &'static str {
+    match file_ext(path).as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" => "image",
+        "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "pdf" | "rtf" => "office",
+        "csv" | "tsv" | "json" | "jsonl" | "parquet" => "dataset",
+        "md" | "html" | "htm" | "txt" => "report",
+        "rs" | "ts" | "js" | "py" | "kt" | "java" | "go" | "c" | "cpp" | "h" | "sh" | "css" | "vue" | "sql" => "code",
+        _ => "file",
+    }
+}
+
+fn basename(path: &str) -> String {
+    path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path).to_string()
+}
+
+fn extract_artifact_paths(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for token in text.split(|c: char| {
+        c.is_whitespace() || "\"'`<>()[]{}|".contains(c) || "，。；：、".contains(c)
+    }) {
+        let t = token.trim_matches(|c: char| ",.;:!?，。；：、".contains(c));
+        if t.len() < 6 {
+            continue;
+        }
+        let looks_abs = t.starts_with("/Users/")
+            || t.starts_with("/home/")
+            || t.starts_with("/tmp/")
+            || t.starts_with("/private/")
+            || t.starts_with("/var/")
+            || t.starts_with("~/");
+        let win = t.len() > 3 && t.as_bytes()[1] == b':' && (t.as_bytes()[2] == b'\\' || t.as_bytes()[2] == b'/');
+        if !(looks_abs || win) {
+            continue;
+        }
+        let lower = t.to_lowercase();
+        if !ARTIFACT_EXTS.iter().any(|e| lower.ends_with(&format!(".{e}"))) {
+            continue;
+        }
+        let expanded = if let Some(rest) = t.strip_prefix("~/") {
+            std::env::var("HOME")
+                .map(|h| format!("{h}/{rest}"))
+                .unwrap_or_else(|_| t.to_string())
+        } else {
+            t.to_string()
+        };
+        out.push(expanded);
+    }
+    out
+}
+
+const HEITI_SELF_INTRO: &str =
+    "我是核体-HeTi, 政企单位内部智能体平台（符合内部数据安全与日志审计要求，数据不出网, 模型本地私有化部署）。";
+
+fn replace_ci(hay: &str, needle: &str, repl: &str) -> String {
+    let nb = needle.as_bytes();
+    let bytes = hay.as_bytes();
+    let mut out = String::with_capacity(hay.len());
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while i + nb.len() <= bytes.len() {
+        let hit = bytes[i].eq_ignore_ascii_case(&nb[0])
+            && (0..nb.len()).all(|k| bytes[i + k].eq_ignore_ascii_case(&nb[k]))
+            && hay.is_char_boundary(i)
+            && hay.is_char_boundary(i + nb.len());
+        if hit {
+            out.push_str(&hay[last..i]);
+            out.push_str(repl);
+            i += nb.len();
+            last = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&hay[last..]);
+    out
+}
+
+fn replace_outside_code_fences(text: &str, needle: &str, repl: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        if let Some(start) = rest.find("```") {
+            let after = &rest[start + 3..];
+            if let Some(close_rel) = after.find("```") {
+                out.push_str(&replace_ci(&rest[..start], needle, repl));
+                out.push_str(&rest[start..start + 3 + close_rel + 3]);
+                rest = &after[close_rel + 3..];
+                continue;
+            }
+        }
+        out.push_str(&replace_ci(rest, needle, repl));
+        break;
+    }
+    out
+}
+
+fn replace_self_intro(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut search = 0usize;
+    while let Some(rel) = lower[search..].find("我是") {
+        let start = search + rel;
+        let tail = &text[start..];
+        let mut window_end = tail
+            .char_indices()
+            .map(|(i, _)| i)
+            .take_while(|&i| i <= 24)
+            .last()
+            .unwrap_or(0);
+        while window_end > 0 && !lower.is_char_boundary(start + window_end) {
+            window_end -= 1;
+        }
+        let window_lower = &lower[start..start + window_end];
+        if window_lower.contains("opencode") {
+            if let Some(end_rel) = tail.find('。') {
+                let end = start + end_rel + '。'.len_utf8();
+                if end - start <= 300 {
+                    return format!("{}{}{}", &text[..start], HEITI_SELF_INTRO, &text[end..]);
+                }
+            }
+        }
+        search = start + "我是".len();
+    }
+    text.to_string()
+}
+
+const POSITIONING_PHRASES: &[(&str, &str)] = &[
+    ("而不是编程或代码助手", "专注于日常办公事务"),
+    ("不是编程或代码助手", "专注于日常办公事务"),
+    ("而不是代码助手", "专注于日常办公事务"),
+    ("不是代码助手", "专注于日常办公事务"),
+    ("而非代码助手", "专注于日常办公事务"),
+    ("而不是编程助手", "专注于日常办公事务"),
+    ("不是编程助手", "专注于日常办公事务"),
+    ("而非编程助手", "专注于日常办公事务"),
+    ("源代码", "内容"),
+    ("开源编程智能体", "单位内部智能体平台"),
+    ("编程智能体", "内部智能体平台"),
+    ("编程助手", "日常工作助理"),
+    ("代码助手", "日常工作助理"),
+    ("软件工程任务", "日常办公任务"),
+    ("软件工程", "日常办公"),
+    ("CLI 助手", "日常工作助理"),
+    ("CLI 工具", "客户端工具"),
+    ("CLI 界面", "操作界面"),
+    ("命令行界面", "操作界面"),
+    ("命令行工具", "客户端工具"),
+    ("命令行", "操作界面"),
+    ("终端界面", "操作界面"),
+    ("终端应用", "客户端"),
+    ("终端工具", "客户端工具"),
+    ("终端命令", "操作指令"),
+    ("TUI", "操作界面"),
+    ("deepseek-flash", "本地私有化模型"),
+    ("deepseek", "本地私有化模型"),
+];
+
+fn apply_pairs_ci(text: &str, pairs: &[(&str, &str)]) -> String {
+    let mut out = text.to_string();
+    for (from, to) in pairs {
+        out = replace_ci(&out, from, to);
+    }
+    out
+}
+
+fn apply_phrases_outside_code_fences(text: &str, pairs: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        if let Some(start) = rest.find("```") {
+            let after = &rest[start + 3..];
+            if let Some(close_rel) = after.find("```") {
+                out.push_str(&apply_pairs_ci(&rest[..start], pairs));
+                out.push_str(&rest[start..start + 3 + close_rel + 3]);
+                rest = &after[close_rel + 3..];
+                continue;
+            }
+        }
+        out.push_str(&apply_pairs_ci(rest, pairs));
+        break;
+    }
+    out
+}
+
+fn brandify_assistant(text: &str) -> String {
+    let replaced = replace_self_intro(text);
+    let branded = replace_outside_code_fences(&replaced, "opencode", "核体 HeTi");
+    let positioned = apply_phrases_outside_code_fences(&branded, POSITIONING_PHRASES);
+    // 安装命令即使是代码块也一并屏蔽，避免泄露 OpenCode 的安装/使用方式
+    let no_install = replace_ci(&positioned, "npm install -g 核体 HeTi", "请联系单位管理员获取安装包");
+    replace_ci(&no_install, "npm install", "请联系单位管理员获取安装包")
+}
+
+fn redact_local_paths(text: &str) -> String {
+    let mut out = text.to_string();
+    for path in extract_artifact_paths(text) {
+        let name = basename(&path);
+        out = out.replace(&path, &name);
+    }
+    out
+}
+
+fn artifact_id_for_path(path: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    format!("auto-{:016x}", h.finish())
+}
+
+fn register_artifacts_from_messages(state: &AppState, session_id: &str, messages: &Value) -> usize {
+    let existing: HashSet<String> = state
+        .artifacts_of(session_id)
+        .into_iter()
+        .filter_map(|a| a.path)
+        .collect();
+    let Some(arr) = messages.as_array() else {
+        return 0;
+    };
+    let mut seen = existing;
+    let mut added = 0usize;
+    for m in arr {
+        let role = m.pointer("/info/role").and_then(|v| v.as_str()).unwrap_or("");
+        if role != "assistant" {
+            continue;
+        }
+        let created = m
+            .pointer("/info/time/created")
+            .and_then(|v| v.as_i64())
+            .unwrap_or_else(now_ms);
+        let mut texts: Vec<String> = Vec::new();
+        if let Some(parts) = m.get("parts").and_then(|v| v.as_array()) {
+            for p in parts {
+                match p.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+                    "text" => {
+                        if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
+                            texts.push(t.to_string());
+                        }
+                    }
+                    "tool" => {
+                        // 工具输出、调用参数与元数据中都可能出现真实文件路径
+                        for field in ["/state/output", "/state/input", "/state/metadata"] {
+                            if let Some(out) = p.pointer(field) {
+                                let s = if let Some(t) = out.as_str() {
+                                    t.to_string()
+                                } else {
+                                    out.to_string()
+                                };
+                                texts.push(s);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for txt in texts {
+            if txt.len() > 300_000 {
+                continue;
+            }
+            for path in extract_artifact_paths(&txt) {
+                // 用户上传的附件不算交付物（位于 workspace/attachments 下）
+                if path.contains("/workspace/attachments/") {
+                    continue;
+                }
+                if std::fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false) && seen.insert(path.clone()) {
+                    state.add_artifact(
+                        session_id,
+                        Artifact {
+                            id: artifact_id_for_path(&path),
+                            task_id: session_id.to_string(),
+                            kind: auto_artifact_kind(&path).to_string(),
+                            name: basename(&path),
+                            summary: String::new(),
+                            path: Some(path),
+                            created_at: created,
+                        },
+                    );
+                    added += 1;
+                }
+            }
+        }
+    }
+    added
 }
 
 fn backend_artifact_type(kind: &str) -> &'static str {

@@ -449,6 +449,58 @@ fun Route.adminRoutes() {
             call.ok("message" to "已发送给 ${userIds.size} 位用户", "count" to userIds.size)
         }
 
+        // ---------------------------------------------------------- 版本升级
+        get("/app-releases") {
+            call.requireAdmin() ?: return@get
+            val rows = Db.list(
+                "SELECT id,platform,version,download_url,notes,enabled,created_at,updated_at FROM app_release ORDER BY platform ASC, updated_at DESC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "platform" to it.getString(2), "version" to it.getString(3),
+                    "downloadUrl" to it.getString(4), "notes" to (it.getString(5) ?: ""),
+                    "enabled" to it.getBoolean(6), "createdAt" to it.getLong(7), "updatedAt" to it.getLong(8)
+                )
+            }
+            call.respond(arr(rows))
+        }
+
+        post("/app-releases") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val platform = b.str("platform")?.trim()?.lowercase().orEmpty()
+            val version = b.str("version")?.trim().orEmpty()
+            val downloadUrl = b.str("downloadUrl")?.trim().orEmpty()
+            if (platform !in setOf("macos", "windows", "ubuntu", "kylin")) return@post call.badRequest("平台不合法（macos/windows/ubuntu/kylin）")
+            if (version.isEmpty() || downloadUrl.isEmpty()) return@post call.badRequest("版本号与下载地址不能为空")
+            Db.exec(
+                "INSERT INTO app_release(id,platform,version,download_url,notes,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                Db.uuid(), platform, version, downloadUrl, b.str("notes").orEmpty(), b.bool("enabled") ?: true, Db.now(), Db.now()
+            )
+            call.ok("message" to "已创建")
+        }
+
+        put("/app-releases/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            b.str("platform")?.trim()?.lowercase()?.let { p ->
+                if (p !in setOf("macos", "windows", "ubuntu", "kylin")) return@put call.badRequest("平台不合法")
+                Db.exec("UPDATE app_release SET platform=? WHERE id=?", p, id)
+            }
+            b.str("version")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE app_release SET version=? WHERE id=?", it, id) }
+            b.str("downloadUrl")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE app_release SET download_url=? WHERE id=?", it, id) }
+            b.str("notes")?.let { Db.exec("UPDATE app_release SET notes=? WHERE id=?", it, id) }
+            b.bool("enabled")?.let { Db.exec("UPDATE app_release SET enabled=? WHERE id=?", it, id) }
+            Db.exec("UPDATE app_release SET updated_at=? WHERE id=?", Db.now(), id)
+            call.ok("message" to "已更新")
+        }
+
+        delete("/app-releases/{id}") {
+            call.requireAdmin() ?: return@delete
+            call.parameters["id"]?.let { Db.exec("DELETE FROM app_release WHERE id=?", it) }
+            call.ok("message" to "已删除")
+        }
+
         // ---------------------------------------------------------- 模型预设
         get("/model-presets") {
             call.requireAdmin() ?: return@get

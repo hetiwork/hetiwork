@@ -67,6 +67,74 @@
             />
           </el-form>
         </div>
+
+        <div class="page-card wechat-card">
+          <div class="card-header">
+            <div>
+              <div class="card-title-plain">微信服务号配置</div>
+              <div class="card-sub">用于小程序绑定与服务号模板消息推送。密钥字段留空表示不修改。</div>
+            </div>
+            <div class="header-actions">
+              <el-button :icon="Refresh" @click="loadWechat" :loading="wechatLoading">重新加载</el-button>
+              <el-button type="primary" :loading="wechatSaving" @click="saveWechat">保存配置</el-button>
+            </div>
+          </div>
+
+          <el-form ref="wechatFormRef" :model="wechatForm" label-width="160px" class="wechat-form" v-loading="wechatLoading">
+            <el-divider content-position="left">小程序</el-divider>
+            <el-row :gutter="20">
+              <el-col :xs="24" :md="12">
+                <el-form-item label="小程序 AppID">
+                  <el-input v-model="wechatForm.miniProgramAppId" placeholder="wx..." />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="小程序 Secret">
+                  <el-input v-model="wechatForm.miniProgramSecret" type="password" show-password placeholder="留空表示不修改" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+
+            <el-divider content-position="left">服务号</el-divider>
+            <el-row :gutter="20">
+              <el-col :xs="24" :md="12">
+                <el-form-item label="服务号 AppID">
+                  <el-input v-model="wechatForm.serviceAppId" placeholder="wx..." />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="服务号 Secret">
+                  <el-input v-model="wechatForm.serviceAppSecret" type="password" show-password placeholder="留空表示不修改" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="服务号 Token">
+                  <el-input v-model="wechatForm.serviceToken" type="password" show-password placeholder="留空表示不修改" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+
+            <el-divider content-position="left">模板消息 ID</el-divider>
+            <el-row :gutter="20">
+              <el-col :xs="24" :md="12">
+                <el-form-item label="任务完成模板">
+                  <el-input v-model="wechatForm.templateTaskDone" placeholder="模板 ID" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="审批提醒模板">
+                  <el-input v-model="wechatForm.templateApproval" placeholder="模板 ID" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="异常告警模板">
+                  <el-input v-model="wechatForm.templateFailed" placeholder="模板 ID" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-form>
+        </div>
+
       </el-col>
 
 
@@ -79,8 +147,8 @@ import { reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { authApi, settingsApi } from '@/api'
-import type { SystemSettings } from '@/api/types'
+import { authApi, settingsApi, wechatApi } from '@/api'
+import type { SystemSettings, WeChatConfig } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
@@ -185,6 +253,73 @@ async function save() {
   }
 }
 
+
+// wechat config
+const wechatLoading = ref(false)
+const wechatSaving = ref(false)
+const wechatFormRef = ref<FormInstance>()
+const wechatForm = reactive<WeChatConfig>({
+  miniProgramAppId: '',
+  miniProgramSecret: '',
+  serviceAppId: '',
+  serviceAppSecret: '',
+  serviceToken: '',
+  templateTaskDone: '',
+  templateApproval: '',
+  templateFailed: '',
+})
+
+async function loadWechat() {
+  wechatLoading.value = true
+  try {
+    const data = await wechatApi.get()
+    wechatForm.miniProgramAppId = data.miniProgramAppId || ''
+    wechatForm.miniProgramSecret = data.miniProgramSecret || ''
+    wechatForm.serviceAppId = data.serviceAppId || ''
+    wechatForm.serviceAppSecret = data.serviceAppSecret || ''
+    wechatForm.serviceToken = data.serviceToken || ''
+    wechatForm.templateTaskDone = data.templateTaskDone || ''
+    wechatForm.templateApproval = data.templateApproval || ''
+    wechatForm.templateFailed = data.templateFailed || ''
+  } finally {
+    wechatLoading.value = false
+  }
+}
+
+function isMaskedSecret(v: string | undefined): boolean {
+  if (!v) return false
+  // backend masks secrets like "******" or "ab***cd"
+  return v.includes('*')
+}
+
+async function saveWechat() {
+  wechatSaving.value = true
+  try {
+    const payload: WeChatConfig = {
+      miniProgramAppId: wechatForm.miniProgramAppId?.trim(),
+      serviceAppId: wechatForm.serviceAppId?.trim(),
+      templateTaskDone: wechatForm.templateTaskDone?.trim(),
+      templateApproval: wechatForm.templateApproval?.trim(),
+      templateFailed: wechatForm.templateFailed?.trim(),
+    }
+    // only send secrets when user actually typed a new value (not masked placeholder)
+    if (wechatForm.miniProgramSecret && !isMaskedSecret(wechatForm.miniProgramSecret)) {
+      payload.miniProgramSecret = wechatForm.miniProgramSecret.trim()
+    }
+    if (wechatForm.serviceAppSecret && !isMaskedSecret(wechatForm.serviceAppSecret)) {
+      payload.serviceAppSecret = wechatForm.serviceAppSecret.trim()
+    }
+    if (wechatForm.serviceToken && !isMaskedSecret(wechatForm.serviceToken)) {
+      payload.serviceToken = wechatForm.serviceToken.trim()
+    }
+    await wechatApi.save(payload)
+    ElMessage.success('微信配置已保存')
+    loadWechat()
+  } finally {
+    wechatSaving.value = false
+  }
+}
+
 // password
 const pwdLoading = ref(false)
 const pwdFormRef = ref<FormInstance>()
@@ -228,7 +363,10 @@ async function changePassword() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadWechat()
+})
 </script>
 
 <style scoped>
@@ -237,6 +375,9 @@ onMounted(load)
 .card-title-plain { font-size: 15px; font-weight: 600; color: var(--text-primary); }
 .card-sub { font-size: 12px; color: var(--text-secondary); margin-top: 4px; margin-bottom: 20px; }
 .settings-form { max-width: 760px; }
+.wechat-card { margin-top: 16px; }
+.wechat-form { max-width: 760px; }
+.card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .field-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
 .mock-alert { margin-top: 8px; }
 .pwd-form { margin-top: 8px; }

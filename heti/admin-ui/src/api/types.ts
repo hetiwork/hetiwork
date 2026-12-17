@@ -273,3 +273,14 @@ export interface AuditMeta {
   devices: { deviceId: string; name: string; platform: string }[]
   categories: { value: string; label: string }[]
 }
+
+export interface AppRelease {
+  id?: string
+  platform: 'macos' | 'windows' | 'ubuntu' | 'kylin'
+  version: string
+  downloadUrl: string
+  notes?: string
+  enabled: boolean
+  createdAt?: number
+  updatedAt?: number
+}

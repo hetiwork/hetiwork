@@ -264,16 +264,41 @@ fun Route.mobileRoutes() {
             call.ok("message" to "已更新")
         }
 
+        // 与桌面客户端 sync_integrations 的可见性规则保持一致：
+        // 仅返回已配置密钥的云端模型与本地模型（localhost/127.0.0.1/ollama），
+        // 保证小程序模型列表与客户端可选模型完全同步。
+        // 客户端版本升级：返回每个平台的最新启用版本
+        get("/app-releases") {
+            call.requireUser() ?: return@get
+            val rows = Db.list(
+                "SELECT DISTINCT ON (platform) id,platform,version,download_url,notes,updated_at" +
+                    " FROM app_release WHERE enabled=TRUE ORDER BY platform, updated_at DESC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "platform" to it.getString(2), "version" to it.getString(3),
+                    "downloadUrl" to it.getString(4), "notes" to (it.getString(5) ?: ""),
+                    "updatedAt" to it.getLong(6)
+                )
+            }
+            call.respond(arr(rows))
+        }
+
         get("/models") {
             call.requireUser() ?: return@get
             val rows = Db.list(
-                "SELECT id,provider,name,default_model,base_url FROM model_preset WHERE enabled=TRUE ORDER BY created_at ASC"
+                "SELECT id,provider,name,default_model,base_url,api_key_enc FROM model_preset WHERE enabled=TRUE ORDER BY created_at ASC"
             ) {
-                obj(
+                val apiKey = Crypto.decrypt(it.getString(6)) ?: ""
+                val provider = it.getString(2).orEmpty().lowercase()
+                val baseUrl = it.getString(5).orEmpty().lowercase()
+                val isLocal = baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost") ||
+                    baseUrl.contains("0.0.0.0") || provider == "ollama"
+                if (apiKey.isEmpty() && !isLocal) null else obj(
                     "id" to it.getString(1), "provider" to it.getString(2), "name" to it.getString(3),
-                    "defaultModel" to it.getString(4), "baseUrl" to it.getString(5)
+                    "defaultModel" to it.getString(4), "baseUrl" to it.getString(5),
+                    "hasApiKey" to apiKey.isNotEmpty()
                 )
-            }
+            }.filterNotNull()
             call.respond(arr(rows))
         }
 
@@ -380,14 +405,29 @@ fun Route.mobileRoutes() {
             val uid = call.requireUser() ?: return@post
             val id = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
-            val content = b.str("content")?.trim().orEmpty()
-            if (content.isEmpty()) return@post call.badRequest("消息内容不能为空")
+            var content = b.str("content")?.trim().orEmpty()
+            // 附件：base64 传给客户端写入工作区后随消息发送
+            val attachmentsIn = (b["attachments"] as? JsonArray)?.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val name = o.str("name")?.trim()?.take(200).orEmpty()
+                val mime = o.str("mime")?.trim()?.take(120).orEmpty().ifEmpty { "application/octet-stream" }
+                val data = o.str("data").orEmpty()
+                if (name.isEmpty() || data.isEmpty()) return@mapNotNull null
+                val bytesLen = runCatching { java.util.Base64.getDecoder().decode(data).size }.getOrDefault(0)
+                if (bytesLen <= 0 || bytesLen > 4 * 1024 * 1024) return@mapNotNull null
+                Triple(name, mime, data)
+            }.orEmpty().take(3)
+            if (content.isEmpty() && attachmentsIn.isEmpty()) return@post call.badRequest("消息内容不能为空")
+            if (content.isEmpty()) content = "发送了文件：" + attachmentsIn.joinToString("、") { it.first }
             val task = Db.one("SELECT device_id,status,title FROM task WHERE id=? AND user_id=?", id, uid) {
                 Triple(it.getString(1), it.getString(2), it.getString(3))
             } ?: return@post call.notFound("任务不存在")
-            if (task.second in setOf("Completed", "Cancelled")) return@post call.badRequest("任务已结束，请新建任务")
-            Db.exec("INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)",
-                Db.uuid(), id, "user", content, Db.now())
+            // 任何状态（完成/停止/失败/待审批）都允许继续发送消息，任务可无限续聊
+            val toolsJson = if (attachmentsIn.isEmpty()) null else buildJsonObject {
+                put("attachments", arr(attachmentsIn.map { (name, mime, _) -> obj("name" to name, "mime" to mime) }))
+            }.toString()
+            Db.exec("INSERT INTO message(id,task_id,role,content,tools_json,created_at) VALUES(?,?,?,?,?,?)",
+                Db.uuid(), id, "user", content, toolsJson, Db.now())
             Db.exec("UPDATE task SET updated_at=? WHERE id=?", Db.now(), id)
             AuditLog.record(uid, task.first, id, "instruction", "发送指令", task.third, content, createdAt = Db.now())
             val online = task.first != null && GatewayHub.enqueue(task.first!!, uid, id, buildJsonObject {
@@ -396,10 +436,40 @@ fun Route.mobileRoutes() {
                     put("action", "task.message")
                     put("taskId", id)
                     put("content", content)
+                    if (attachmentsIn.isNotEmpty()) {
+                        put("attachments", arr(attachmentsIn.map { (name, mime, data) ->
+                            obj("name" to name, "mime" to mime, "data" to data)
+                        }))
+                    }
                 })
             })
             if (online) Db.exec("UPDATE task SET status='Running', updated_at=? WHERE id=?", Db.now(), id)
             call.ok("message" to if (online) "已发送" else "设备离线，指令将在上线后送达", "delivered" to online)
+        }
+
+        // 小程序授权卡片：允许 / 拒绝 OpenCode 权限请求
+        post("/tasks/{id}/approval") {
+            val uid = call.requireUser() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val permissionId = b.str("permissionId")?.trim().orEmpty()
+            val allow = b["allow"]?.let { (it as? JsonPrimitive)?.booleanOrNull } ?: false
+            if (permissionId.isEmpty()) return@post call.badRequest("缺少 permissionId")
+            val task = Db.one("SELECT device_id FROM task WHERE id=? AND user_id=?", id, uid) { it.getString(1) }
+                ?: return@post call.notFound("任务不存在")
+            val deviceId = task
+            Db.exec("UPDATE task SET status=?, updated_at=? WHERE id=?", if (allow) "Running" else "WaitingApproval", Db.now(), id)
+            val online = GatewayHub.enqueue(deviceId, uid, id, buildJsonObject {
+                put("type", "command")
+                put("command", buildJsonObject {
+                    put("action", "permission.reply")
+                    put("taskId", id)
+                    put("permissionId", permissionId)
+                    put("allow", allow)
+                })
+            })
+            AuditLog.record(uid, deviceId, id, "approval", if (allow) "允许授权" else "拒绝授权", permissionId, null, createdAt = Db.now())
+            call.ok("message" to if (online) "已发送授权结果" else "客户端离线，指令将在上线后送达", "delivered" to online)
         }
 
         post("/tasks/{id}/rename") {
@@ -511,9 +581,20 @@ fun Route.mobileRoutes() {
             val uid = call.requireUser() ?: return@put
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             val allowed = setOf("taskDone", "approval", "taskFailed", "offline", "ops")
+            // 兼容旧版小程序的字段命名，统一映射到服务端规范键
+            val aliases = mapOf(
+                "taskCompleted" to "taskDone", "needApproval" to "approval",
+                "deviceOffline" to "offline", "marketing" to "ops"
+            )
             val map = buildJsonObject {
-                b.forEach { (k, v) -> if (k in allowed && v is JsonPrimitive) put(k, v.booleanOrNull ?: true) }
+                b.forEach { (k, v) ->
+                    if (v is JsonPrimitive) {
+                        val key = if (k in allowed) k else aliases[k]
+                        if (key != null) put(key, v.booleanOrNull ?: true)
+                    }
+                }
             }
+            if (map.isEmpty()) return@put call.badRequest("未提供有效的通知设置项")
             Db.exec("UPDATE app_user SET notify_json=? WHERE id=?", map.toString(), uid)
             call.ok("message" to "通知设置已保存")
         }
@@ -663,27 +744,87 @@ fun Route.mobileRoutes() {
             val seen = HashSet<String>()
             var count = 0
             Db.tx { c ->
-                c.prepareStatement("DELETE FROM message WHERE task_id=?").use { ps ->
-                    ps.setString(1, taskId); ps.executeUpdate()
-                }
-                c.prepareStatement("INSERT INTO message(id,task_id,role,content,tools_json,created_at) VALUES(?,?,?,?,?,?)").use { ps ->
-                    messages.forEach { el ->
-                        val o = el as? JsonObject ?: return@forEach
-                        val content = o.str("content")?.take(100_000) ?: return@forEach
-                        val role = when (o.str("role")?.lowercase()) {
-                            "user" -> "user"; "system" -> "system"; else -> "assistant"
+                // 合并式同步：按 id 更新或插入，不删除小程序侧刚发送的消息，
+                // 避免客户端完整快照覆盖导致“消息丢失/不同步”
+                val existingByRoleContent = HashMap<String, MutableList<Long>>()
+                // 用户消息去重：小程序直发消息与客户端 opencode 回显内容会略有差异（附件说明/工具记录），
+                // 按“前缀匹配 + 时间接近”合并，避免聊天里出现重复用户气泡
+                data class UserEntry(val id: String, val content: String, val createdAt: Long)
+                val userEntries = mutableListOf<UserEntry>()
+                c.prepareStatement("SELECT id,role,content,created_at FROM message WHERE task_id=?").use { ps ->
+                    ps.setString(1, taskId)
+                    ps.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val role = rs.getString(2)
+                            val content = rs.getString(3) ?: ""
+                            val createdAt = rs.getLong(4)
+                            val key = role + "\u0000" + content
+                            existingByRoleContent.getOrPut(key) { mutableListOf() }.add(createdAt)
+                            if (role == "user") userEntries.add(UserEntry(rs.getString(1), content, createdAt))
                         }
-                        val rawId = o.str("id")?.trim().orEmpty()
-                        val id = if (Regex("^[A-Za-z0-9_.:-]{1,64}$").matches(rawId) && seen.add(rawId)) rawId else Db.uuid()
-                        val tools = o["tools"]?.takeIf { it !is JsonNull }?.toString()
-                        ps.setString(1, id)
-                        ps.setString(2, taskId)
-                        ps.setString(3, role)
-                        ps.setString(4, content)
-                        ps.setString(5, tools)
-                        ps.setLong(6, o.long("createdAt")?.takeIf { it > 0 } ?: Db.now())
-                        ps.executeUpdate()
-                        count++
+                    }
+                }
+                val updateSql = "UPDATE message SET role=?, content=?, tools_json=?, created_at=? WHERE id=? AND task_id=?"
+                val insertSql = "INSERT INTO message(id,task_id,role,content,tools_json,created_at) VALUES(?,?,?,?,?,?)"
+                c.prepareStatement(updateSql).use { upd ->
+                    c.prepareStatement(insertSql).use { ins ->
+                        messages.forEach { el ->
+                            val o = el as? JsonObject ?: return@forEach
+                            val content = o.str("content")?.take(100_000) ?: return@forEach
+                            val role = when (o.str("role")?.lowercase()) {
+                                "user" -> "user"; "system" -> "system"; else -> "assistant"
+                            }
+                            val createdAt = o.long("createdAt")?.takeIf { it > 0 } ?: Db.now()
+                            val tools = o["tools"]?.takeIf { it !is JsonNull }?.toString()
+                            val rawId = o.str("id")?.trim().orEmpty()
+                            val id = if (Regex("^[A-Za-z0-9_.:-]{1,64}$").matches(rawId) && seen.add(rawId)) rawId else Db.uuid()
+                            upd.setString(1, role)
+                            upd.setString(2, content)
+                            upd.setString(3, tools)
+                            upd.setLong(4, createdAt)
+                            upd.setString(5, id)
+                            upd.setString(6, taskId)
+                            if (upd.executeUpdate() > 0) { count++; return@forEach }
+                            // 内容相同且时间接近的消息视为同一条（小程序发的 uuid 消息 vs 客户端 opencode 消息）
+                            val key = role + "\u0000" + content
+                            val exactDup = existingByRoleContent[key]?.any { Math.abs(it - createdAt) <= 15_000L } == true
+                            if (exactDup) return@forEach
+                            if (role == "user") {
+                                val norm = content.trim().take(120)
+                                val matched = userEntries.firstOrNull { e ->
+                                    Math.abs(e.createdAt - createdAt) <= 60_000L &&
+                                        (e.content.trim().startsWith(norm) || norm.startsWith(e.content.trim().take(120)))
+                                }
+                                if (matched != null) {
+                                    // 用更完整的版本（含附件说明）更新原消息，保留原 ID
+                                    if (content.length > matched.content.length) {
+                                        c.prepareStatement("UPDATE message SET content=?, tools_json=COALESCE(?, tools_json), created_at=? WHERE id=? AND task_id=?").use { ps ->
+                                            ps.setString(1, content)
+                                            ps.setString(2, tools)
+                                            ps.setLong(3, createdAt)
+                                            ps.setString(4, matched.id)
+                                            ps.setString(5, taskId)
+                                            ps.executeUpdate()
+                                        }
+                                        val idx = userEntries.indexOf(matched)
+                                        userEntries[idx] = UserEntry(matched.id, content, createdAt)
+                                    }
+                                    return@forEach
+                                }
+                            }
+                            ins.setString(1, id)
+                            ins.setString(2, taskId)
+                            ins.setString(3, role)
+                            ins.setString(4, content)
+                            ins.setString(5, tools)
+                            ins.setLong(6, createdAt)
+                            ins.executeUpdate()
+                            existingByRoleContent.getOrPut(key) { mutableListOf() }.add(createdAt)
+                            if (role == "user") {
+                                userEntries.add(UserEntry(id, content, createdAt))
+                            }
+                            count++
+                        }
                     }
                 }
                 c.prepareStatement("UPDATE task SET updated_at=? WHERE id=?").use { ps ->

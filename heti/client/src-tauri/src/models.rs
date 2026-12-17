@@ -24,6 +24,15 @@ pub struct AuthSession {
     pub issued_at: i64,
 }
 
+/// 本地缓存所属的账号与服务器（账号/服务器变化时清空本地缓存，保证以服务器为准）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountBinding {
+    pub user_id: String,
+    pub phone: String,
+    pub gateway_url: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SmsResult {
@@ -164,6 +173,21 @@ pub struct PermissionRequest {
     pub title: String,
     pub description: Option<String>,
     pub pattern: Option<String>,
+}
+
+/// 授权卡片（随消息流同步到服务器/小程序）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionCard {
+    pub id: String,
+    pub session_id: String,
+    #[serde(rename = "type")]
+    pub permission_type: String,
+    pub title: String,
+    pub detail: String,
+    /// pending | allowed | denied
+    pub status: String,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

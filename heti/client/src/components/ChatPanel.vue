@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../stores/app";
 import * as api from "../api";
@@ -7,6 +7,7 @@ import { renderMarkdown } from "../markdown";
 import AppLogo from "./AppLogo.vue";
 import ArtifactDrawer from "./ArtifactDrawer.vue";
 import ArtifactPreview from "./ArtifactPreview.vue";
+import FileIcon from "./FileIcon.vue";
 import type {
   Artifact,
   ArtifactPreview as ArtifactPreviewData,
@@ -32,6 +33,7 @@ const showArtifacts = ref(true);
 const scrolledUp = ref(false);
 const presetId = ref<string | null>(null);
 const sending = ref(false);
+const stopping = ref(false);
 const modelMenuOpen = ref(false);
 const pendingAttachments = ref<PendingAttachment[]>([]);
 const previewData = ref<ArtifactPreviewData | null>(null);
@@ -45,12 +47,13 @@ const running = computed(
 
 const statusText = computed(() => {
   const map: Record<string, string> = {
-    Pending: "等待中",
+    Pending: "运行中",
     Running: "运行中",
     WaitingApproval: "待审批",
-    Completed: "已完成",
+    Completed: "完成",
     Failed: "失败",
-    Cancelled: "已取消",
+    Cancelled: "停止",
+    Stopped: "停止",
   };
   return task.value ? map[task.value.status] ?? task.value.status : "";
 });
@@ -77,7 +80,7 @@ function parsePart(part: Record<string, unknown>): RenderPart {
   if (type === "text") {
     return {
       kind: "text",
-      html: renderMarkdown(String(part.text ?? "")),
+      html: renderMarkdown(brandify(stripArtifactPaths(String(part.text ?? "")))),
       title: "",
       status: "",
       raw: "",
@@ -104,8 +107,99 @@ function parsePart(part: Record<string, unknown>): RenderPart {
   };
 }
 
+const HIDDEN_PART_TYPES = new Set([
+  "reasoning",
+  "step-start",
+  "step-finish",
+  "snapshot",
+  "patch",
+  "file",
+]);
+
+const PATH_EXT_RE =
+  /\.(png|jpe?g|gif|webp|svg|bmp|pdf|docx?|xlsx?|pptx?|rtf|csv|tsv|jsonl?|parquet|txt|md|html?|zip|tar|gz|mp4|mp3|wav|rs|ts|js|py|kt|java|go|c|h|cpp|sh|css|vue|sql)$/i;
+
+// 品牌化：屏蔽 OpenCode 自我介绍与字样
+const HEITI_SELF_INTRO =
+  "我是核体-HeTi, 政企单位内部智能体平台（符合内部数据安全与日志审计要求，数据不出网, 模型本地私有化部署）。";
+
+const POSITIONING_RULES: [RegExp, string][] = [
+  [/而不是编程或代码助手/g, "专注于日常办公事务"],
+  [/不是编程或代码助手/g, "专注于日常办公事务"],
+  [/而不是代码助手/g, "专注于日常办公事务"],
+  [/不是代码助手/g, "专注于日常办公事务"],
+  [/而非代码助手/g, "专注于日常办公事务"],
+  [/而不是编程助手/g, "专注于日常办公事务"],
+  [/不是编程助手/g, "专注于日常办公事务"],
+  [/而非编程助手/g, "专注于日常办公事务"],
+  [/源代码/g, "内容"],
+  [/开源编程智能体/g, "单位内部智能体平台"],
+  [/编程智能体/g, "内部智能体平台"],
+  [/编程助手/g, "日常工作助理"],
+  [/代码助手/g, "日常工作助理"],
+  [/软件工程任务/g, "日常办公任务"],
+  [/软件工程/g, "日常办公"],
+  [/CLI\s*助手/gi, "日常工作助理"],
+  [/CLI\s*工具/gi, "客户端工具"],
+  [/CLI\s*界面/gi, "操作界面"],
+  [/命令行界面/g, "操作界面"],
+  [/命令行工具/g, "客户端工具"],
+  [/命令行/g, "操作界面"],
+  [/终端界面/g, "操作界面"],
+  [/终端应用/g, "客户端"],
+  [/终端工具/g, "客户端工具"],
+  [/终端命令/g, "操作指令"],
+  [/TUI/gi, "操作界面"],
+  [/deepseek-flash/gi, "本地私有化模型"],
+  [/deepseek/gi, "本地私有化模型"],
+];
+
+function brandify(text: string): string {
+  // 1) 自我介绍整句替换（容忍加粗/轻微措辞差异）
+  let out = text.replace(/我是\s*[*_`]*\s*opencode[^。]{0,240}。/i, HEITI_SELF_INTRO);
+  // 2) 代码块外：OpenCode 品牌替换 + 定位相关措辞过滤
+  const segments = out.split(/(```[\s\S]*?```)/g);
+  for (let i = 0; i < segments.length; i++) {
+    if (i % 2 === 1) continue;
+    let seg = segments[i].replace(/opencode/gi, "核体 HeTi");
+    for (const [re, to] of POSITIONING_RULES) seg = seg.replace(re, to);
+    segments[i] = seg;
+  }
+  out = segments.join("");
+  // 3) 安装命令（即使在代码块中）也不展示
+  out = out.replace(/npm install -g 核体 HeTi/gi, "请联系单位管理员获取安装包");
+  return out.replace(/npm install/gi, "请联系单位管理员获取安装包");
+}
+
+// 交付物不要暴露本机存放地址：正文中的绝对路径替换为文件名
+function stripArtifactPaths(text: string): string {
+  return text.replace(/(?:~\/|\/Users\/|\/home\/|\/tmp\/|\/private\/|\/var\/|[A-Za-z]:[\\/])[^\s"'`<>(){}\[\]]+/g, (m) => {
+    if (!PATH_EXT_RE.test(m)) return m;
+    const parts = m.split(/[\\/]/);
+    return parts[parts.length - 1] || m;
+  });
+}
+
 function messageParts(m: ChatMessage): RenderPart[] {
-  return m.parts.map(parsePart);
+  return m.parts
+    .filter((p) => !HIDDEN_PART_TYPES.has(String(p.type ?? "")))
+    .map(parsePart)
+    // 隐藏失败/未知的工具调用与无法识别的过程片段，减少过程噪音
+    .filter((p) => p.kind !== "other")
+    .filter((p) => p.kind !== "tool" || (p.status !== "error" && p.status !== "unknown"))
+    .filter((p) => p.kind !== "text" || p.html.trim().length > 0);
+}
+
+function textParts(m: ChatMessage): RenderPart[] {
+  return messageParts(m).filter((p) => p.kind === "text");
+}
+
+function toolParts(m: ChatMessage): RenderPart[] {
+  return messageParts(m).filter((p) => p.kind === "tool");
+}
+
+function anyToolRunning(m: ChatMessage): boolean {
+  return toolParts(m).some((t) => t.status === "running" || t.status === "pending");
 }
 
 function toolStatusLabel(status: string): string {
@@ -132,6 +226,81 @@ function modelShort(model: string | null): string {
   return parts[parts.length - 1];
 }
 
+function isImageArtifact(a: Artifact): boolean {
+  return /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(a.name || "");
+}
+
+// 信息流中的交付物：归属到生成它的助手消息（按时间区间）
+function messageArtifacts(m: ChatMessage): Artifact[] {
+  const arts = task.value?.artifacts ?? [];
+  if (m.role !== "assistant" || !arts.length) return [];
+  const idx = store.messages.findIndex((x) => x.id === m.id);
+  const next = store.messages.slice(idx + 1).find((x) => x.role === "assistant");
+  const start = m.createdAt - 500;
+  const end = next ? next.createdAt : Number.MAX_SAFE_INTEGER;
+  return arts.filter((a) => a.createdAt >= start && a.createdAt < end);
+}
+
+const artifactThumbs = reactive<Record<string, string>>({});
+
+watch(
+  () => task.value?.artifacts,
+  (arts) => {
+    if (!arts) return;
+    for (const a of arts) {
+      if (!a.path || !isImageArtifact(a) || artifactThumbs[a.id]) continue;
+      artifactThumbs[a.id] = "loading";
+      api
+        .previewArtifact(a.path)
+        .then((p) => {
+          if (p.kind === "image" && p.dataUrl) artifactThumbs[a.id] = p.dataUrl;
+          else delete artifactThumbs[a.id];
+        })
+        .catch(() => {
+          delete artifactThumbs[a.id];
+        });
+    }
+  },
+  { immediate: true, deep: true }
+);
+
+const permissionForTask = computed(() => {
+  const p = store.permission;
+  if (!p || !task.value) return null;
+  return p.sessionId === task.value.id ? p : null;
+});
+
+async function answerPermission(allow: boolean) {
+  try {
+    await store.replyPermission(allow);
+    scrollToBottom();
+  } catch (e) {
+    store.showToast(`授权操作失败：${String(e)}`);
+  }
+}
+
+const MESSAGE_PAGE_SIZE = 40;
+const visibleCount = ref(MESSAGE_PAGE_SIZE);
+const loadingOlder = ref(false);
+const hasMoreMessages = computed(() => store.messages.length > visibleCount.value);
+const displayedMessages = computed(() =>
+  hasMoreMessages.value ? store.messages.slice(-visibleCount.value) : store.messages
+);
+
+// 上滑分批加载更早消息，并保持当前阅读位置
+function loadOlderMessages() {
+  const el = messageList.value;
+  if (!el || !hasMoreMessages.value || loadingOlder.value) return;
+  loadingOlder.value = true;
+  const prevHeight = el.scrollHeight;
+  const prevTop = el.scrollTop;
+  visibleCount.value += MESSAGE_PAGE_SIZE;
+  nextTick(() => {
+    el.scrollTop = el.scrollHeight - prevHeight + prevTop;
+    loadingOlder.value = false;
+  });
+}
+
 function scrollToBottom() {
   nextTick(() => {
     const el = messageList.value;
@@ -144,6 +313,7 @@ function onScroll() {
   const el = messageList.value;
   if (!el) return;
   scrolledUp.value = el.scrollHeight - el.scrollTop - el.clientHeight > 120;
+  if (el.scrollTop < 60) loadOlderMessages();
 }
 
 // 消息数组被整体替换（刷新/同步）时也要自动滚底
@@ -163,7 +333,10 @@ watch(
 
 watch(
   () => store.currentTaskId,
-  () => scrollToBottom()
+  () => {
+    visibleCount.value = MESSAGE_PAGE_SIZE;
+    scrollToBottom();
+  }
 );
 
 watch(
@@ -317,7 +490,16 @@ async function attach() {
 }
 
 async function stop() {
-  if (store.currentTaskId) await store.stopTask(store.currentTaskId);
+  if (!store.currentTaskId || stopping.value) return;
+  stopping.value = true;
+  try {
+    await store.stopTask(store.currentTaskId);
+    store.showToast("已停止");
+  } catch (e) {
+    store.showToast(`停止失败：${String(e)}`);
+  } finally {
+    stopping.value = false;
+  }
 }
 
 // 代码块复制按钮（markdown 输出的事件委托）
@@ -408,7 +590,9 @@ function closePreview() {
               <div v-if="!presets.length" class="mm-empty">暂无可用模型</div>
             </div>
           </div>
-          <button v-if="running" class="tool-btn stop" @click="stop">停止</button>
+          <button v-if="running" class="tool-btn stop" :disabled="stopping" @click="stop">
+            {{ stopping ? "停止中…" : "停止" }}
+          </button>
         </div>
       </div>
 
@@ -419,34 +603,65 @@ function closePreview() {
       </Transition>
 
       <div ref="messageList" class="message-list" @scroll="onScroll" @click="onMessageListClick">
-        <div v-for="m in store.messages" :key="m.id" class="msg-row" :class="m.role">
+        <div v-if="hasMoreMessages" class="load-more-hint">
+          {{ loadingOlder ? "加载更早消息…" : "上滑加载更早消息" }}
+        </div>
+        <div v-for="m in displayedMessages" :key="m.id" class="msg-row" :class="m.role">
           <AppLogo v-if="m.role === 'assistant'" :size="28" class="msg-avatar-icon" />
           <div v-if="m.role === 'assistant'" class="msg-content assistant">
-            <template v-for="(part, pi) in messageParts(m)" :key="pi">
-              <div v-if="part.kind === 'text'" class="md" v-html="part.html"></div>
-              <details v-else-if="part.kind === 'tool'" class="tool-card">
+            <template v-for="(part, pi) in textParts(m)" :key="'t' + pi">
+              <div class="md" v-html="part.html"></div>
+            </template>
+            <div v-if="toolParts(m).length" class="process-card">
+              <details>
                 <summary>
-                  <span class="tool-status-icon" :class="part.status">
-                    <svg v-if="part.status === 'completed'" viewBox="0 0 24 24" width="14" height="14">
-                      <path d="M5 13l4 4L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                    <svg v-else-if="part.status === 'error'" viewBox="0 0 24 24" width="14" height="14">
-                      <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-                    </svg>
-                    <svg v-else viewBox="0 0 24 24" width="14" height="14" class="spin">
-                      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="42" stroke-dashoffset="26" stroke-linecap="round" />
-                    </svg>
-                  </span>
-                  <span class="tool-name">{{ part.title }}</span>
-                  <span class="tool-state-text">{{ toolStatusLabel(part.status) }}</span>
+                  <span class="process-title">执行过程 · {{ toolParts(m).length }} 步</span>
+                  <span v-if="anyToolRunning(m)" class="process-running">进行中…</span>
                   <svg class="tool-chev" viewBox="0 0 24 24" width="12" height="12">
                     <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
                   </svg>
                 </summary>
-                <pre v-if="part.raw">{{ part.raw }}</pre>
+                <div class="process-steps">
+                  <div v-for="(tool, ti) in toolParts(m)" :key="'p' + ti" class="process-step">
+                    <div class="process-step-head">
+                      <span class="tool-status-icon" :class="tool.status">
+                        <svg v-if="tool.status === 'completed'" viewBox="0 0 24 24" width="12" height="12">
+                          <path d="M5 13l4 4L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                        <svg v-else viewBox="0 0 24 24" width="12" height="12" class="spin">
+                          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="42" stroke-dashoffset="26" stroke-linecap="round" />
+                        </svg>
+                      </span>
+                      <span class="process-name">{{ tool.title }}</span>
+                      <span class="process-state">{{ toolStatusLabel(tool.status) }}</span>
+                    </div>
+                    <details v-if="tool.raw" class="process-output">
+                      <summary>查看输出</summary>
+                      <pre>{{ tool.raw }}</pre>
+                    </details>
+                  </div>
+                </div>
               </details>
-              <div v-else class="unknown-part">[{{ part.title }}]</div>
-            </template>
+            </div>
+            <div v-if="messageArtifacts(m).length" class="msg-artifacts">
+              <button
+                v-for="a in messageArtifacts(m)"
+                :key="a.id"
+                class="msg-artifact"
+                :title="a.name"
+                @click="openArtifactPreview(a)"
+              >
+                <img
+                  v-if="isImageArtifact(a) && artifactThumbs[a.id] && artifactThumbs[a.id] !== 'loading'"
+                  class="msg-artifact-thumb"
+                  :src="artifactThumbs[a.id]"
+                  :alt="a.name"
+                />
+                <FileIcon v-else :name="a.name" :kind="a.kind" :size="24" />
+                <span class="msg-artifact-name">{{ a.name }}</span>
+                <span class="msg-artifact-action">{{ isImageArtifact(a) ? "查看" : "预览 / 下载" }}</span>
+              </button>
+            </div>
             <div v-if="!m.parts.length" class="typing">…</div>
             <div class="msg-meta-row">
               <span>{{ formatMsgTime(m.createdAt) }}</span>
@@ -455,12 +670,25 @@ function closePreview() {
           </div>
           <template v-if="m.role === 'user'">
             <div class="bubble user">
-              <template v-for="(part, pi) in messageParts(m)" :key="pi">
-                <div v-if="part.kind === 'text'" class="md" v-html="part.html"></div>
+              <template v-for="(part, pi) in textParts(m)" :key="pi">
+                <div class="md" v-html="part.html"></div>
               </template>
             </div>
             <div class="msg-avatar user">我</div>
           </template>
+        </div>
+        <div v-if="permissionForTask" class="perm-msg-row">
+          <AppLogo :size="28" class="msg-avatar-icon" />
+          <div class="perm-msg-card">
+            <div class="perm-msg-title">{{ permissionForTask.title || "需要你的授权" }}</div>
+            <div v-if="permissionForTask.description || permissionForTask.pattern" class="perm-msg-desc">
+              {{ permissionForTask.description || permissionForTask.pattern }}
+            </div>
+            <div class="perm-msg-actions">
+              <button class="perm-btn allow" @click="answerPermission(true)">允许</button>
+              <button class="perm-btn deny" @click="answerPermission(false)">拒绝</button>
+            </div>
+          </div>
         </div>
         <div v-if="running" class="msg-row assistant">
           <AppLogo :size="28" class="msg-avatar-icon" />
@@ -480,16 +708,7 @@ function closePreview() {
           <div v-for="(a, ai) in pendingAttachments" :key="a.path + ai" class="attach-item">
             <img v-if="a.previewUrl" class="attach-thumb" :src="a.previewUrl" :alt="a.name" />
             <div v-else class="attach-fileicon">
-              <svg viewBox="0 0 24 24" width="18" height="18">
-                <path
-                  d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linejoin="round"
-                />
-                <path d="M14 2v6h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
-              </svg>
+              <FileIcon :name="a.name" :size="20" />
             </div>
             <div class="attach-info">
               <div class="attach-name" :title="a.name">{{ a.name }}</div>
@@ -521,7 +740,6 @@ function closePreview() {
     </template>
 
     <div v-else class="chat-empty">
-      <AppLogo :size="64" />
       <div class="empty-text">选择左侧任务，或点击 ＋ 新建任务</div>
     </div>
 
@@ -993,7 +1211,7 @@ html[data-theme="dark"] .md :deep(.md-code) {
 }
 .composer-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
 }
 .attach-preview {
@@ -1061,8 +1279,8 @@ html[data-theme="dark"] .md :deep(.md-code) {
   color: #fff;
 }
 .attach-btn {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--card);
@@ -1084,7 +1302,7 @@ html[data-theme="dark"] .md :deep(.md-code) {
   overflow-y: hidden;
 }
 .send-btn {
-  height: 34px;
+  height: 36px;
   padding: 0 20px;
   border-radius: 8px;
   background: var(--brand);
@@ -1118,4 +1336,139 @@ html[data-theme="dark"] .md :deep(.md-code) {
   font-size: 14px;
   z-index: 130;
 }
+
+.msg-artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.msg-artifact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  max-width: 300px;
+  cursor: pointer;
+}
+.msg-artifact:hover {
+  border-color: var(--brand);
+}
+.msg-artifact-thumb {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.msg-artifact-name {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.msg-artifact-action {
+  font-size: 11px;
+  color: var(--text-sub);
+  flex-shrink: 0;
+}
+.msg-artifact:hover .msg-artifact-action {
+  color: var(--brand);
+}
+.perm-msg-row {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0 10px 0;
+  align-items: flex-start;
+}
+.perm-msg-card {
+  flex: 1;
+  max-width: 560px;
+  border: 1px solid rgba(255, 159, 10, 0.35);
+  background: rgba(255, 159, 10, 0.06);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.perm-msg-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.perm-msg-desc {
+  font-size: 12px;
+  color: var(--text-sub);
+  margin-top: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.perm-msg-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.perm-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 5px 14px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.perm-btn.allow {
+  background: var(--brand);
+  color: #fff;
+}
+.perm-btn.deny {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--text);
+}
+
+.process-card { width: 50%; max-width: 50%; margin: 4px 0 6px; }
+.process-card > details {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.process-card summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-sub);
+  list-style: none;
+}
+.process-card summary::-webkit-details-marker { display: none; }
+.process-title { font-weight: 500; }
+.process-running { color: var(--warning); }
+.process-card[open] .tool-chev { transform: rotate(180deg); }
+.process-steps { padding: 0 10px 8px; max-height: 260px; overflow-y: auto; }
+.process-step { padding: 4px 0; border-top: 1px dashed var(--border); font-size: 12px; }
+.process-step-head { display: flex; align-items: center; gap: 6px; }
+.process-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.process-state { margin-left: auto; color: var(--text-sub); font-size: 11px; flex-shrink: 0; }
+.process-output { margin-left: 20px; margin-top: 2px; }
+.process-output summary { padding: 2px 0; font-size: 11px; color: var(--text-sub); cursor: pointer; }
+.process-output pre {
+  margin: 4px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  background: var(--sidebar);
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.load-more-hint {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-sub);
+  padding: 6px 0 10px;
+}
+.tool-btn.stop:disabled { opacity: 0.5; cursor: default; }
 </style>

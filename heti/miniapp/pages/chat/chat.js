@@ -10,6 +10,57 @@ function normalizeList(res) {
   return res.items || res.list || res.records || res.messages || res.data || [];
 }
 
+var HEITI_SELF_INTRO = '我是核体-HeTi, 政企单位内部智能体平台（符合内部数据安全与日志审计要求，数据不出网, 模型本地私有化部署）。';
+
+var POSITIONING_RULES = [
+  [/而不是编程或代码助手/g, '专注于日常办公事务'],
+  [/不是编程或代码助手/g, '专注于日常办公事务'],
+  [/而不是代码助手/g, '专注于日常办公事务'],
+  [/不是代码助手/g, '专注于日常办公事务'],
+  [/而非代码助手/g, '专注于日常办公事务'],
+  [/而不是编程助手/g, '专注于日常办公事务'],
+  [/不是编程助手/g, '专注于日常办公事务'],
+  [/而非编程助手/g, '专注于日常办公事务'],
+  [/源代码/g, '内容'],
+  [/开源编程智能体/g, '单位内部智能体平台'],
+  [/编程智能体/g, '内部智能体平台'],
+  [/编程助手/g, '日常工作助理'],
+  [/代码助手/g, '日常工作助理'],
+  [/软件工程任务/g, '日常办公任务'],
+  [/软件工程/g, '日常办公'],
+  [/CLI\s*助手/gi, '日常工作助理'],
+  [/CLI\s*工具/gi, '客户端工具'],
+  [/CLI\s*界面/gi, '操作界面'],
+  [/命令行界面/g, '操作界面'],
+  [/命令行工具/g, '客户端工具'],
+  [/命令行/g, '操作界面'],
+  [/终端界面/g, '操作界面'],
+  [/终端应用/g, '客户端'],
+  [/终端工具/g, '客户端工具'],
+  [/终端命令/g, '操作指令'],
+  [/TUI/gi, '操作界面'],
+  [/deepseek-flash/gi, '本地私有化模型'],
+  [/deepseek/gi, '本地私有化模型']
+];
+
+function brandify(text) {
+  if (!text) return text;
+  var out = String(text).replace(/我是\s*[*_`]*\s*opencode[^。]{0,240}。/i, HEITI_SELF_INTRO);
+  // 代码块外：品牌替换 + 定位相关措辞过滤
+  var segments = out.split(/(```[\s\S]*?```)/g);
+  for (var i = 0; i < segments.length; i++) {
+    if (i % 2 === 1) continue;
+    var seg = segments[i].replace(/opencode/gi, '核体 HeTi');
+    for (var j = 0; j < POSITIONING_RULES.length; j++) {
+      seg = seg.replace(POSITIONING_RULES[j][0], POSITIONING_RULES[j][1]);
+    }
+    segments[i] = seg;
+  }
+  out = segments.join('');
+  out = out.replace(/npm install -g 核体 HeTi/gi, '请联系单位管理员获取安装包');
+  return out.replace(/npm install/gi, '请联系单位管理员获取安装包');
+}
+
 function parseInline(text) {
   // very small inline parser: **bold** and `code`
   const result = [];
@@ -99,7 +150,8 @@ Page({
     loading: false,
     sending: false,
     scrollIntoView: '',
-    polling: false
+    polling: false,
+    pendingAttach: null
   },
 
   onLoad(options) {
@@ -185,11 +237,14 @@ Page({
         if (ts) lastTs = ts;
       });
 
+      const statusRaw = task.status || 'Pending';
+      const statusKey = String(statusRaw).toLowerCase();
       const mappedTask = {
         id: task.id || this.data.taskId,
         title: task.title || task.name || '',
         prompt: task.prompt || '',
-        status: task.status || 'pending',
+        status: statusRaw,
+        canStop: statusKey === 'running' || statusKey === 'pending' || statusKey === 'waitingapproval' || statusKey === 'waiting',
         deviceName: task.deviceName || task.device_name || (task.device && (task.device.name || task.device.deviceName)) || '',
         model: task.model || task.modelName || '',
         createdAt: task.createdAt || task.created_at || ''
@@ -232,10 +287,13 @@ Page({
     let role = 'assistant';
     if (roleRaw === 'user' || roleRaw === 'human' || roleRaw === 'me') role = 'user';
     if (roleRaw === 'assistant' || roleRaw === 'agent' || roleRaw === 'bot' || roleRaw === 'system') role = 'assistant';
-    // detect permission/approval
-    const msgType = (m.msgType || m.messageType || m.kind || '').toLowerCase();
+    // detect permission/approval（服务端 tools_json 同步的授权卡片）
+    const tools = (m.tools && typeof m.tools === 'object') ? m.tools : {};
+    const msgType = (m.msgType || m.messageType || m.kind || tools.type || '').toLowerCase();
     const isPermission = msgType === 'permission' || msgType === 'approval' || msgType === 'confirm' || m.needConfirm === true;
-    const content = m.content || m.text || m.message || '';
+    const permissionStatus = String(tools.status || '').toLowerCase();
+    const rawContent = (isPermission && tools.title) ? tools.title : (m.content || m.text || m.message || '');
+    const content = role === 'user' ? rawContent : brandify(rawContent);
     const id = m.id || m.messageId || ('msg-' + idx);
     const createdAt = m.createdAt || m.created_at || m.time || '';
 
@@ -243,6 +301,7 @@ Page({
     const inlineArtifacts = normalizeList(m.artifacts || m.files || m.attachments);
     inlineArtifacts.forEach((a, i) => artifacts.push(this.normalizeArtifact(a, i + 100)));
 
+    const permissionResolved = isPermission && permissionStatus && permissionStatus !== 'pending';
     return {
       id: id,
       role: role,
@@ -253,9 +312,10 @@ Page({
       createdAt: createdAt,
       displayTime: formatTime(createdAt),
       senderName: m.senderName || m.agentName || (role === 'user' ? '我' : 'HeTi 智能体'),
-      permissionDetail: m.permissionDetail || m.detail || m.action || '',
-      resolved: !!(m.resolved || m.decision || m.actionResult),
-      resolvedAction: m.decision || m.actionResult || '',
+      permissionId: tools.permissionId || m.permissionId || '',
+      permissionDetail: tools.detail || m.permissionDetail || m.detail || m.action || '',
+      resolved: !!(permissionResolved || m.resolved || m.decision || m.actionResult),
+      resolvedAction: permissionResolved ? (permissionStatus === 'denied' ? 'deny' : 'allow') : (m.decision || m.actionResult || ''),
       raw: m
     };
   },
@@ -273,13 +333,15 @@ Page({
 
   onSend() {
     const content = (this.data.inputValue || '').trim();
-    if (!content || this.data.sending) return;
-    this.doSend(content);
+    const attach = this.data.pendingAttach;
+    if ((!content && !attach) || this.data.sending) return;
+    this.doSend(content, attach);
   },
 
-  doSend(content) {
+  doSend(content, attach) {
     if (!this.data.taskId) return;
     this.setData({ sending: true });
+    const display = content || ('📎 ' + (attach ? attach.name : '附件'));
     // optimistic append
     const tempId = 'tmp-' + Date.now();
     const now = new Date().toISOString();
@@ -287,8 +349,8 @@ Page({
       id: tempId,
       role: 'user',
       kind: 'message',
-      content: content,
-      blocks: [{ type: 'p', text: content, inlines: parseInline(content), idx: 0 }],
+      content: display,
+      blocks: [{ type: 'p', text: display, inlines: parseInline(display), idx: 0 }],
       artifacts: [],
       createdAt: now,
       displayTime: formatTime(now),
@@ -298,11 +360,13 @@ Page({
     };
     this.setData({
       messages: this.data.messages.concat([tempMsg]),
-      inputValue: ''
+      inputValue: '',
+      pendingAttach: null
     });
     this.scrollToBottom();
 
-    api.sendTaskMessage(this.data.taskId, content).then(() => {
+    const attachments = attach ? [{ name: attach.name, mime: attach.mime, data: attach.data }] : null;
+    api.sendTaskMessage(this.data.taskId, content, attachments).then(() => {
       this.setData({ sending: false });
       // refresh to get server-side message
       this.loadTask(true);
@@ -315,6 +379,54 @@ Page({
       });
       this.setData({ messages: msgs });
     });
+  },
+
+  // 上传附件（图片/文档），随下一条消息发送
+  onUpload() {
+    if (!this.data.taskId) return;
+    wx.chooseMessageFile({
+      count: 1,
+      type: 'all',
+      success: (res) => {
+        const file = (res.tempFiles && res.tempFiles[0]) || null;
+        if (!file) return;
+        const max = 4 * 1024 * 1024;
+        if (file.size > max) {
+          wx.showToast({ title: '附件不能超过 4MB', icon: 'none' });
+          return;
+        }
+        const name = file.name || 'attachment';
+        const ext = (name.split('.').pop() || '').toLowerCase();
+        const mimeMap = {
+          png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+          pdf: 'application/pdf', doc: 'application/msword',
+          docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          xls: 'application/vnd.ms-excel',
+          xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          ppt: 'application/vnd.ms-powerpoint',
+          pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json',
+          zip: 'application/zip'
+        };
+        const mime = mimeMap[ext] || 'application/octet-stream';
+        try {
+          wx.getFileSystemManager().readFile({
+            filePath: file.path,
+            encoding: 'base64',
+            success: (r) => {
+              this.setData({ pendingAttach: { name: name, mime: mime, size: file.size, data: r.data } });
+            },
+            fail: () => wx.showToast({ title: '读取文件失败', icon: 'none' })
+          });
+        } catch (e) {
+          wx.showToast({ title: '读取文件失败', icon: 'none' });
+        }
+      }
+    });
+  },
+
+  removeAttach() {
+    this.setData({ pendingAttach: null });
   },
 
   onQuickCmd(e) {
@@ -417,9 +529,12 @@ Page({
     const id = e.currentTarget.dataset.id;
     const action = e.currentTarget.dataset.action;
     if (!id || !action) return;
-    // Local resolution + send message to agent as confirmation.
-    // The gateway API does not define a dedicated permission endpoint; we send a structured message.
-    const text = action === 'allow' ? '允许执行该操作' : '拒绝执行该操作';
+    const msg = this.data.messages.find(m => m.id === id) || {};
+    const permissionId = msg.permissionId || '';
+    if (!permissionId) {
+      wx.showToast({ title: '授权信息缺失', icon: 'none' });
+      return;
+    }
     const msgs = this.data.messages.map(m => {
       if (m.id === id) {
         return Object.assign({}, m, { resolved: true, resolvedAction: action });
@@ -428,13 +543,12 @@ Page({
     });
     this.setData({ messages: msgs });
 
-    // also notify backend/agent by message
-    if (this.data.taskId) {
-      api.sendTaskMessage(this.data.taskId, '[' + (action === 'allow' ? '允许' : '拒绝') + '] ' + text).then(() => {
-        this.loadTask(true);
-      }).catch(() => {
-        // keep local state; server may not support
-      });
-    }
+    api.approveTask(this.data.taskId, permissionId, action === 'allow').then(() => {
+      wx.showToast({ title: action === 'allow' ? '已允许' : '已拒绝', icon: 'success' });
+      this.loadTask(true);
+    }).catch(() => {
+      // 失败时回滚卡片状态，等待下一次轮询刷新
+      this.loadTask(true);
+    });
   }
 });

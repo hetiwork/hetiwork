@@ -9,12 +9,6 @@
       <text class="sub-dot">·</text>
       <text>{{task.model || '默认模型'}}</text>
     </view>
-    <view class="task-actions">
-      <view class="task-action-btn" bindtap="onRefresh">刷新</view>
-      <view class="task-action-btn warn" bindtap="onStopTask" wx:if="{{task.status === 'running' || task.status === 'waiting' || task.status === 'pending'}}">停止</view>
-      <view class="task-action-btn" bindtap="onRenameTask">重命名</view>
-      <view class="task-action-btn" bindtap="onViewArtifacts">查看交付物</view>
-    </view>
   </view>
 
   <scroll-view class="message-list" scroll-y="true" scroll-into-view="{{scrollIntoView}}" scroll-with-animation="true">
@@ -24,7 +18,7 @@
 
     <view wx:if="{{!loading && messages.length === 0}}" class="empty-chat">
       <view class="empty-chat-title">暂无消息</view>
-      <view class="empty-chat-desc">你可以发送一条消息，或使用下方快捷指令。</view>
+      <view class="empty-chat-desc">你可以发送一条消息，或使用左下角上传文件。</view>
     </view>
 
     <block wx:for="{{messages}}" wx:key="id">
@@ -87,12 +81,12 @@
   </scroll-view>
 
   <view class="bottom-panel safe-bottom">
-    <view class="quick-cmds">
-      <view class="quick-cmd" data-cmd="继续" bindtap="onQuickCmd">继续</view>
-      <view class="quick-cmd" data-cmd="停止" bindtap="onQuickCmd">停止</view>
-      <view class="quick-cmd" data-cmd="查看状态" bindtap="onQuickCmd">查看状态</view>
+    <view wx:if="{{pendingAttach}}" class="pending-attach">
+      <text class="pending-attach-name">📎 {{pendingAttach.name}}</text>
+      <text class="pending-attach-remove" bindtap="removeAttach">×</text>
     </view>
     <view class="input-bar">
+      <view class="attach-btn" bindtap="onUpload" title="上传附件">＋</view>
       <textarea
         class="msg-input"
         placeholder="输入消息..."
@@ -105,7 +99,7 @@
         bindconfirm="onSend"
         show-confirm-bar="{{false}}"
       ></textarea>
-      <view class="send-btn {{inputValue ? '' : 'disabled'}}" bindtap="onSend">发送</view>
+      <view class="send-btn {{inputValue || pendingAttach ? '' : 'disabled'}}" bindtap="onSend">发送</view>
     </view>
   </view>
 </view>
