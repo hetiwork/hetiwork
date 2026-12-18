@@ -1,6 +1,6 @@
 // MCP JSON-RPC 2.0 服务端（axum，POST /mcp，X-Heti-Token / Bearer 鉴权）
 // 镜像旧 Kotlin CapabilityServer：initialize / ping / tools/list / tools/call
-use super::{api_tools, db_tools, docs, image};
+use super::{api_tools, db_tools, docs, image, knowledge};
 use crate::models::Settings;
 use crate::{secrets, settings as st};
 use axum::extract::State;
@@ -159,6 +159,7 @@ fn tool(name: &str, desc: &str, props: Value, required: &[&str]) -> Value {
 fn tools_json() -> Value {
     json!([
         tool("heti_db_list_connections", "列出已配置的数据库连接（名称、类型、主机、只读标记），不返回密码。", json!({}), &[]),
+        tool("heti_db_catalog", "列出数据库连接的用途说明与表/视图/字段语义、主外键关系（优先使用，再按需 inspect/query）。", json!({}), &[]),
         tool("heti_db_inspect_schema", "查看数据库表结构：表、列、主键。", json!({
             "connectionId": { "type": "string" }, "tablePattern": { "type": "string" }
         }), &["connectionId"]),
@@ -169,6 +170,7 @@ fn tools_json() -> Value {
             "connectionId": { "type": "string" }, "sql": { "type": "string" }, "confirm": { "type": "boolean" }
         }), &["connectionId", "sql"]),
         tool("heti_api_list", "列出已配置的外部业务系统 API 连接器与端点。", json!({}), &[]),
+        tool("heti_api_catalog", "列出外部接口的语义目录：接口含义、入参 schema、返回结构与错误说明（调用前优先查询）。", json!({}), &[]),
         tool("heti_api_call", "调用外部业务系统 API 端点，参数按端点语义参数传递。", json!({
             "connectorId": { "type": "string" }, "connectorName": { "type": "string" },
             "endpointName": { "type": "string" }, "arguments": { "type": "object" }
@@ -183,6 +185,13 @@ fn tools_json() -> Value {
             "title": { "type": "string" }, "format": { "type": "string" },
             "lines": { "type": "array", "items": { "type": "string" } }
         }), &["title", "format", "lines"]),
+        tool("heti_knowledge_catalog", "获取内部知识库目录：分类、文档标题、摘要与版本（用户问及制度/手册/模板/策略时优先使用）。", json!({}), &[]),
+        tool("heti_knowledge_search", "在已发布的内部知识库中检索相关章节，返回文档、版本、章节路径与片段；可按一个或多个标签（逗号分隔）过滤。", json!({
+            "query": { "type": "string" }, "limit": { "type": "integer" }, "tags": { "type": "string" }
+        }), &["query"]),
+        tool("heti_knowledge_read", "按章节 ID 读取知识库章节正文（只读，仅已发布文档）。", json!({
+            "sectionId": { "type": "string" }
+        }), &["sectionId"]),
         tool("heti_image_generate", "根据文字描述本地生成一张 PNG 图片（品牌卡片风格），返回文件路径。", json!({
             "prompt": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" },
             "outputName": { "type": "string" }
@@ -212,6 +221,7 @@ async fn call_tool(name: &str, args: &Value) -> Result<String, String> {
 
     match name {
         "heti_db_list_connections" => db_tools::list_connections().await,
+        "heti_db_catalog" => db_tools::catalog().await,
         "heti_db_inspect_schema" => {
             let cid = arg_str("connectionId").ok_or("缺少 connectionId")?;
             let pattern = arg_str("tablePattern");
@@ -230,6 +240,7 @@ async fn call_tool(name: &str, args: &Value) -> Result<String, String> {
             db_tools::execute(&cid, &sql, confirm).await
         }
         "heti_api_list" => api_tools::list().await,
+        "heti_api_catalog" => api_tools::catalog().await,
         "heti_api_call" => {
             let mut cid = arg_str("connectorId").unwrap_or_default();
             if cid.is_empty() {
@@ -239,6 +250,16 @@ async fn call_tool(name: &str, args: &Value) -> Result<String, String> {
             let endpoint = arg_str("endpointName").ok_or("缺少 endpointName")?;
             let arguments = args.get("arguments").cloned().unwrap_or(json!({}));
             api_tools::call(&cid, &endpoint, &arguments).await
+        }
+        "heti_knowledge_catalog" => knowledge::catalog().await,
+        "heti_knowledge_search" => {
+            let q = arg_str("query").ok_or("缺少 query")?;
+            let tags = arg_str("tags");
+            knowledge::search(&q, arg_i64("limit", 6) as usize, tags.as_deref()).await
+        }
+        "heti_knowledge_read" => {
+            let sid = arg_str("sectionId").ok_or("缺少 sectionId")?;
+            knowledge::read_section(&sid).await
         }
         "heti_image_ocr" => {
             let path = arg_str("path").ok_or("缺少 path")?;

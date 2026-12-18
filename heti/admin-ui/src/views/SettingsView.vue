@@ -19,7 +19,7 @@
 
           <el-form ref="formRef" :model="form" :rules="rules" label-width="140px" class="settings-form" v-loading="loading">
             <el-form-item label="站点名称" prop="siteName">
-              <el-input v-model="form.siteName" placeholder="例如：核体 HeTi" maxlength="50" show-word-limit />
+              <el-input v-model="form.siteName" placeholder="例如：核体 - HeTi" maxlength="50" show-word-limit />
               <div class="field-hint">用于管理后台登录页/侧栏品牌名与浏览器标题。</div>
             </el-form-item>
             <el-form-item label="网关地址" prop="gatewayBaseUrl">

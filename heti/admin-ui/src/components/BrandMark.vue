@@ -30,7 +30,7 @@ const props = withDefaults(defineProps<{
   name?: string
 }>(), {
   showText: true,
-  name: '核体 HeTi',
+  name: '核体 - HeTi',
   sub: '',
   light: false,
 })

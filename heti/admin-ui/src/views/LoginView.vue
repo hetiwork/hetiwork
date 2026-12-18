@@ -3,7 +3,7 @@
     <div class="login-bg-decor"></div>
     <div class="login-panel">
       <div class="login-brand">
-        <BrandMark :show-text="true" :name="siteName" sub="智能体运营管理后台" />
+        <BrandMark :show-text="true" :name="siteName" sub="企业级智能体平台" />
         <p class="login-slogan">统一管理用户、智能体客户端、任务与集成配置</p>
         <p v-if="noticeText" class="login-notice">{{ noticeText }}</p>
       </div>

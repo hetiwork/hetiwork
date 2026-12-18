@@ -10,7 +10,7 @@
       </view>
       <view class="nav-title">
         <image class="nav-logo" src="/images/logo.png" mode="aspectFit" />
-        <text>核体HeTi</text>
+        <text>核体 - HeTi</text>
       </view>
       <view class="nav-side"></view>
     </view>

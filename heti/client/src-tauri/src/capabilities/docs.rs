@@ -7,6 +7,15 @@ use std::path::Path;
 // 解析
 // ---------------------------------------------------------------------------
 
+/// 提取附件文本用于对话上下文，限制长度避免撑爆上下文
+pub fn parse_for_prompt(path: &str, max_chars: usize) -> Option<String> {
+    let text = parse(path).ok()?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(text.chars().take(max_chars).collect())
+}
+
 pub fn parse(path: &str) -> Result<String, String> {
     let file = Path::new(path);
     if !file.is_file() {

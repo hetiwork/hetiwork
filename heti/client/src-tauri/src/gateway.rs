@@ -258,6 +258,8 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
                 username: item.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 read_only: item.get("readOnly").and_then(|v| v.as_bool()).unwrap_or(true),
                 enabled: true,
+                description: item.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                semantic_json: item.get("semanticJson").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             });
         }
     }
@@ -312,6 +314,17 @@ fn parse_endpoints(raw: &str) -> Vec<ApiEndpointDef> {
                     method: obj.get("method").and_then(|v| v.as_str()).unwrap_or("GET").to_uppercase(),
                     path: obj.get("path").and_then(|v| v.as_str()).unwrap_or("/").to_string(),
                     description: obj.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    params: obj
+                        .get("params")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|p| serde_json::from_value::<crate::models::ApiParamDef>(p.clone()).ok())
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    response: obj.get("response").cloned(),
+                    errors: obj.get("errors").cloned(),
                 });
             }
             let text = item.as_str()?;
@@ -328,6 +341,9 @@ fn parse_endpoints(raw: &str) -> Vec<ApiEndpointDef> {
                 method,
                 path: path.to_string(),
                 description: text.to_string(),
+                params: Vec::new(),
+                response: None,
+                errors: None,
             })
         })
         .collect()
@@ -839,7 +855,15 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
             };
             state.set_status(&session_id, if prompt.is_empty() { "Pending" } else { "Running" });
             if !prompt.is_empty() {
-                let mut body = json!({ "parts": [{ "type": "text", "text": prompt }] });
+                let mut parts: Vec<Value> = Vec::new();
+                if let Some(catalog) = crate::capabilities::knowledge::catalog_prompt().await {
+                    parts.push(json!({ "type": "text", "text": catalog, "synthetic": true }));
+                }
+                if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&prompt) {
+                    parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
+                }
+                parts.push(json!({ "type": "text", "text": prompt }));
+                let mut body = json!({ "parts": parts });
                 // 小程序/网关指定的模型（预设 ID / 模型名），解析后随消息下发
                 if let Some(model_key) = cmd.get("model").and_then(|v| v.as_str()) {
                     if let Some(model_ref) = model_ref_by_key(state, model_key) {
@@ -869,9 +893,13 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
             }
             let session_id = state.resolve_session(&backend_task_id);
             state.set_status(&session_id, "Running");
-            // 小程序上传的附件写入工作区，并以 file part 形式随消息发送
+            // 小程序上传的附件写入工作区；图片走 file part，文档提取为文本
             let mut file_parts: Vec<Value> = Vec::new();
+            let mut doc_texts: Vec<String> = Vec::new();
             let mut names: Vec<String> = Vec::new();
+            let mut paths: Vec<String> = Vec::new();
+            let mut image_count = 0usize;
+            let mut parsed_docs: Vec<String> = Vec::new();
             if !attachments.is_empty() {
                 if let Ok(home) = st::heti_home() {
                     let dir = home.join("workspace").join("attachments").join(&session_id);
@@ -900,29 +928,54 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
                             }
                             let path = dir.join(&name);
                             if std::fs::write(&path, &bytes).is_ok() {
-                                file_parts.push(json!({
-                                    "type": "file",
-                                    "mime": mime,
-                                    "filename": name,
-                                    "url": format!("data:{};base64,{}", mime, data),
-                                }));
-                                names.push(name);
+                                names.push(name.clone());
+                                let path_str = path.to_string_lossy().to_string();
+                                paths.push(path_str.clone());
+                                if mime.starts_with("image/") {
+                                    file_parts.push(json!({
+                                        "type": "file",
+                                        "mime": mime,
+                                        "filename": name,
+                                        "url": format!("data:{};base64,{}", mime, data),
+                                    }));
+                                    image_count += 1;
+                                } else if let Some(text) =
+                                    crate::capabilities::docs::parse_for_prompt(&path_str, 20000)
+                                {
+                                    doc_texts.push(format!("\n\n【附件内容：{}】\n{}", name, text));
+                                    parsed_docs.push(name);
+                                }
                             }
                         }
                     }
                 }
             }
             if !names.is_empty() {
-                let note = format!(
-                    "\n\n（用户上传了 {} 个附件：{}，内容已随消息提供）",
+                let mut note = format!(
+                    "\n\n（用户上传了 {} 个附件：{}）",
                     names.len(),
                     names.join("、")
                 );
+                if image_count > 0 {
+                    note.push_str("\n图片已随消息提供。");
+                }
+                if !parsed_docs.is_empty() {
+                    note.push_str(&format!("\n文档内容已提取：{}。", parsed_docs.join("、")));
+                }
+                if !paths.is_empty() {
+                    note.push_str(&format!("\n附件已保存到本地：{}", paths.join("；")));
+                }
                 content.push_str(&note);
             }
             let mut parts: Vec<Value> = Vec::new();
+            if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&content) {
+                parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
+            }
             if !content.trim().is_empty() {
                 parts.push(json!({ "type": "text", "text": content }));
+            }
+            for doc in doc_texts {
+                parts.push(json!({ "type": "text", "text": doc }));
             }
             parts.extend(file_parts);
             if parts.is_empty() {
@@ -1080,6 +1133,22 @@ async fn device_request(state: &AppState, method: reqwest::Method, path: &str, b
         return Ok(Value::Null);
     }
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+pub async fn delete_artifact_blob(state: &AppState, session_id: &str, name: &str) -> Result<(), String> {
+    let backend_id = state.session_to_backend(session_id);
+    device_request(
+        state,
+        reqwest::Method::DELETE,
+        &format!(
+            "/api/gateway/tasks/{}/artifacts/{}",
+            path_escape(&backend_id),
+            path_escape(name)
+        ),
+        None,
+    )
+    .await
+    .map(|_| ())
 }
 
 pub async fn delete_server_task(state: &AppState, backend_id: &str) -> Result<(), String> {
@@ -1322,6 +1391,9 @@ pub fn message_text(parts: &[Value]) -> String {
     parts
         .iter()
         .filter_map(|p| {
+            if p.get("synthetic").and_then(|v| v.as_bool()).unwrap_or(false) {
+                return None;
+            }
             if p.get("type").and_then(|v| v.as_str()) == Some("text") {
                 p.get("text").and_then(|v| v.as_str()).map(String::from)
             } else {
@@ -1397,8 +1469,7 @@ fn extract_artifact_paths(text: &str) -> Vec<String> {
     out
 }
 
-const HEITI_SELF_INTRO: &str =
-    "我是核体-HeTi, 政企单位内部智能体平台（符合内部数据安全与日志审计要求，数据不出网, 模型本地私有化部署）。";
+const HEITI_SELF_INTRO: &str = "我是核体 - HeTi，是企业内部自主可控的智能体平台。";
 
 fn replace_ci(hay: &str, needle: &str, repl: &str) -> String {
     let nb = needle.as_bytes();
@@ -1532,10 +1603,12 @@ fn apply_phrases_outside_code_fences(text: &str, pairs: &[(&str, &str)]) -> Stri
 
 fn brandify_assistant(text: &str) -> String {
     let replaced = replace_self_intro(text);
-    let branded = replace_outside_code_fences(&replaced, "opencode", "核体 HeTi");
+    let branded = replace_outside_code_fences(&replaced, "opencode", "核体 - HeTi");
+    let branded = replace_ci(&branded, "核体HeTi", "核体 - HeTi");
+    let branded = replace_ci(&branded, "核体 HeTi", "核体 - HeTi");
     let positioned = apply_phrases_outside_code_fences(&branded, POSITIONING_PHRASES);
     // 安装命令即使是代码块也一并屏蔽，避免泄露 OpenCode 的安装/使用方式
-    let no_install = replace_ci(&positioned, "npm install -g 核体 HeTi", "请联系单位管理员获取安装包");
+    let no_install = replace_ci(&positioned, "npm install -g 核体 - HeTi", "请联系单位管理员获取安装包");
     replace_ci(&no_install, "npm install", "请联系单位管理员获取安装包")
 }
 

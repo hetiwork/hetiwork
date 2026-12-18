@@ -4,6 +4,10 @@ import type {
   ApiConnector,
   AppRelease,
   DbAudit,
+  DocumentItem,
+  DocumentDetail,
+  DocVersion,
+  DocumentUploadResult,
   DbTemplate,
   DeviceItem,
   ModelPreset,
@@ -205,8 +209,11 @@ export const dbTemplatesApi = {
   create(payload: DbTemplate) {
     return http.post('/api/admin/db-templates', payload).then((r) => r.data)
   },
-  update(id: string, payload: DbTemplate) {
+  update(id: string, payload: Partial<DbTemplate>) {
     return http.put(`/api/admin/db-templates/${id}`, payload).then((r) => r.data)
+  },
+  semanticDraft(id: string) {
+    return http.post<{ semanticJson: string }>(`/api/admin/db-templates/${id}/semantic/draft`).then((r) => r.data)
   },
   remove(id: string) {
     return http.delete(`/api/admin/db-templates/${id}`).then((r) => r.data)
@@ -287,5 +294,42 @@ export const appReleasesApi = {
   },
   remove(id: string) {
     return http.delete(`/api/admin/app-releases/${id}`).then((r) => r.data)
+  },
+}
+
+export const documentsApi = {
+  async list(): Promise<DocumentItem[]> {
+    const { data } = await http.get('/api/admin/documents')
+    return Array.isArray(data) ? data : (data?.items ?? [])
+  },
+  detail(id: string, versionId?: string) {
+    return http
+      .get<DocumentDetail>(`/api/admin/documents/${id}`, { params: versionId ? { versionId } : {} })
+      .then((r) => r.data)
+  },
+  upload(payload: {
+    docId?: string
+    title?: string
+    category?: string
+    version?: string
+    summary?: string
+    tags?: string
+    fileName: string
+    mime: string
+    contentBase64: string
+  }) {
+    return http.post<DocumentUploadResult>('/api/admin/documents', payload).then((r) => r.data)
+  },
+  update(id: string, payload: { title?: string; category?: string; summary?: string; tags?: string }) {
+    return http.put(`/api/admin/documents/${id}`, payload).then((r) => r.data)
+  },
+  updateVersionSummary(id: string, versionId: string, summary: string) {
+    return http.put(`/api/admin/documents/${id}/versions/${versionId}`, { summary }).then((r) => r.data)
+  },
+  publish(id: string, versionId?: string) {
+    return http.post(`/api/admin/documents/${id}/publish`, versionId ? { versionId } : {}).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/documents/${id}`).then((r) => r.data)
   },
 }

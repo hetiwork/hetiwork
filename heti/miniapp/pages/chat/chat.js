@@ -10,7 +10,7 @@ function normalizeList(res) {
   return res.items || res.list || res.records || res.messages || res.data || [];
 }
 
-var HEITI_SELF_INTRO = '我是核体-HeTi, 政企单位内部智能体平台（符合内部数据安全与日志审计要求，数据不出网, 模型本地私有化部署）。';
+var HEITI_SELF_INTRO = '我是核体 - HeTi，是企业内部自主可控的智能体平台。';
 
 var POSITIONING_RULES = [
   [/而不是编程或代码助手/g, '专注于日常办公事务'],
@@ -50,14 +50,14 @@ function brandify(text) {
   var segments = out.split(/(```[\s\S]*?```)/g);
   for (var i = 0; i < segments.length; i++) {
     if (i % 2 === 1) continue;
-    var seg = segments[i].replace(/opencode/gi, '核体 HeTi');
+    var seg = segments[i].replace(/opencode/gi, '核体 - HeTi').replace(/核体HeTi/g, '核体 - HeTi').replace(/核体 HeTi/g, '核体 - HeTi');
     for (var j = 0; j < POSITIONING_RULES.length; j++) {
       seg = seg.replace(POSITIONING_RULES[j][0], POSITIONING_RULES[j][1]);
     }
     segments[i] = seg;
   }
   out = segments.join('');
-  out = out.replace(/npm install -g 核体 HeTi/gi, '请联系单位管理员获取安装包');
+  out = out.replace(/npm install -g 核体 - HeTi/gi, '请联系单位管理员获取安装包');
   return out.replace(/npm install/gi, '请联系单位管理员获取安装包');
 }
 
@@ -151,7 +151,8 @@ Page({
     sending: false,
     scrollIntoView: '',
     polling: false,
-    pendingAttach: null
+    pendingAttach: null,
+    keyboardHeight: 0
   },
 
   onLoad(options) {
@@ -166,6 +167,17 @@ Page({
       return;
     }
     this.loadTask();
+    this.bindKeyboardListener();
+  },
+
+  bindKeyboardListener() {
+    if (!wx.onKeyboardHeightChange) return;
+    this._keyboardListener = (res) => {
+      const height = res && typeof res.height === 'number' ? res.height : 0;
+      this.setData({ keyboardHeight: Math.max(0, height) });
+      if (height > 0) setTimeout(() => this.scrollToBottom(), 60);
+    };
+    wx.onKeyboardHeightChange(this._keyboardListener);
   },
 
   onShow() {
@@ -176,6 +188,10 @@ Page({
   },
   onUnload() {
     this.stopPolling();
+    if (this._keyboardListener && wx.offKeyboardHeightChange) {
+      wx.offKeyboardHeightChange(this._keyboardListener);
+      this._keyboardListener = null;
+    }
   },
 
   onPullDownRefresh() {
@@ -331,6 +347,12 @@ Page({
     this.setData({ inputValue: e.detail.value || '' });
   },
 
+  onKeyboardHeightChange(e) {
+    const height = e && e.detail ? Number(e.detail.height || 0) : 0;
+    this.setData({ keyboardHeight: Math.max(0, height) });
+    if (height > 0) this.scrollToBottom();
+  },
+
   onSend() {
     const content = (this.data.inputValue || '').trim();
     const attach = this.data.pendingAttach;
@@ -384,45 +406,81 @@ Page({
   // 上传附件（图片/文档），随下一条消息发送
   onUpload() {
     if (!this.data.taskId) return;
+    wx.showActionSheet({
+      itemList: ['从相册选择图片', '拍照', '选择微信聊天文件'],
+      success: (res) => {
+        if (res.tapIndex === 0) this.pickImage('album');
+        else if (res.tapIndex === 1) this.pickImage('camera');
+        else this.pickChatFile();
+      }
+    });
+  },
+
+  pickImage(sourceType) {
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: [sourceType],
+      sizeType: ['compressed'],
+      success: (res) => {
+        const item = (res.tempFiles && res.tempFiles[0]) || null;
+        if (!item) return;
+        const path = item.tempFilePath || '';
+        const rawExt = (path.split('.').pop() || 'jpg').toLowerCase();
+        const ext = rawExt.length <= 5 ? rawExt : 'jpg';
+        this.stageFile({
+          path,
+          size: item.size || 0,
+          name: 'image_' + Date.now() + '.' + ext
+        });
+      }
+    });
+  },
+
+  pickChatFile() {
     wx.chooseMessageFile({
       count: 1,
       type: 'all',
       success: (res) => {
         const file = (res.tempFiles && res.tempFiles[0]) || null;
-        if (!file) return;
-        const max = 4 * 1024 * 1024;
-        if (file.size > max) {
-          wx.showToast({ title: '附件不能超过 4MB', icon: 'none' });
-          return;
-        }
-        const name = file.name || 'attachment';
-        const ext = (name.split('.').pop() || '').toLowerCase();
-        const mimeMap = {
-          png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-          pdf: 'application/pdf', doc: 'application/msword',
-          docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          xls: 'application/vnd.ms-excel',
-          xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          ppt: 'application/vnd.ms-powerpoint',
-          pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-          txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json',
-          zip: 'application/zip'
-        };
-        const mime = mimeMap[ext] || 'application/octet-stream';
-        try {
-          wx.getFileSystemManager().readFile({
-            filePath: file.path,
-            encoding: 'base64',
-            success: (r) => {
-              this.setData({ pendingAttach: { name: name, mime: mime, size: file.size, data: r.data } });
-            },
-            fail: () => wx.showToast({ title: '读取文件失败', icon: 'none' })
-          });
-        } catch (e) {
-          wx.showToast({ title: '读取文件失败', icon: 'none' });
-        }
+        if (file) this.stageFile(file);
       }
     });
+  },
+
+  stageFile(file) {
+    const max = 4 * 1024 * 1024;
+    if (!file.path) return;
+    if (file.size > max) {
+      wx.showToast({ title: '附件不能超过 4MB', icon: 'none' });
+      return;
+    }
+    const name = file.name || ('attachment_' + Date.now());
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const mimeMap = {
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+      pdf: 'application/pdf', doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ppt: 'application/vnd.ms-powerpoint',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json',
+      zip: 'application/zip'
+    };
+    const mime = mimeMap[ext] || 'application/octet-stream';
+    try {
+      wx.getFileSystemManager().readFile({
+        filePath: file.path,
+        encoding: 'base64',
+        success: (r) => {
+          this.setData({ pendingAttach: { name: name, mime: mime, size: file.size, data: r.data } });
+        },
+        fail: () => wx.showToast({ title: '读取文件失败', icon: 'none' })
+      });
+    } catch (e) {
+      wx.showToast({ title: '读取文件失败', icon: 'none' });
+    }
   },
 
   removeAttach() {

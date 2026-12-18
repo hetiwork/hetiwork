@@ -11,7 +11,7 @@ withDefaults(
     class="app-logo full"
     :style="{ width: `${size}px` }"
     src="../assets/logo.svg"
-    alt="核体 HeTi"
+    alt="核体 - HeTi"
   />
   <svg
     v-else
@@ -19,7 +19,7 @@ withDefaults(
     :width="size"
     :height="size"
     viewBox="0 0 64 64"
-    aria-label="核体 HeTi"
+    aria-label="核体 - HeTi"
   >
     <defs>
       <linearGradient id="heti-logo-lg" x1="0" y1="0" x2="1" y2="1">

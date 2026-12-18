@@ -219,5 +219,10 @@ export const useAppStore = defineStore("app", {
       await api.setGatewayUrl(url);
       if (this.settings) this.settings.gatewayUrl = url;
     },
+
+    async setScreenshotShortcut(shortcut: string) {
+      await api.setScreenshotShortcut(shortcut);
+      if (this.settings) this.settings.screenshotShortcut = shortcut;
+    },
   },
 });

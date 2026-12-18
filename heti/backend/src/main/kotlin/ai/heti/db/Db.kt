@@ -51,6 +51,8 @@ object Db {
             "ALTER TABLE api_connector ADD COLUMN IF NOT EXISTS auth_config_enc TEXT",
             "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS password_mask VARCHAR(64)",
             "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS password_enc TEXT",
+            "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS description TEXT",
+            "ALTER TABLE db_template ADD COLUMN IF NOT EXISTS semantic_json TEXT",
             "ALTER TABLE task ALTER COLUMN id TYPE VARCHAR(64)",
             "ALTER TABLE message ALTER COLUMN id TYPE VARCHAR(64)",
             "ALTER TABLE message ALTER COLUMN task_id TYPE VARCHAR(64)",
@@ -310,10 +312,10 @@ object Db {
                 ThreadLocalRandom.current().nextLong(40, 900), "success", ThreadLocalRandom.current().nextInt(20, 500), t - i * 5400_000L)
         }
 
-        putSetting("siteName", "核体运营中心")
+        putSetting("siteName", "核体 - HeTi")
         putSetting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}")
         putSetting("smsProvider", "mock")
-        putSetting("noticeText", "欢迎使用核体 HeTi 运营平台")
+        putSetting("noticeText", "欢迎使用核体 - HeTi 运营平台")
         putSetting("wechat.miniProgramAppId", "")
         putSetting("wechat.miniProgramSecret", "")
         putSetting("wechat.serviceAppId", "")

@@ -118,6 +118,18 @@ export async function copyArtifact(path: string, dest: string): Promise<void> {
   return invoke("copy_artifact", { path, dest });
 }
 
+export async function deleteArtifact(taskId: string, artifactId: string): Promise<void> {
+  return invoke("delete_artifact", { taskId, artifactId });
+}
+
+export async function captureScreenshot(taskId: string): Promise<StagedAttachment> {
+  return invoke<StagedAttachment>("capture_screenshot", { taskId });
+}
+
+export async function setScreenshotShortcut(shortcut: string): Promise<void> {
+  return invoke("set_screenshot_shortcut", { shortcut });
+}
+
 export async function checkRecurringTasks(): Promise<number> {
   return invoke<number>("check_recurring_tasks");
 }

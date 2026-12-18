@@ -87,14 +87,19 @@
   flex-shrink: 0;
 }
 .assistant-avatar {
-  background: #07C160;
+  background: transparent;
   color: #FFFFFF;
   margin-right: 12rpx;
   font-weight: 600;
+  border-radius: 12rpx;
+}
+.logo-avatar {
+  border: 1rpx solid #EAEAEA;
+  background: #FFFFFF;
 }
 .user-avatar {
-  background: #D9E7FF;
-  color: #576B95;
+  background: #07C160;
+  color: #FFFFFF;
   margin-left: 12rpx;
 }
 
@@ -237,8 +242,10 @@
 .bottom-panel {
   background: #F7F7F7;
   border-top: 1rpx solid #EAEAEA;
-  padding: 10rpx 16rpx 12rpx;
+  padding: 10rpx 16rpx calc(18rpx + env(safe-area-inset-bottom));
   flex-shrink: 0;
+  position: relative;
+  z-index: 5;
 }
 .quick-cmds {
   display: flex;

@@ -1,6 +1,7 @@
 // 本地能力服务（MCP over HTTP，仅 127.0.0.1）：数据库 / 外部 API / 文档 / 图片 十工具
 pub mod api_tools;
 pub mod db_tools;
+pub mod knowledge;
 pub mod docs;
 pub mod image;
 pub mod server;

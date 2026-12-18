@@ -74,26 +74,24 @@
             </div>
             <div v-loading="detailLoading" class="list-scroll">
             <div v-if="detailRows.length === 0" class="audit-empty">当前时间范围与筛选条件下暂无审计事件</div>
-            <div v-else class="entity-grid entity-grid-wide audit-grid">
-              <div v-for="ev in detailRows" :key="ev.id" class="entity-card audit-card">
-                <div class="entity-head">
-                  <div class="audit-head-left">
-                    <span class="audit-cat" :class="'cat-' + ev.category">{{ catLabel(ev.category) }}</span>
-                    <span class="audit-action">{{ ev.action }}</span>
-                  </div>
-                  <span class="audit-time">{{ formatDateTime(ev.createdAt) }}</span>
-                </div>
-                <div class="audit-target" :class="{ mono: ev.category === 'db' }">{{ ev.target || ev.taskTitle || '-' }}</div>
-                <div v-if="ev.detail" class="audit-detail" :class="{ mono: ev.category === 'db' }">{{ ev.detail }}</div>
-                <div class="audit-meta">
-                  <span class="entity-tag">{{ ev.userName || ev.phone || '系统' }}</span>
-                  <span class="entity-tag">{{ ev.deviceName || ev.deviceId || '未关联客户端' }}</span>
-                  <span v-if="ev.taskTitle" class="entity-tag">任务：{{ ev.taskTitle }}</span>
-                  <span v-if="ev.model" class="entity-tag mono">{{ ev.model }}</span>
-                  <span v-if="(ev.totalTokens || 0) > 0" class="entity-tag token">Token {{ formatNum(ev.totalTokens) }}</span>
-                  <span v-if="(ev.durationMs || 0) > 0" class="entity-tag">{{ ev.durationMs }} ms</span>
+            <div v-else class="audit-list detail">
+              <div class="audit-list-head">
+                <span>时间</span><span>类别</span><span>用户</span><span>动作</span><span>对象</span><span>详情</span><span>状态</span>
+              </div>
+              <div v-for="ev in detailRows" :key="ev.id" class="audit-list-row">
+                <span class="col-time">{{ formatDateTime(ev.createdAt) }}</span>
+                <span><span class="audit-cat" :class="'cat-' + ev.category">{{ catLabel(ev.category) }}</span></span>
+                <span class="col-ellipsis" :title="(ev.userName || ev.phone || '系统') + (ev.deviceName ? ' · ' + ev.deviceName : '')">
+                  {{ ev.userName || ev.phone || '系统' }}
+                  <span class="audit-sub">{{ ev.deviceName || ev.deviceId || '未关联客户端' }}</span>
+                </span>
+                <span class="col-ellipsis">{{ ev.action }}</span>
+                <span class="col-ellipsis" :class="{ mono: ev.category === 'db' }" :title="ev.target || ev.taskTitle || '-'">{{ ev.target || ev.taskTitle || '-' }}</span>
+                <span class="col-ellipsis" :class="{ mono: ev.category === 'db' }" :title="ev.detail || ''">{{ ev.detail || '-' }}</span>
+                <span>
                   <span v-if="ev.status === 'failed'" class="entity-tag fail">失败</span>
-                </div>
+                  <span v-else class="muted">成功</span>
+                </span>
               </div>
             </div>
             </div>
@@ -156,6 +154,50 @@
               </div>
             </div>
           </div>
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="数据库操作" name="dbaudit">
+          <div class="audit-pane">
+            <div class="audit-pane-head list-head">
+              <span class="muted">共 {{ dbAuditTotal }} 条数据库操作记录</span>
+              <el-pagination
+                v-model:current-page="dbAuditPage"
+                v-model:page-size="dbAuditSize"
+                :total="dbAuditTotal"
+                :page-sizes="[10, 20, 50]"
+                layout="total, sizes, prev, pager, next"
+                background
+                size="small"
+                @current-change="loadDbAudits"
+                @size-change="handleDbAuditSizeChange"
+              />
+            </div>
+            <div v-loading="dbAuditLoading" class="list-scroll">
+              <div v-if="dbAuditRows.length === 0" class="audit-empty">暂无数据库操作记录</div>
+              <div v-else class="audit-list db-list">
+                <div class="audit-list-head">
+                  <span>时间</span><span>连接</span><span>操作</span><span>操作人</span><span>SQL 摘要</span><span>结果</span><span>状态</span>
+                </div>
+                <div v-for="row in dbAuditRows" :key="row.id" class="audit-list-row">
+                  <span class="col-time">{{ formatDateTime(row.createdAt) }}</span>
+                  <span class="col-ellipsis" :title="row.connectionName || row.templateName || '-'">{{ row.connectionName || row.templateName || '-' }}</span>
+                  <span class="col-ellipsis">{{ row.action || 'SQL 操作' }}</span>
+                  <span class="col-ellipsis" :title="row.userPhone || row.operator || '系统'">
+                    {{ row.userPhone || row.operator || '系统' }}
+                    <span class="audit-sub">{{ row.deviceId || '-' }}</span>
+                  </span>
+                  <span class="col-ellipsis mono" :title="row.sqlDigest || row.sqlSummary || '-'">{{ row.sqlDigest || row.sqlSummary || '-' }}</span>
+                  <span class="audit-sub-inline">
+                    <span v-if="row.rowCount != null">{{ row.rowCount }} 行</span>
+                    <span v-if="row.durationMs != null"> · {{ row.durationMs }} ms</span>
+                  </span>
+                  <span>
+                    <span v-if="row.status && row.status !== 'success'" class="entity-tag fail">{{ row.status }}</span>
+                    <span v-else class="muted">成功</span>
+                  </span>
+                </div>
+              </div>
+              </div>
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -249,8 +291,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
-import { auditApi } from '@/api'
-import type { AuditEventItem, AuditMeta, AuditOverview, AuditUserStat } from '@/api/types'
+import { auditApi, dbTemplatesApi } from '@/api'
+import type { AuditEventItem, AuditMeta, AuditOverview, AuditUserStat, DbAudit } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
 
@@ -333,9 +375,26 @@ async function loadUsers() {
 function handleUserSearch() { userPage.value = 1; loadUsers() }
 function handleUserSizeChange() { userPage.value = 1; loadUsers() }
 
+// 数据库操作审计（由数据库集成模块迁入）
+const dbAuditRows = ref<DbAudit[]>([])
+const dbAuditTotal = ref(0)
+const dbAuditPage = ref(1)
+const dbAuditSize = ref(20)
+const dbAuditLoading = ref(false)
+async function loadDbAudits() {
+  dbAuditLoading.value = true
+  try {
+    const res = await dbTemplatesApi.audits({ page: dbAuditPage.value, size: dbAuditSize.value })
+    dbAuditRows.value = res.items
+    dbAuditTotal.value = res.total
+  } finally { dbAuditLoading.value = false }
+}
+function handleDbAuditSizeChange() { dbAuditPage.value = 1; loadDbAudits() }
+
 function onTabChange(name: string | number) {
   if (name === 'users' && userStats.value.length === 0) loadUsers()
   if (name === 'detail' && detailRows.value.length === 0) loadDetails()
+  if (name === 'dbaudit') loadDbAudits()
 }
 
 // 用户详情
@@ -368,6 +427,10 @@ async function openUserDetail(u: AuditUserStat) {
 async function handleSearch() {
   detailPage.value = 1
   userPage.value = 1
+  if (activeTab.value === 'dbaudit') {
+    await Promise.all([loadOverview(), loadDbAudits()])
+    return
+  }
   await Promise.all([loadOverview(), activeTab.value === 'users' ? loadUsers() : loadDetails()])
   if (activeTab.value === 'users') loadDetails()
 }
@@ -452,4 +515,40 @@ onMounted(async () => {
 .line-item { color: #333; word-break: break-all; line-height: 1.6; margin-bottom: 2px; }
 .sql-line { font-size: 10px; color: #555; background: #f6f7f8; border-radius: 4px; padding: 3px 5px; margin-top: 2px; }
 .mono { font-family: var(--font-mono); }
+
+.audit-list {
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  overflow: hidden;
+  min-width: 0;
+}
+.audit-list-head,
+.audit-list-row {
+  display: grid;
+  gap: 8px;
+  padding: 7px 10px;
+  align-items: start;
+  font-size: 12px;
+  min-width: 0;
+}
+.audit-list-head {
+  background: #f7f8f8;
+  color: var(--text-secondary);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.audit-list-row { border-top: 1px solid var(--border-default); }
+.audit-list.detail .audit-list-head,
+.audit-list.detail .audit-list-row {
+  grid-template-columns: 126px 92px minmax(120px, 160px) 110px minmax(0, 1.1fr) minmax(0, 1.5fr) 56px;
+}
+.audit-list.db-list .audit-list-head,
+.audit-list.db-list .audit-list-row {
+  grid-template-columns: 126px minmax(110px, 150px) 84px minmax(110px, 140px) minmax(0, 1.8fr) 96px 56px;
+}
+.col-time { white-space: nowrap; color: var(--text-secondary); }
+.col-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.audit-sub { display: block; color: var(--text-secondary); font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audit-sub-inline { color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
 </style>

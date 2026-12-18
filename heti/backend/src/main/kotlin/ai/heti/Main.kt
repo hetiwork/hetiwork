@@ -90,14 +90,14 @@ fun Application.module() {
             get("/public/config") {
                 call.respond(
                     obj(
-                        "siteName" to Db.setting("siteName", "核体 HeTi"),
+                        "siteName" to Db.setting("siteName", "核体 - HeTi"),
                         "gatewayBaseUrl" to Db.setting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}"),
                         "noticeText" to Db.setting("noticeText", "")
                     )
                 )
             }
             get("/meta") {
-                call.respond(obj("name" to "核体 HeTi API", "version" to "1.0.0", "license" to "MIT (OpenCode derived)"))
+                call.respond(obj("name" to "核体 - HeTi API", "version" to "1.0.0", "license" to "MIT (OpenCode derived)"))
             }
         }
 
@@ -130,7 +130,7 @@ fun Application.module() {
         get("/admin/{path...}") { serveAdmin(call) }
     }
 
-    mainLog.info("核体 HeTi 服务已启动: http://127.0.0.1:{}/admin/ （profile={}）", Cfg.port, Cfg.profile)
+    mainLog.info("核体 - HeTi 服务已启动: http://127.0.0.1:{}/admin/ （profile={}）", Cfg.port, Cfg.profile)
 }
 
 private suspend fun serveAdmin(call: ApplicationCall) {

@@ -88,7 +88,7 @@ async function saveServer() {
   <div class="login-wrap">
     <div class="login-card">
       <AppLogo :size="72" />
-      <div class="login-title">核体 HeTi</div>
+      <div class="login-title">核体 - HeTi</div>
       <div class="login-sub">企业级智能体工作台</div>
 
       <div class="login-tabs">

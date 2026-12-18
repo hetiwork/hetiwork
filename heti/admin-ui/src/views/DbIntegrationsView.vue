@@ -1,9 +1,26 @@
 <template>
+
+
+    <el-dialog v-model="semanticVisible" title="数据库语义目录" width="760px" :close-on-click-modal="false">
+      <div class="field-hint">
+        为表/视图、字段、主外键关系补充语义描述，客户端 AI 会优先依据该目录选表与写查询。
+        可先“自动生成草稿”（支持 PostgreSQL / MySQL），再人工补充描述。
+      </div>
+      <div class="semantic-actions">
+        <span class="muted">{{ semanticRow?.name }} · {{ semanticRow ? formatConn(semanticRow) : '' }}</span>
+        <el-button size="small" :loading="semanticLoading" @click="generateSemantic">自动生成草稿</el-button>
+      </div>
+      <el-input v-model="semanticText" type="textarea" :rows="16" class="mono-input" placeholder='{"tables":[{"name":"customer","description":"客户主数据","fields":[...],"relations":[...]}]}' />
+      <template #footer>
+        <el-button @click="semanticVisible = false">取消</el-button>
+        <el-button type="primary" :loading="semanticSaving" @click="saveSemantic">保存语义目录</el-button>
+      </template>
+    </el-dialog>
   <div class="page page-fill">
     <div class="page-header">
       <div>
         <h1 class="page-title">数据库集成</h1>
-        <p class="page-desc">管理数据库连接模板（只读优先），并查看数据库操作审计记录</p>
+        <p class="page-desc">管理数据库连接模板（只读优先）与语义目录；审计记录请前往「用户审计 - 数据库操作」查看</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openCreate">新增模板</el-button>
     </div>
@@ -37,6 +54,9 @@
             <el-tag :type="row.hasPassword ? 'success' : 'info'" size="small" effect="light">
               {{ row.hasPassword ? '已保存密码' : '未保存密码' }}
             </el-tag>
+            <el-tag :type="row.semanticJson ? 'success' : 'info'" size="small" effect="light">
+              {{ row.semanticJson ? '已配置语义目录' : '未配置语义' }}
+            </el-tag>
           </div>
           <div class="entity-fields">
             <div class="entity-field">
@@ -44,8 +64,8 @@
               <span class="v">{{ row.username || '-' }}</span>
             </div>
             <div class="entity-field">
-              <span class="k">备注</span>
-              <span class="v">{{ row.note || '-' }}</span>
+              <span class="k">用途</span>
+              <span class="v">{{ row.description || row.note || '-' }}</span>
             </div>
             <div class="entity-field full">
               <span class="k">连接信息</span>
@@ -55,6 +75,7 @@
           <div class="entity-actions">
             <el-button link type="success" :icon="View" @click="openPreview(row)">在线预览</el-button>
             <el-button link type="success" :icon="Promotion" @click="openPush(row)">推送模板</el-button>
+            <el-button link type="warning" @click="openSemantic(row)">语义目录</el-button>
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
           </div>
@@ -63,55 +84,6 @@
 
       <el-empty v-if="!loading && rows.length === 0" description="暂无数据库模板" />
       </div>
-    </div>
-
-    <div class="page-card audit-card list-fill">
-      <div class="card-header">
-        <div>
-          <div class="card-title-plain">数据库操作审计</div>
-          <div class="card-sub">记录通过平台发起的数据库操作行为</div>
-        </div>
-        <div class="header-actions">
-          <el-pagination
-            v-model:current-page="auditPage"
-            v-model:page-size="auditSize"
-            :total="auditTotal"
-            :page-sizes="[10, 20, 50]"
-            layout="total, sizes, prev, pager, next"
-            background
-            size="small"
-            @current-change="loadAudits"
-            @size-change="handleAuditSizeChange"
-          />
-          <el-button :icon="Refresh" @click="loadAudits" :loading="auditLoading">刷新</el-button>
-        </div>
-      </div>
-
-      <div class="list-scroll">
-      <div v-loading="auditLoading" class="entity-grid entity-grid-wide">
-        <div v-for="row in auditRows" :key="row.id" class="entity-card">
-          <div class="entity-head">
-            <div>
-              <div class="entity-title">{{ row.templateName || row.templateId || '数据库操作' }}</div>
-              <div class="entity-sub">{{ formatDateTime(row.createdAt) }}</div>
-            </div>
-            <StatusTag v-if="row.result" :status="row.result" />
-            <span v-else class="muted">-</span>
-          </div>
-          <div class="entity-tags">
-            <el-tag size="small" effect="plain" type="info">{{ row.action || '-' }}</el-tag>
-            <el-tag size="small" effect="plain" type="info">操作人：{{ row.operator || '-' }}</el-tag>
-          </div>
-          <div class="entity-field full">
-            <span class="k">SQL 摘要</span>
-            <span class="v mono muted wrap">{{ row.sqlSummary || '-' }}</span>
-          </div>
-        </div>
-      </div>
-
-      <el-empty v-if="!auditLoading && auditRows.length === 0" description="暂无审计记录" />
-      </div>
-
     </div>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑数据库模板' : '新增数据库模板'" width="620px" :close-on-click-modal="false">
@@ -158,13 +130,18 @@
         </el-row>
         <el-form-item label="只读模式">
           <el-switch v-model="form.readOnly" active-text="只读（推荐）" inactive-text="可写" />
-          <div class="field-hint warn" v-if="!form.readOnly">关闭只读将允许写入操作，请确认风险与权限控制。</div>
+          <div class="field-hint warn" v-if="!form.readOnly">关闭只读将允许写入操作，请确认风险与权限控制。
+
+</div>
         </el-form-item>
         <el-form-item label="启用状态">
           <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
         </el-form-item>
+        <el-form-item label="用途说明">
+          <el-input v-model="form.description" maxlength="200" placeholder="例如：客户主数据（只读），用于查询客户与合同信息" />
+        </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="form.note" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="用途说明（可选）" />
+          <el-input v-model="form.note" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="补充说明（可选）" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -238,7 +215,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Promotion, View } from '@element-plus/icons-vue'
 import { dbTemplatesApi } from '@/api'
-import type { DbAudit, DbTemplate } from '@/api/types'
+import type { DbTemplate } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
 
@@ -274,29 +251,6 @@ async function loadTemplates() {
   }
 }
 
-// audits
-const auditLoading = ref(false)
-const auditRows = ref<DbAudit[]>([])
-const auditTotal = ref(0)
-const auditPage = ref(1)
-const auditSize = ref(20)
-
-async function loadAudits() {
-  auditLoading.value = true
-  try {
-    const res = await dbTemplatesApi.audits({ page: auditPage.value, size: auditSize.value })
-    auditRows.value = res.items
-    auditTotal.value = res.total
-  } finally {
-    auditLoading.value = false
-  }
-}
-
-function handleAuditSizeChange() {
-  auditPage.value = 1
-  loadAudits()
-}
-
 // dialog
 const dialogVisible = ref(false)
 const editingId = ref<string | null>(null)
@@ -312,6 +266,8 @@ const form = reactive<DbTemplate>({
   readOnly: true,
   enabled: true,
   note: '',
+  description: '',
+  semanticJson: '',
 })
 
 const defaultPort: Record<string, number> = {
@@ -375,6 +331,8 @@ function openCreate() {
   form.readOnly = true
   form.enabled = true
   form.note = ''
+  form.description = ''
+  form.semanticJson = ''
   dialogVisible.value = true
 }
 
@@ -390,6 +348,8 @@ function openEdit(row: DbTemplate) {
   form.readOnly = row.readOnly !== false
   form.enabled = row.enabled !== false
   form.note = row.note || ''
+  form.description = row.description || ''
+  form.semanticJson = row.semanticJson || ''
   dialogVisible.value = true
 }
 
@@ -408,6 +368,7 @@ async function save() {
       readOnly: form.readOnly,
       enabled: form.enabled,
       note: form.note?.trim() || '',
+      description: form.description?.trim() || '',
     }
     // only send password when user typed one
     if (form.password && form.password.trim()) {
@@ -441,7 +402,6 @@ async function confirmDelete(row: DbTemplate) {
 
 onMounted(() => {
   loadTemplates()
-  loadAudits()
 })
 
 const pushVisible = ref(false)
@@ -513,6 +473,59 @@ async function runPreview(sql: string) {
     previewLoading.value = false
   }
 }
+
+// 语义目录（表/字段描述与主外键关系）
+const semanticVisible = ref(false)
+const semanticSaving = ref(false)
+const semanticLoading = ref(false)
+const semanticRow = ref<DbTemplate | null>(null)
+const semanticText = ref('')
+
+function prettyJson(raw: string | undefined): string {
+  if (!raw) return ''
+  try { return JSON.stringify(JSON.parse(raw), null, 2) } catch { return raw }
+}
+
+function openSemantic(row: DbTemplate) {
+  semanticRow.value = row
+  semanticText.value = prettyJson(row.semanticJson)
+  semanticVisible.value = true
+}
+
+async function generateSemantic() {
+  if (!semanticRow.value?.id) return
+  semanticLoading.value = true
+  try {
+    const res = await dbTemplatesApi.semanticDraft(semanticRow.value.id)
+    semanticText.value = prettyJson(res.semanticJson)
+    ElMessage.success('草稿已生成，请补充表/字段描述后保存')
+  } catch (e) {
+    ElMessage.error(`生成失败：${String(e)}`)
+  } finally {
+    semanticLoading.value = false
+  }
+}
+
+async function saveSemantic() {
+  if (!semanticRow.value?.id) return
+  if (semanticText.value.trim()) {
+    try {
+      JSON.parse(semanticText.value)
+    } catch {
+      ElMessage.error('语义目录必须是合法 JSON')
+      return
+    }
+  }
+  semanticSaving.value = true
+  try {
+    await dbTemplatesApi.update(semanticRow.value.id, { semanticJson: semanticText.value } as Partial<DbTemplate>)
+    ElMessage.success('语义目录已保存')
+    semanticVisible.value = false
+    loadTemplates()
+  } finally {
+    semanticSaving.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -521,7 +534,6 @@ async function runPreview(sql: string) {
 .card-title-plain { font-size: 15px; font-weight: 600; color: var(--text-primary); }
 .card-sub { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
 .header-actions { display: flex; align-items: center; gap: 12px; }
-.audit-card { margin-top: 16px; }
 .field-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
 .field-hint.warn { color: #d97706; }
 
@@ -532,4 +544,6 @@ async function runPreview(sql: string) {
 .preview-error { margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: rgba(250,81,81,0.08); color: #d93f3f; font-size: 12px; }
 .preview-tables { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
 .preview-tables .table-tag { cursor: pointer; }
+
+.semantic-actions { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; gap: 10px; }
 </style>

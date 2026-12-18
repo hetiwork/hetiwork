@@ -156,22 +156,6 @@
             </div>
           </div>
 
-          <div class="section">
-            <div class="section-title">状态时间线</div>
-            <div v-if="timeline.length === 0" class="empty-block">暂无时间线记录</div>
-            <el-timeline v-else>
-              <el-timeline-item
-                v-for="(ev, idx) in timeline"
-                :key="ev.id || idx"
-                :timestamp="formatDateTime(ev.createdAt)"
-                :type="timelineType(ev)"
-                placement="top"
-              >
-                <div class="timeline-title">{{ eventLabel(ev) }}</div>
-                <div v-if="ev.message" class="timeline-msg">{{ ev.message }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
         </template>
         <el-empty v-else-if="!detailLoading" description="未找到任务详情" />
       </div>
@@ -184,7 +168,7 @@ import { reactive, ref, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Search, Refresh, Document } from '@element-plus/icons-vue'
 import { tasksApi } from '@/api'
-import type { TaskDetail, TaskItem, TaskMessage, TaskArtifact, TaskEvent } from '@/api/types'
+import type { TaskDetail, TaskItem, TaskMessage, TaskArtifact } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
 
@@ -275,17 +259,6 @@ const detail = ref<TaskDetail | null>(null)
 
 const messages = computed<TaskMessage[]>(() => detail.value?.messages || [])
 const artifacts = computed<TaskArtifact[]>(() => detail.value?.artifacts || [])
-const timeline = computed<TaskEvent[]>(() => {
-  const d = detail.value
-  if (!d) return []
-  const list = (d.events && d.events.length > 0 ? d.events : (d.timeline || [])) as TaskEvent[]
-  return [...list].sort((a, b) => {
-    const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0
-    const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0
-    return ta - tb
-  })
-})
-
 function roleLabel(role: string) {
   const map: Record<string, string> = {
     user: '用户',
@@ -294,31 +267,6 @@ function roleLabel(role: string) {
     tool: '工具',
   }
   return map[role] || role || '消息'
-}
-
-function eventLabel(ev: TaskEvent): string {
-  const statusMap: Record<string, string> = {
-    pending: '任务排队', running: '开始执行', completed: '执行完成',
-    failed: '执行失败', cancelled: '已取消', stopped: '已停止', waiting: '等待审批',
-  }
-  if (ev.status && statusMap[ev.status]) return statusMap[ev.status]
-  if (ev.type) {
-    const typeMap: Record<string, string> = {
-      created: '任务创建', started: '开始执行', message: '新消息',
-      artifact: '产出交付物', completed: '执行完成', failed: '执行失败', stopped: '已停止',
-    }
-    return typeMap[ev.type] || ev.type
-  }
-  return '事件'
-}
-
-function timelineType(ev: TaskEvent): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' {
-  const s = ev.status || ev.type
-  if (s === 'completed' || s === 'success') return 'success'
-  if (s === 'failed') return 'danger'
-  if (s === 'running') return 'primary'
-  if (s === 'waiting') return 'warning'
-  return 'info'
 }
 
 async function openDetail(row: TaskItem) {
@@ -363,8 +311,6 @@ onMounted(load)
 .artifact-name { font-size: 13px; font-weight: 500; color: var(--text-primary); word-break: break-all; }
 .artifact-meta { font-size: 12px; color: var(--text-secondary); display: flex; gap: 10px; margin-top: 2px; }
 .artifact-link { font-size: 13px; color: var(--brand-primary); flex-shrink: 0; }
-.timeline-title { font-size: 13px; color: var(--text-primary); font-weight: 500; }
-.timeline-msg { font-size: 12px; color: var(--text-secondary); margin-top: 4px; white-space: pre-wrap; }
 
 .task-card { cursor: pointer; }
 .task-card .task-title-link { font-size: 14px; }

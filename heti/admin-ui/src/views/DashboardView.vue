@@ -2,7 +2,7 @@
   <div class="page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">仪表盘</h1>
+        <h1 class="page-title">平台概览</h1>
         <p class="page-desc">平台运营概览与近期运行态势</p>
       </div>
       <el-button :icon="Refresh" @click="loadAll" :loading="loading">刷新</el-button>

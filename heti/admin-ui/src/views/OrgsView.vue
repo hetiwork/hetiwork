@@ -34,7 +34,7 @@
             <template #default="{ data }">
               <div class="org-node">
                 <span class="org-name">{{ data.name }}</span>
-                <span class="org-count">{{ data.userCount ?? 0 }} 人</span>
+                <span class="org-count">{{ countUsers(data) }} 人</span>
                 <span class="org-actions" @click.stop>
                   <el-dropdown trigger="click" placement="bottom-end" @command="onOrgCommand($event, data)">
                     <button type="button" class="org-more-btn" aria-label="更多操作">⋯</button>
@@ -64,11 +64,24 @@
               <div class="card-title-plain">{{ selectedNode ? selectedNode.name + ' · 成员' : '全部成员' }}</div>
               <div class="card-sub">共 {{ filteredUsers.length }} 人，可直接调整成员所属组织</div>
             </div>
-            <el-button size="small" :icon="Refresh" :loading="userLoading" @click="loadUsers">刷新</el-button>
+            <div class="member-head-right">
+              <el-pagination
+                v-model:current-page="memberPage"
+                v-model:page-size="memberPageSize"
+                :total="filteredUsers.length"
+                :page-sizes="[12, 24, 48]"
+                :pager-count="5"
+                layout="total, sizes, prev, pager, next"
+                background
+                size="small"
+                @size-change="memberPage = 1"
+              />
+              <el-button size="small" :icon="Refresh" :loading="userLoading" @click="loadUsers">刷新</el-button>
+            </div>
           </div>
           <div class="member-scroll">
           <div class="entity-grid member-grid">
-            <div v-for="u in filteredUsers" :key="u.id" class="entity-card">
+            <div v-for="u in pagedMembers" :key="u.id" class="entity-card">
               <div class="entity-head">
                 <div>
                   <div class="entity-title">{{ u.name || u.nickname || '未设置姓名' }}</div>
@@ -120,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { orgsApi, usersApi } from '@/api'
@@ -161,11 +174,28 @@ function descendantIds(node: OrgNode): string[] {
   return ids
 }
 
+function countUsers(node: OrgNode): number {
+  const own = users.value.filter((u) => u.orgId === node.id).length
+  const children = (node.children || []).reduce((sum, child) => sum + countUsers(child), 0)
+  return own + children
+}
+
 const filteredUsers = computed(() => {
   const node = selectedNode.value
   if (!node) return users.value
   const ids = new Set(descendantIds(node))
   return users.value.filter((u) => u.orgId && ids.has(u.orgId))
+})
+
+const memberPage = ref(1)
+const memberPageSize = ref(24)
+const pagedMembers = computed(() => {
+  const start = (memberPage.value - 1) * memberPageSize.value
+  return filteredUsers.value.slice(start, start + memberPageSize.value)
+})
+watch(filteredUsers, () => {
+  const maxPage = Math.max(1, Math.ceil(filteredUsers.value.length / memberPageSize.value))
+  if (memberPage.value > maxPage) memberPage.value = maxPage
 })
 
 async function loadTree() {
@@ -190,6 +220,7 @@ async function loadUsers() {
 
 function onSelect(data: OrgNode) {
   selectedId.value = selectedId.value === data.id ? null : data.id
+  memberPage.value = 1
 }
 
 function onOrgCommand(command: string, node: OrgNode) {
@@ -283,8 +314,13 @@ onMounted(() => { loadTree(); loadUsers() })
 </script>
 
 <style scoped>
-.org-row { align-items: stretch; flex: 1; min-height: 0; }
-.org-col { display: flex; min-height: 0; }
+.org-row { align-items: stretch; flex: 1; min-height: 0; overflow: hidden; }
+.org-col { display: flex; min-height: 0; height: 100%; max-height: 100%; overflow: hidden; }
+.member-head-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 992px) {
+  .org-row { overflow: visible; }
+  .org-col { height: auto; max-height: none; }
+}
 .org-row .page-card {
   flex: 1;
   display: flex;

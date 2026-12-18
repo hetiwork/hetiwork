@@ -7,7 +7,7 @@ export interface PublicConfig {
   noticeText: string
 }
 
-export const siteName = ref('核体 HeTi')
+export const siteName = ref('核体 - HeTi')
 export const gatewayBaseUrl = ref('')
 export const noticeText = ref('')
 let loaded = false
@@ -27,6 +27,6 @@ export async function loadPublicConfig(force = false): Promise<PublicConfig> {
 }
 
 export function applyDocumentTitle(pageTitle?: string) {
-  const base = `${siteName.value} · 智能体运营管理后台`
+  const base = `${siteName.value} · 企业级智能体平台`
   document.title = pageTitle ? `${pageTitle} - ${base}` : base
 }

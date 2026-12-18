@@ -61,7 +61,7 @@ private fun successPage(userName: String): String = page(
     """
 <div class="ok">✓</div>
 <p>账号 <b>${htmlEscape(userName)}</b> 已绑定微信通知。<br>任务完成、执行失败或需要审批时，将通过本服务号提醒你。</p>
-<p class="tip">点击消息卡片可直接进入「核体HeTi」小程序对应任务，已绑定微信无需再次登录。</p>
+<p class="tip">点击消息卡片可直接进入「核体 - HeTi」小程序对应任务，已绑定微信无需再次登录。</p>
 """
 )
 
@@ -71,7 +71,7 @@ private fun errorPage(message: String): String = page(
 )
 
 private fun bindFormPage(token: String, mpOpenidHint: String): String = page(
-    "绑定核体 HeTi 账号",
+    "绑定核体 - HeTi 账号",
     """
 <p>首次使用微信通知，请绑定你的手机号账号。</p>
 <form id="f" action="/wechat/oauth/bind" method="post">
