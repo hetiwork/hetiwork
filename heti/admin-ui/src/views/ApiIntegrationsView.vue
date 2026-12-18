@@ -110,15 +110,40 @@
         <div v-if="form.authType !== 'none'" class="field-hint auth-hint">
           不同认证方式对应不同参数；凭证加密保存并同步给客户端使用，读取时仅显示掩码，留空表示不修改已有凭证。
         </div>
-        <el-form-item label="Endpoints" prop="endpoints">
-          <el-input
-            v-model="form.endpoints"
-            type="textarea"
-            :rows="6"
-            placeholder='JSON 数组，例如：["GET /users", "POST /orders"]'
-            class="mono-input"
-          />
-          <div class="field-hint">使用 JSON 字符串数组格式，便于后端按契约存储。</div>
+        <el-form-item label="接口端点">
+          <div class="endpoint-editor">
+            <div v-for="(ep, idx) in endpointRows" :key="idx" class="endpoint-card">
+              <div class="endpoint-head">
+                <el-input v-model="ep.name" placeholder="端点名称（AI 识别用）" style="width: 200px" />
+                <el-select v-model="ep.method" style="width: 110px">
+                  <el-option v-for="m in ['GET','POST','PUT','DELETE','PATCH']" :key="m" :label="m" :value="m" />
+                </el-select>
+                <el-input v-model="ep.path" placeholder="/users/{id}" style="flex: 1" />
+                <el-button link type="danger" @click="endpointRows.splice(idx, 1)">删除</el-button>
+              </div>
+              <el-input v-model="ep.description" placeholder="接口含义 / 何时使用（描述越具体，AI 路由越准）" />
+              <el-collapse class="endpoint-advanced">
+                <el-collapse-item title="高级：入参 / 返回 / 错误（JSON）">
+                  <div class="adv-grid">
+                    <div>
+                      <div class="adv-label">入参 params（数组：name, in, type, required, description）</div>
+                      <el-input v-model="ep.paramsText" type="textarea" :rows="4" class="mono-input" placeholder='[{"name":"customerId","in":"path","type":"string","required":true,"description":"客户 ID"}]' />
+                    </div>
+                    <div>
+                      <div class="adv-label">返回 response（结构示例/说明）</div>
+                      <el-input v-model="ep.responseText" type="textarea" :rows="4" class="mono-input" placeholder='{"code":0,"data":{"balance":"100.00"}}' />
+                    </div>
+                    <div>
+                      <div class="adv-label">错误 errors（可选）</div>
+                      <el-input v-model="ep.errorsText" type="textarea" :rows="3" class="mono-input" placeholder='[{"code":"404","meaning":"客户不存在"}]' />
+                    </div>
+                  </div>
+                </el-collapse-item>
+              </el-collapse>
+            </div>
+            <el-button size="small" @click="addEndpoint">添加端点</el-button>
+            <div class="field-hint">参数 in 支持 path / query / header / body；返回示例帮助 AI 正确解析数据。</div>
+          </div>
         </el-form-item>
         <el-form-item label="启用状态">
           <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
@@ -322,18 +347,101 @@ function isMasked(v: string | undefined) {
   return !!v && v.includes('*')
 }
 
-function validateEndpoints(_r: any, v: string, cb: (err?: Error) => void) {
-  const raw = (v || '').trim()
-  if (!raw) return cb() // allow empty
-  try {
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return cb(new Error('endpoints 必须是 JSON 数组'))
-    const bad = parsed.find((x) => typeof x !== 'string')
-    if (bad !== undefined) return cb(new Error('endpoints 数组元素必须是字符串'))
-    cb()
-  } catch {
-    cb(new Error('endpoints 不是合法的 JSON'))
+interface EndpointForm {
+  id: string
+  name: string
+  method: string
+  path: string
+  description: string
+  paramsText: string
+  responseText: string
+  errorsText: string
+}
+
+const endpointRows = ref<EndpointForm[]>([])
+
+function emptyEndpoint(): EndpointForm {
+  return {
+    id: `ep-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    name: '',
+    method: 'GET',
+    path: '/',
+    description: '',
+    paramsText: '',
+    responseText: '',
+    errorsText: '',
   }
+}
+
+function addEndpoint() {
+  endpointRows.value.push(emptyEndpoint())
+}
+
+function prettyJson(raw: unknown): string {
+  if (raw === undefined || raw === null || raw === '') return ''
+  if (typeof raw === 'string') {
+    const t = raw.trim()
+    if (!t) return ''
+    try { return JSON.stringify(JSON.parse(t), null, 2) } catch { return raw }
+  }
+  return JSON.stringify(raw, null, 2)
+}
+
+function parseEndpointsToForm(raw: string | undefined): EndpointForm[] {
+  const t = (raw || '').trim()
+  if (!t) return []
+  let parsed: unknown
+  try { parsed = JSON.parse(t) } catch { return [emptyEndpoint()] }
+  if (!Array.isArray(parsed)) return []
+  return parsed.map((item, idx) => {
+    if (typeof item === 'string') {
+      const parts = item.trim().split(/\s+(.*)/)
+      const method = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(parts[0]?.toUpperCase()) ? parts[0].toUpperCase() : 'GET'
+      const path = parts[1] || item
+      return { id: `ep-${idx}`, name: '在线请求', method, path, description: item, paramsText: '', responseText: '', errorsText: '' }
+    }
+    const o = item as Record<string, unknown>
+    return {
+      id: String(o.id || `ep-${idx}`),
+      name: String(o.name || ''),
+      method: String(o.method || 'GET').toUpperCase(),
+      path: String(o.path || '/'),
+      description: String(o.description || ''),
+      paramsText: prettyJson(o.params),
+      responseText: prettyJson(o.response),
+      errorsText: prettyJson(o.errors),
+    }
+  })
+}
+
+function buildEndpointsPayload(): unknown[] {
+  return endpointRows.value
+    .filter((ep) => ep.name.trim() || ep.path.trim())
+    .map((ep) => {
+      const item: Record<string, unknown> = {
+        id: ep.id,
+        name: ep.name.trim() || ep.path.trim(),
+        method: ep.method,
+        path: ep.path.trim() || '/',
+        description: ep.description.trim(),
+      }
+      const parseOptional = (label: string, text: string): unknown => {
+        const t = text.trim()
+        if (!t) return undefined
+        try {
+          return JSON.parse(t)
+        } catch {
+          throw new Error(`${ep.name || ep.path} 的${label}不是合法 JSON`)
+        }
+      }
+      const params = parseOptional('入参 params', ep.paramsText)
+      const response = parseOptional('返回 response', ep.responseText)
+      const errors = parseOptional('错误 errors', ep.errorsText)
+      if (params !== undefined) item.params = params
+      if (response !== undefined) item.response = response
+      if (errors !== undefined) item.errors = errors
+      return item
+    })
 }
 
 const rules: FormRules = {
@@ -348,17 +456,6 @@ const rules: FormRules = {
     },
   ],
   authType: [{ required: true, message: '请选择认证方式', trigger: 'change' }],
-  endpoints: [{ validator: validateEndpoints, trigger: 'blur' }],
-}
-
-function normalizeEndpoints(raw: string | undefined): string {
-  const t = (raw || '').trim()
-  if (!t) return '[]'
-  try {
-    const parsed = JSON.parse(t)
-    if (Array.isArray(parsed)) return JSON.stringify(parsed, null, 2)
-  } catch { /* ignore */ }
-  return t
 }
 
 function openCreate() {
@@ -368,6 +465,7 @@ function openCreate() {
   form.authType = 'none'
   form.authConfig = ''
   form.endpoints = '[]'
+  endpointRows.value = []
   form.enabled = true
   resetAuthFields()
   dialogVisible.value = true
@@ -379,7 +477,8 @@ function openEdit(row: ApiConnector) {
   form.baseUrl = row.baseUrl || ''
   form.authType = row.authType || 'none'
   form.authConfig = row.authConfig || ''
-  form.endpoints = normalizeEndpoints(row.endpoints)
+  form.endpoints = row.endpoints || '[]'
+  endpointRows.value = parseEndpointsToForm(row.endpoints)
   form.enabled = row.enabled !== false
   Object.assign(authFields, parseAuthFields(form.authType, row.authConfig))
   dialogVisible.value = true
@@ -388,9 +487,13 @@ function openEdit(row: ApiConnector) {
 async function save() {
   if (!formRef.value) return
   await formRef.value.validate()
-  // normalize endpoints to compact JSON
-  let endpoints = (form.endpoints || '').trim() || '[]'
-  try { endpoints = JSON.stringify(JSON.parse(endpoints)) } catch { /* keep as-is; validator should catch */ }
+  let endpoints = '[]'
+  try {
+    endpoints = JSON.stringify(buildEndpointsPayload())
+  } catch (e) {
+    ElMessage.error(String(e instanceof Error ? e.message : e))
+    return
+  }
 
   saving.value = true
   try {
@@ -466,7 +569,10 @@ function openTest(row: ApiConnector) {
   try {
     const parsed = JSON.parse(row.endpoints || '[]')
     if (Array.isArray(parsed) && parsed.length > 0) {
-      const first = String(parsed[0]).trim()
+      const firstItem = parsed[0]
+      const first = typeof firstItem === 'string'
+        ? String(firstItem).trim()
+        : `${String(firstItem?.method || 'GET')} ${String(firstItem?.path || '/')}`
       const m = first.match(/^(GET|POST|PUT|DELETE|PATCH)\s+(.+)$/i)
       if (m) {
         testForm.method = m[1].toUpperCase()
@@ -530,4 +636,19 @@ async function runTest() {
 .test-body { margin: 0; max-height: 180px; overflow: auto; font-size: 12px; line-height: 1.55; background: #fff; border: 1px solid #eee; border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-all; }
 
 .auth-hint { margin: -6px 0 10px 110px; }
+
+.endpoint-editor { width: 100%; }
+.endpoint-card {
+  border: 1px dashed var(--border-default);
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.endpoint-head { display: flex; align-items: center; gap: 8px; }
+.endpoint-advanced { margin-top: 2px; }
+.adv-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.adv-label { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
 </style>

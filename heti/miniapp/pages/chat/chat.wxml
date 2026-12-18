@@ -11,7 +11,7 @@
     </view>
   </view>
 
-  <scroll-view class="message-list" scroll-y="true" scroll-into-view="{{scrollIntoView}}" scroll-with-animation="true">
+  <scroll-view class="message-list" style="padding-bottom: {{keyboardHeight}}px;" scroll-y="true" scroll-into-view="{{scrollIntoView}}" scroll-with-animation="true">
     <view wx:if="{{loading && messages.length === 0}}" class="loading-wrap">
       <text class="muted">加载中...</text>
     </view>
@@ -42,9 +42,9 @@
 
       <!-- Normal message -->
       <view wx:else class="msg-row {{item.role === 'user' ? 'user' : 'assistant'}}" id="msg-{{item.id}}">
-        <view wx:if="{{item.role !== 'user'}}" class="avatar assistant-avatar">H</view>
+        <image wx:if="{{item.role !== 'user'}}" class="avatar assistant-avatar logo-avatar" src="/images/logo.png" mode="aspectFit" />
         <view class="bubble-wrap">
-          <view class="sender-name" wx:if="{{item.role !== 'user'}}">{{item.senderName || 'HeTi 智能体'}}</view>
+          <view class="sender-name" wx:if="{{item.role !== 'user'}}">{{item.senderName || '核体 - HeTi 智能体'}}</view>
           <view class="bubble {{item.role === 'user' ? 'bubble-user' : 'bubble-assistant'}}">
             <!-- rich text / simple markdown rendering -->
             <block wx:if="{{item.blocks && item.blocks.length}}">
@@ -80,7 +80,7 @@
     <view id="bottom-anchor" class="bottom-anchor"></view>
   </scroll-view>
 
-  <view class="bottom-panel safe-bottom">
+  <view class="bottom-panel safe-bottom" style="transform: translateY(-{{keyboardHeight}}px);">
     <view wx:if="{{pendingAttach}}" class="pending-attach">
       <text class="pending-attach-name">📎 {{pendingAttach.name}}</text>
       <text class="pending-attach-remove" bindtap="removeAttach">×</text>
@@ -98,6 +98,8 @@
         confirm-type="send"
         bindconfirm="onSend"
         show-confirm-bar="{{false}}"
+        adjust-position="{{false}}"
+        bindkeyboardheightchange="onKeyboardHeightChange"
       ></textarea>
       <view class="send-btn {{inputValue || pendingAttach ? '' : 'disabled'}}" bindtap="onSend">发送</view>
     </view>

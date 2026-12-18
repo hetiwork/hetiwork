@@ -3,7 +3,10 @@ import type { Artifact } from "../types";
 import FileIcon from "./FileIcon.vue";
 
 defineProps<{ artifacts: Artifact[] }>();
-const emit = defineEmits<{ (e: "preview", artifact: Artifact): void }>();
+const emit = defineEmits<{
+  (e: "preview", artifact: Artifact): void;
+  (e: "delete", artifact: Artifact): void;
+}>();
 
 </script>
 
@@ -11,17 +14,14 @@ const emit = defineEmits<{ (e: "preview", artifact: Artifact): void }>();
   <div class="artifact-drawer">
     <div class="drawer-title">交付物（{{ artifacts.length }}）</div>
     <div v-if="artifacts.length" class="drawer-list">
-      <button
-        v-for="a in artifacts"
-        :key="a.id"
-        class="artifact-item"
-        :title="a.summary || a.name"
-        @click="emit('preview', a)"
-      >
-        <FileIcon :name="a.name" :kind="a.kind" :size="20" />
-        <span class="artifact-name">{{ a.name }}</span>
-        <span class="artifact-open">预览 / 下载</span>
-      </button>
+      <div v-for="a in artifacts" :key="a.id" class="artifact-item" :title="a.summary || a.name">
+        <button class="artifact-main" @click="emit('preview', a)">
+          <FileIcon :name="a.name" :kind="a.kind" :size="20" />
+          <span class="artifact-name">{{ a.name }}</span>
+          <span class="artifact-open">预览 / 下载</span>
+        </button>
+        <button class="artifact-del" title="删除交付物" @click.stop="emit('delete', a)">×</button>
+      </div>
     </div>
     <div v-else class="drawer-empty">暂无交付物，智能体执行后生成的内容会显示在这里</div>
   </div>
@@ -47,16 +47,41 @@ const emit = defineEmits<{ (e: "preview", artifact: Artifact): void }>();
 .artifact-item {
   display: flex;
   align-items: center;
-  gap: 8px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 6px 6px 6px 10px;
   flex-shrink: 0;
-  max-width: 260px;
+  max-width: 280px;
 }
 .artifact-item:hover {
   border-color: var(--brand);
+}
+.artifact-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-width: 0;
+  cursor: pointer;
+  color: inherit;
+}
+.artifact-del {
+  border: none;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 6px;
+  margin-left: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.artifact-del:hover {
+  color: #e5484d;
+  background: rgba(229, 72, 77, 0.08);
 }
 .artifact-kind {
   font-size: 11px;

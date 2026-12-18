@@ -168,16 +168,25 @@ export interface DbTemplate {
   readOnly: boolean
   enabled: boolean
   note?: string
+  description?: string
+  semanticJson?: string
 }
 
 export interface DbAudit {
   id: string
   templateId?: string
   templateName?: string
+  connectionName?: string
   operator?: string
+  userPhone?: string
+  deviceId?: string
   action: string
   sqlSummary?: string
+  sqlDigest?: string
   result?: string
+  status?: string
+  rowCount?: number | null
+  durationMs?: number | null
   createdAt?: string
 }
 
@@ -283,4 +292,54 @@ export interface AppRelease {
   enabled: boolean
   createdAt?: number
   updatedAt?: number
+}
+
+export interface DocumentItem {
+  id: string
+  title: string
+  category: string
+  summary: string
+  tags?: string
+  status: string
+  currentVersion?: string
+  updatedAt?: number
+  versionCount?: number
+}
+
+export interface DocVersion {
+  id: string
+  version: string
+  status: string
+  summary?: string
+  sourceName?: string
+  publishedAt?: number | null
+  createdAt?: number
+  sectionCount?: number
+}
+
+export interface DocSection {
+  id: string
+  anchor: string
+  headingPath: string
+  ord: number
+  summary?: string
+  preview?: string
+  tokens?: number
+}
+
+export interface DocumentDetail {
+  doc: DocumentItem
+  versions: DocVersion[]
+  sections: DocSection[]
+  versionId: string
+}
+
+export interface DocumentUploadResult {
+  docId: string
+  versionId: string
+  version: string
+  summary: string
+  sectionCount: number
+  markdownPreview: string
+  sections: { anchor: string; headingPath: string; summary: string }[]
 }

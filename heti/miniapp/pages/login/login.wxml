@@ -1,7 +1,7 @@
 <view class="page">
   <view class="hero">
     <image class="logo logo-img" src="/images/logo.png" mode="aspectFit" />
-    <view class="app-name">核体 HeTi</view>
+    <view class="app-name">核体 - HeTi</view>
   </view>
 
   <view class="form-card">

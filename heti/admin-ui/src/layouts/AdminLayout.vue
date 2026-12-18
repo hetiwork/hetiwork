@@ -2,7 +2,7 @@
   <div class="admin-shell">
     <aside class="sidebar" :class="{ collapsed: isCollapse, 'mobile-open': mobileOpen }">
       <div class="sidebar-brand">
-        <BrandMark :show-text="!isCollapse" :name="siteName" sub="智能体运营管理后台" light />
+        <BrandMark :show-text="!isCollapse" :name="siteName" sub="企业级智能体平台" light />
       </div>
       <el-menu
         :default-active="activeMenu"
@@ -17,7 +17,7 @@
       >
         <el-menu-item index="/dashboard">
           <el-icon><DataBoard /></el-icon>
-          <template #title>仪表盘</template>
+          <template #title>平台概览</template>
         </el-menu-item>
         <el-menu-item index="/users">
           <el-icon><User /></el-icon>
@@ -43,6 +43,10 @@
           <el-icon><Bell /></el-icon>
           <template #title>通知管理</template>
         </el-menu-item>
+        <el-menu-item index="/documents">
+          <el-icon><FolderOpened /></el-icon>
+          <template #title>文档中心</template>
+        </el-menu-item>
         <el-menu-item index="/models">
           <el-icon><Cpu /></el-icon>
           <template #title>模型预设</template>
@@ -65,8 +69,8 @@
         </el-menu-item>
       </el-menu>
       <div class="sidebar-footer" v-if="!isCollapse">
-        <div class="sidebar-footer-title">核体 HeTi</div>
-        <div class="sidebar-footer-sub">智能体运营管理入口</div>
+        <div class="sidebar-footer-title">核体 - HeTi</div>
+        <div class="sidebar-footer-sub">企业级智能体平台</div>
       </div>
     </aside>
 

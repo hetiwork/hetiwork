@@ -83,10 +83,57 @@ pub async fn list_connections() -> Result<String, String> {
                 "database": c.database,
                 "readOnly": c.read_only,
                 "enabled": c.enabled,
+                "description": c.description,
             })
         })
         .collect();
     Ok(Value::Array(list).to_string())
+}
+
+/// 语义目录：连接用途 + 表/视图/字段描述 + 关系（优先让模型先看这个）
+pub async fn catalog() -> Result<String, String> {
+    let settings = load_settings();
+    let list: Vec<Value> = settings
+        .db_connections
+        .iter()
+        .map(|c| {
+            let semantic = semantic_of(&c.semantic_json, None);
+            json!({
+                "connectionId": c.id,
+                "name": c.name,
+                "dbType": c.db_type,
+                "database": c.database,
+                "readOnly": c.read_only,
+                "description": c.description,
+                "tables": semantic,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "connections": list,
+        "hint": "优先根据语义目录选择连接与表/视图；需要实时结构时再调用 heti_db_inspect_schema，查询用 heti_db_query（只读）。"
+    })
+    .to_string())
+}
+
+fn semantic_of(raw: &str, table_pattern: Option<&str>) -> Vec<Value> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_str::<Value>(raw) else { return Vec::new() };
+    let Some(tables) = value.get("tables").and_then(|v| v.as_array()) else { return Vec::new() };
+    tables
+        .iter()
+        .filter(|t| {
+            if let Some(p) = table_pattern {
+                t.get("name").and_then(|v| v.as_str()).map(|n| n.contains(p)).unwrap_or(false)
+            } else {
+                true
+            }
+        })
+        .take(200)
+        .cloned()
+        .collect()
 }
 
 fn is_read_only_sql(sql: &str) -> bool {
@@ -244,10 +291,12 @@ pub async fn inspect_schema(cid: &str, table_pattern: Option<&str>) -> Result<St
             .cmp(b.get("name").and_then(|v| v.as_str()).unwrap_or(""))
     });
     let truncated = tables.len() > 200;
+    let semantic = semantic_of(&conn.semantic_json, table_pattern);
     Ok(json!({
         "connectionId": cid,
         "tables": tables.into_iter().take(200).collect::<Vec<_>>(),
         "truncated": truncated,
+        "semantic": semantic,
     })
     .to_string())
 }

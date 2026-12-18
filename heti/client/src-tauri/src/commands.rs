@@ -52,6 +52,17 @@ pub fn set_gateway_url(state: State<'_, AppState>, url: String) -> Result<(), St
 }
 
 #[tauri::command]
+pub fn set_screenshot_shortcut(state: State<'_, AppState>, shortcut: String) -> Result<(), String> {
+    let shortcut = shortcut.trim().to_string();
+    if shortcut.len() > 80 {
+        return Err("快捷键过长".to_string());
+    }
+    let mut settings = state.settings.write().unwrap();
+    settings.screenshot_shortcut = shortcut;
+    st::save_settings(&settings)
+}
+
+#[tauri::command]
 pub fn set_default_preset(state: State<'_, AppState>, preset_id: String) -> Result<(), String> {
     let mut settings = state.settings.write().unwrap();
     settings.default_preset_id = Some(preset_id);
@@ -265,7 +276,15 @@ pub async fn create_task(
     } else if has_prompt {
         state.set_status(&task.id, "Running");
         let model = opencode::model_ref_for(&state, preset_id.as_deref());
-        let mut body = json!({ "parts": [{ "type": "text", "text": prompt }] });
+        let mut parts: Vec<serde_json::Value> = Vec::new();
+        if let Some(catalog) = crate::capabilities::knowledge::catalog_prompt().await {
+            parts.push(json!({ "type": "text", "text": catalog, "synthetic": true }));
+        }
+        if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&prompt) {
+            parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
+        }
+        parts.push(json!({ "type": "text", "text": prompt }));
+        let mut body = json!({ "parts": parts });
         if let Some(m) = model {
             body["model"] = m;
         }
@@ -322,34 +341,67 @@ pub async fn send_message(
         }
     }
     let model = opencode::model_ref_for(&state, preset_id.as_deref());
-    let mut parts = vec![json!({ "type": "text", "text": text })];
+    let mut parts: Vec<serde_json::Value> = Vec::new();
+    if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&text) {
+        parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
+    }
+    parts.push(json!({ "type": "text", "text": text }));
     let mut names: Vec<String> = Vec::new();
     let mut paths: Vec<String> = Vec::new();
+    let mut image_count = 0usize;
+    let mut parsed_docs: Vec<String> = Vec::new();
     if let Some(list) = attachments.as_ref().filter(|l| !l.is_empty()) {
         for a in list {
             let data = a.data.trim();
             if data.is_empty() {
                 continue;
             }
-            // OpenCode file part：data URL 随消息发送，模型直接可见
-            let url = format!("data:{};base64,{}", a.mime, data);
-            parts.push(json!({ "type": "file", "mime": a.mime, "filename": a.name, "url": url }));
+            let path = a.path.as_deref().filter(|s| !s.is_empty());
             names.push(a.name.clone());
-            if let Some(p) = a.path.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(p) = path {
                 paths.push(p.to_string());
+            }
+            // 模型只原生支持图片 file part；文档先提取为文本，避免污染会话历史导致后续请求全部失败
+            if a.mime.starts_with("image/") {
+                let url = format!("data:{};base64,{}", a.mime, data);
+                parts.push(json!({ "type": "file", "mime": a.mime, "filename": a.name, "url": url }));
+                image_count += 1;
+            } else if let Some(p) = path {
+                if let Some(text) = crate::capabilities::docs::parse_for_prompt(p, 20000) {
+                    parts.push(json!({
+                        "type": "text",
+                        "text": format!("\n\n【附件内容：{}】\n{}", a.name, text)
+                    }));
+                    parsed_docs.push(a.name.clone());
+                }
             }
         }
     }
     if !names.is_empty() {
         let mut note = format!(
-            "\n\n（用户随本条消息上传了 {} 个附件：{}，内容已随消息提供）",
+            "\n\n（用户随本条消息上传了 {} 个附件：{}）",
             names.len(),
             names.join("、")
         );
-        if !paths.is_empty() {
-            note.push_str(&format!("\n附件已保存到本地，也可用工具按路径读取：{}", paths.join("；")));
+        if image_count > 0 {
+            note.push_str("\n图片已随消息提供。");
         }
-        parts[0] = json!({ "type": "text", "text": format!("{}{}", text, note) });
+        if !parsed_docs.is_empty() {
+            note.push_str(&format!("\n文档内容已提取：{}。", parsed_docs.join("、")));
+        }
+        if !paths.is_empty() {
+            note.push_str(&format!("\n附件已保存到本地：{}", paths.join("；")));
+        }
+        let text_index = parts
+            .iter()
+            .position(|p| {
+                p.get("type").and_then(|v| v.as_str()) == Some("text")
+                    && !p.get("synthetic").and_then(|v| v.as_bool()).unwrap_or(false)
+            })
+            .unwrap_or(0);
+        if let Some(existing) = parts[text_index].get("text").and_then(|v| v.as_str()) {
+            parts[text_index] = json!({ "type": "text", "text": format!("{}{}", existing, note) });
+        }
     }
     let mut body = json!({ "parts": parts });
     if let Some(m) = model {
@@ -641,6 +693,14 @@ pub async fn preview_artifact(path: String) -> Result<ArtifactPreview, String> {
         data_url: None,
         text: None,
     };
+    // Office/PDF/媒体文件直接内联为 data URL，避免 asset 协议在部分环境不可用导致预览空白
+    let inline_data = if meta.len() <= 20 * 1024 * 1024 {
+        std::fs::read(p)
+            .ok()
+            .map(|bytes| format!("data:{};base64,{}", base.mime, base64::engine::general_purpose::STANDARD.encode(bytes)))
+    } else {
+        None
+    };
     if IMAGE_EXTS.contains(&ext.as_str()) {
         if meta.len() > 8 * 1024 * 1024 {
             return Ok(ArtifactPreview { kind: "binary".to_string(), ..base });
@@ -653,8 +713,50 @@ pub async fn preview_artifact(path: String) -> Result<ArtifactPreview, String> {
         );
         return Ok(ArtifactPreview { kind: "image".to_string(), data_url: Some(data_url), ..base });
     }
+    // 视频 / 音频通过 asset 协议直接预览
+    const VIDEO_EXTS: [&str; 5] = ["mp4", "mov", "m4v", "webm", "ogv"];
+    const AUDIO_EXTS: [&str; 6] = ["mp3", "wav", "m4a", "aac", "ogg", "flac"];
+    if VIDEO_EXTS.contains(&ext.as_str()) {
+        if inline_data.is_none() {
+            return Ok(ArtifactPreview { kind: "binary".to_string(), ..base });
+        }
+        return Ok(ArtifactPreview { kind: "video".to_string(), data_url: inline_data, ..base });
+    }
+    if AUDIO_EXTS.contains(&ext.as_str()) {
+        return Ok(ArtifactPreview { kind: "audio".to_string(), data_url: inline_data, ..base });
+    }
+    // Word / Excel / PDF 由客户端用专用渲染器直接预览
+    if ext == "docx" {
+        if inline_data.is_none() {
+            return Ok(base);
+        }
+        return Ok(ArtifactPreview { kind: "docx".to_string(), data_url: inline_data, ..base });
+    }
+    if ext == "xlsx" || ext == "xls" {
+        if inline_data.is_none() {
+            return Ok(base);
+        }
+        return Ok(ArtifactPreview { kind: "xlsx".to_string(), data_url: inline_data, ..base });
+    }
+    if ext == "pdf" {
+        if inline_data.is_none() {
+            return Ok(base);
+        }
+        return Ok(ArtifactPreview { kind: "pdf".to_string(), data_url: inline_data, ..base });
+    }
+    // PPT 暂以文本方式预览（版式渲染后续接入）
+    if ext == "pptx" {
+        if let Ok(markdown) = crate::capabilities::docs::parse(&path) {
+            let text = format!(
+                "（PPT 内容文本预览，版式可能简化；可使用“系统打开”查看原文件）\n\n{}",
+                markdown.chars().take(200_000).collect::<String>()
+            );
+            return Ok(ArtifactPreview { kind: "text".to_string(), text: Some(text), ..base });
+        }
+        return Ok(base);
+    }
     if TEXT_EXTS.contains(&ext.as_str()) || base.mime.starts_with("text/") {
-        if meta.len() > 256 * 1024 {
+        if meta.len() > 1024 * 1024 {
             return Ok(ArtifactPreview { kind: "binary".to_string(), ..base });
         }
         let bytes = std::fs::read(p).map_err(|e| format!("读取文件失败：{e}"))?;
@@ -662,6 +764,102 @@ pub async fn preview_artifact(path: String) -> Result<ArtifactPreview, String> {
         return Ok(ArtifactPreview { kind: "text".to_string(), text: Some(text), ..base });
     }
     Ok(base)
+}
+
+// 删除交付物：移除本地记录与文件，并通知服务器清理
+#[tauri::command]
+pub async fn delete_artifact(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+    artifact_id: String,
+) -> Result<(), String> {
+    let Some(artifact) = state.remove_artifact(&task_id, &artifact_id) else {
+        return Err("交付物不存在或已删除".to_string());
+    };
+    if let Some(path) = &artifact.path {
+        if let Ok(home) = st::heti_home() {
+            let home_str = home.to_string_lossy().to_string();
+            if path.starts_with(&home_str) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    state.queue_sync(&task_id);
+    let _ = gateway::delete_artifact_blob(&state, &task_id, &artifact.name).await;
+    let _ = app.emit("tasks:changed", ());
+    Ok(())
+}
+
+// 截图：调用系统截图工具（macOS 可框选），结果作为附件暂存到任务工作区
+#[tauri::command]
+pub async fn capture_screenshot(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<StagedAttachment, String> {
+    let _ = &state;
+    let dir = st::heti_home()?.join("screenshots");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建截图目录失败：{e}"))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let path = dir.join(format!("screenshot-{stamp}.png"));
+
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("screencapture")
+            .arg("-i")
+            .arg("-x")
+            .arg(&path)
+            .status()
+            .map_err(|e| format!("无法启动截图工具：{e}"))?;
+        if !status.success() && !path.exists() {
+            return Err("已取消截图".to_string());
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let escaped = path.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing;              $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;              $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;              $g=[System.Drawing.Graphics]::FromImage($bmp);              $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);              $bmp.Save('{escaped}',[System.Drawing.Imaging.ImageFormat]::Png);              $g.Dispose(); $bmp.Dispose()"
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .status()
+            .map_err(|e| format!("无法启动截图工具：{e}"))?;
+        if !status.success() && !path.exists() {
+            return Err("截图失败".to_string());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let path_str = path.to_string_lossy().to_string();
+        let candidates: Vec<(&str, Vec<&str>)> = vec![
+            ("gnome-screenshot", vec!["-f", &path_str]),
+            ("spectacle", vec!["-b", "-n", "-o", &path_str]),
+            ("scrot", vec![&path_str]),
+        ];
+        let mut ok = false;
+        for (cmd, args) in candidates {
+            if std::process::Command::new(cmd).args(args).status().map(|s| s.success()).unwrap_or(false) {
+                ok = true;
+                break;
+            }
+        }
+        if !ok && !path.exists() {
+            return Err("未找到可用的截图工具（gnome-screenshot / spectacle / scrot）".to_string());
+        }
+    }
+
+    if !path.exists() {
+        return Err("已取消截图".to_string());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取截图失败：{e}"))?;
+    if bytes.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return Err("已取消截图".to_string());
+    }
+    let staged = stage_attachment(&task_id, &format!("screenshot-{stamp}.png"), "image/png", bytes)?;
+    let _ = std::fs::remove_file(&path);
+    Ok(staged)
 }
 
 // 交付物另存为（下载）：目标路径由前端保存对话框选择
@@ -868,8 +1066,13 @@ pub fn get_capabilities_status(state: State<'_, AppState>) -> Result<Capabilitie
     })
 }
 
-const TOOLS: [&str; 10] = [
+const TOOLS: [&str; 15] = [
     "heti_db_list_connections",
+    "heti_db_catalog",
+    "heti_api_catalog",
+    "heti_knowledge_catalog",
+    "heti_knowledge_search",
+    "heti_knowledge_read",
     "heti_db_inspect_schema",
     "heti_db_query",
     "heti_db_execute",

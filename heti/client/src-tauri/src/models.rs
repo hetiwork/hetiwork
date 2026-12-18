@@ -1,5 +1,6 @@
 // 与前端 src/types.ts 一一对应的数据模型（camelCase 序列化）
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +68,10 @@ pub struct DbConnection {
     pub username: String,
     pub read_only: bool,
     pub enabled: bool,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub semantic_json: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +81,26 @@ pub struct ApiEndpointDef {
     pub name: String,
     pub method: String,
     pub path: String,
+    pub description: String,
+    #[serde(default)]
+    pub params: Vec<ApiParamDef>,
+    #[serde(default)]
+    pub response: Option<Value>,
+    #[serde(default)]
+    pub errors: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiParamDef {
+    pub name: String,
+    #[serde(rename = "in", default)]
+    pub location: String,
+    #[serde(rename = "type", default)]
+    pub param_type: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
     pub description: String,
 }
 
@@ -100,6 +125,12 @@ pub struct Settings {
     pub default_preset_id: Option<String>,
     pub db_connections: Vec<DbConnection>,
     pub api_connectors: Vec<ApiConnector>,
+    #[serde(default = "default_screenshot_shortcut")]
+    pub screenshot_shortcut: String,
+}
+
+pub fn default_screenshot_shortcut() -> String {
+    "CommandOrControl+Shift+A".to_string()
 }
 
 impl Default for Settings {
@@ -112,6 +143,7 @@ impl Default for Settings {
             default_preset_id: None,
             db_connections: Vec::new(),
             api_connectors: Vec::new(),
+            screenshot_shortcut: default_screenshot_shortcut(),
         }
     }
 }

@@ -1,6 +1,8 @@
 package ai.heti.routes
 
 import ai.heti.db.Db
+import ai.heti.service.DocsService
+import ai.heti.service.SemanticDraft
 import ai.heti.security.Crypto
 import ai.heti.security.Security
 import ai.heti.security.requireAdmin
@@ -449,6 +451,187 @@ fun Route.adminRoutes() {
             call.ok("message" to "已发送给 ${userIds.size} 位用户", "count" to userIds.size)
         }
 
+        // ---------------------------------------------------------- 文档中心
+        get("/documents") {
+            call.requireAdmin() ?: return@get
+            val rows = Db.list(
+                "SELECT d.id,d.title,d.category,d.summary,d.tags,d.status,d.current_version,d.updated_at," +
+                    " (SELECT COUNT(*) FROM doc_version v WHERE v.doc_id=d.id) AS version_count" +
+                    " FROM doc d ORDER BY d.updated_at DESC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "category" to it.getString(3),
+                    "summary" to (it.getString(4) ?: ""), "tags" to (it.getString(5) ?: ""),
+                    "status" to it.getString(6), "currentVersion" to (it.getString(7) ?: ""),
+                    "updatedAt" to it.getLong(8), "versionCount" to it.getInt(9)
+                )
+            }
+            call.respond(arr(rows))
+        }
+
+        post("/documents") {
+            call.requireAdmin() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val fileName = b.str("fileName")?.trim().orEmpty()
+            val mime = b.str("mime")?.trim().orEmpty()
+            val contentBase64 = b.str("contentBase64").orEmpty()
+            if (fileName.isEmpty() || contentBase64.isEmpty()) return@post call.badRequest("缺少文件")
+            val bytes = runCatching { java.util.Base64.getDecoder().decode(contentBase64) }
+                .getOrElse { return@post call.badRequest("文件内容不是合法 Base64") }
+            val markdown = runCatching { DocsService.convertToMarkdown(fileName, mime, bytes) }
+                .getOrElse { return@post call.badRequest(it.message ?: "文档转换失败") }
+            val sections = DocsService.sectionize(markdown)
+            if (sections.isEmpty()) return@post call.badRequest("文档内容为空或无法切分")
+            val autoSummary = b.str("summary")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: DocsService.summaryOf(markdown)
+            val version = b.str("version")?.trim()?.takeIf { it.isNotEmpty() } ?: "v1.0"
+            val docIdIn = b.str("docId")?.trim()?.takeIf { it.isNotEmpty() }
+            val now = Db.now()
+            val docId: String
+            if (docIdIn == null) {
+                docId = Db.uuid()
+                val title = b.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: fileName.substringBeforeLast('.')
+                val category = b.str("category")?.trim()?.takeIf { it.isNotEmpty() } ?: "未分类"
+                Db.exec(
+                    "INSERT INTO doc(id,title,category,summary,tags,status,current_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    docId, title.take(300), category.take(100), autoSummary, b.str("tags").orEmpty(),
+                    "draft", null, now, now
+                )
+            } else {
+                val exists = Db.count("SELECT COUNT(*) FROM doc WHERE id=?", docIdIn) > 0L
+                if (!exists) return@post call.notFound("文档不存在")
+                docId = docIdIn
+                b.str("title")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET title=? WHERE id=?", it, docId) }
+                b.str("category")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET category=? WHERE id=?", it, docId) }
+                Db.exec("UPDATE doc SET updated_at=? WHERE id=?", now, docId)
+            }
+            val versionId = Db.uuid()
+            Db.exec(
+                "INSERT INTO doc_version(id,doc_id,version,markdown,summary,source_name,source_mime,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                versionId, docId, version, markdown, autoSummary, fileName.take(300), mime.take(128), "draft", now
+            )
+            Db.tx { c ->
+                c.prepareStatement("INSERT INTO doc_section(id,doc_id,version_id,anchor,heading_path,ord,content,summary,tokens) VALUES(?,?,?,?,?,?,?,?,?)").use { ps ->
+                    sections.forEachIndexed { index, sec ->
+                        ps.setString(1, Db.uuid())
+                        ps.setString(2, docId)
+                        ps.setString(3, versionId)
+                        ps.setString(4, sec.anchor)
+                        ps.setString(5, sec.headingPath.take(1000))
+                        ps.setInt(6, index)
+                        ps.setString(7, sec.content)
+                        ps.setString(8, sec.summary)
+                        ps.setInt(9, sec.tokens)
+                        ps.executeUpdate()
+                    }
+                }
+            }
+            call.respond(
+                obj(
+                    "docId" to docId, "versionId" to versionId, "version" to version,
+                    "summary" to autoSummary, "sectionCount" to sections.size,
+                    "markdownPreview" to markdown.take(2000),
+                    "sections" to arr(sections.map { obj("anchor" to it.anchor, "headingPath" to it.headingPath, "summary" to it.summary) })
+                )
+            )
+        }
+
+        get("/documents/{id}") {
+            call.requireAdmin() ?: return@get
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少 ID")
+            val doc = Db.one("SELECT id,title,category,summary,tags,status,current_version,created_at,updated_at FROM doc WHERE id=?", id) {
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "category" to it.getString(3),
+                    "summary" to (it.getString(4) ?: ""), "tags" to (it.getString(5) ?: ""),
+                    "status" to it.getString(6), "currentVersion" to (it.getString(7) ?: ""),
+                    "createdAt" to it.getLong(8), "updatedAt" to it.getLong(9)
+                )
+            } ?: return@get call.notFound("文档不存在")
+            val versions = Db.list(
+                "SELECT id,version,status,summary,source_name,published_at,created_at,(SELECT COUNT(*) FROM doc_section s WHERE s.version_id=doc_version.id) FROM doc_version WHERE doc_id=? ORDER BY created_at DESC",
+                id
+            ) {
+                obj(
+                    "id" to it.getString(1), "version" to it.getString(2), "status" to it.getString(3),
+                    "summary" to (it.getString(4) ?: ""), "sourceName" to (it.getString(5) ?: ""),
+                    "publishedAt" to (it.getObject(6) as? Long), "createdAt" to it.getLong(7),
+                    "sectionCount" to it.getInt(8)
+                )
+            }
+            val versionId = call.q("versionId").ifBlank {
+                versions.firstOrNull()?.let { (it as kotlinx.serialization.json.JsonObject)["id"]?.toString()?.trim('"') } ?: ""
+            }
+            val sections = if (versionId.isBlank()) emptyList() else Db.list(
+                "SELECT id,anchor,heading_path,ord,summary,left(content,400),tokens FROM doc_section WHERE version_id=? ORDER BY ord",
+                versionId
+            ) {
+                obj(
+                    "id" to it.getString(1), "anchor" to it.getString(2), "headingPath" to it.getString(3),
+                    "ord" to it.getInt(4), "summary" to (it.getString(5) ?: ""),
+                    "preview" to (it.getString(6) ?: ""), "tokens" to it.getInt(7)
+                )
+            }
+            call.respond(obj("doc" to doc, "versions" to arr(versions), "sections" to arr(sections), "versionId" to versionId))
+        }
+
+        put("/documents/{id}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            b.str("title")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET title=? WHERE id=?", it.take(300), id) }
+            b.str("category")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET category=? WHERE id=?", it.take(100), id) }
+            b.str("summary")?.let { Db.exec("UPDATE doc SET summary=? WHERE id=?", it, id) }
+            b.str("tags")?.let { Db.exec("UPDATE doc SET tags=? WHERE id=?", it, id) }
+            Db.exec("UPDATE doc SET updated_at=? WHERE id=?", Db.now(), id)
+            call.ok("message" to "已更新")
+        }
+
+        put("/documents/{id}/versions/{vid}") {
+            call.requireAdmin() ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少文档 ID")
+            val vid = call.parameters["vid"] ?: return@put call.badRequest("缺少版本 ID")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            b.str("summary")?.let { Db.exec("UPDATE doc_version SET summary=? WHERE id=? AND doc_id=?", it, vid, id) }
+            Db.exec("UPDATE doc SET updated_at=? WHERE id=?", Db.now(), id)
+            call.ok("message" to "已更新")
+        }
+
+        post("/documents/{id}/publish") {
+            call.requireAdmin() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少 ID")
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val versionId = b.str("versionId")?.trim().orEmpty()
+            val ver = if (versionId.isNotEmpty()) {
+                Db.one("SELECT version,summary FROM doc_version WHERE id=? AND doc_id=?", versionId, id) { it.getString(1) to (it.getString(2) ?: "") }
+                    ?: return@post call.notFound("版本不存在")
+            } else {
+                Db.one("SELECT version,summary FROM doc_version WHERE doc_id=? ORDER BY created_at DESC LIMIT 1", id) { it.getString(1) to (it.getString(2) ?: "") }
+                    ?: return@post call.notFound("文档还没有版本")
+            }
+            val now = Db.now()
+            if (versionId.isNotEmpty()) {
+                Db.exec("UPDATE doc_version SET status='published', published_at=? WHERE id=?", now, versionId)
+                Db.exec("UPDATE doc_version SET status='deprecated' WHERE doc_id=? AND id<>? AND status='published'", id, versionId)
+            } else {
+                Db.exec("UPDATE doc_version SET status='published', published_at=? WHERE doc_id=? AND version=?", now, id, ver.first)
+            }
+            val currentSummary = Db.one("SELECT NULLIF(summary,'') FROM doc WHERE id=?", id) { it.getString(1) }
+            Db.exec(
+                "UPDATE doc SET status='published', current_version=?, summary=COALESCE(?, summary), updated_at=? WHERE id=?",
+                ver.first, currentSummary ?: ver.second, now, id
+            )
+            call.ok("message" to "已发布", "version" to ver.first)
+        }
+
+        delete("/documents/{id}") {
+            call.requireAdmin() ?: return@delete
+            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少 ID")
+            Db.exec("DELETE FROM doc_section WHERE doc_id=?", id)
+            Db.exec("DELETE FROM doc_version WHERE doc_id=?", id)
+            Db.exec("DELETE FROM doc WHERE id=?", id)
+            call.ok("message" to "已删除")
+        }
+
         // ---------------------------------------------------------- 版本升级
         get("/app-releases") {
             call.requireAdmin() ?: return@get
@@ -613,7 +796,7 @@ fun Route.adminRoutes() {
         get("/db-templates") {
             call.requireAdmin() ?: return@get
             call.respond(arr(Db.list(
-                "SELECT id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at,password_mask,(password_enc IS NOT NULL)" +
+                "SELECT id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at,password_mask,(password_enc IS NOT NULL),description,semantic_json" +
                     " FROM db_template ORDER BY created_at DESC"
             ) {
                 obj(
@@ -622,7 +805,8 @@ fun Route.adminRoutes() {
                     "databaseName" to it.getString(6), "username" to it.getString(7),
                     "readOnly" to it.getBoolean(8), "enabled" to it.getBoolean(9),
                     "note" to it.getString(10), "createdAt" to it.getLong(11),
-                    "passwordMask" to it.getString(12), "hasPassword" to it.getBoolean(13)
+                    "passwordMask" to it.getString(12), "hasPassword" to it.getBoolean(13),
+                    "description" to (it.getString(14) ?: ""), "semanticJson" to (it.getString(15) ?: "")
                 )
             }))
         }
@@ -635,12 +819,12 @@ fun Route.adminRoutes() {
             if (name.isEmpty() || dbType.isEmpty()) return@post call.badRequest("名称与数据库类型不能为空")
             val dbPassword = b.str("password").orEmpty()
             Db.exec(
-                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,password_mask,password_enc,read_only,enabled,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,password_mask,password_enc,read_only,enabled,note,description,semantic_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 Db.uuid(), name, dbType, b.str("host").orEmpty(), b.int("port") ?: defaultPort(dbType),
                 b.str("databaseName").orEmpty(), b.str("username").orEmpty(),
                 maskSecret(dbPassword), Crypto.encrypt(dbPassword.takeIf { it.isNotBlank() }),
                 b.bool("readOnly") ?: true, b.bool("enabled") ?: true,
-                b.str("note").orEmpty(), Db.now()
+                b.str("note").orEmpty(), b.str("description").orEmpty(), b.str("semanticJson").orEmpty(), Db.now()
             )
             call.ok("message" to "已创建")
         }
@@ -661,6 +845,8 @@ fun Route.adminRoutes() {
             b.bool("readOnly")?.let { Db.exec("UPDATE db_template SET read_only=? WHERE id=?", it, id) }
             b.bool("enabled")?.let { Db.exec("UPDATE db_template SET enabled=? WHERE id=?", it, id) }
             b.str("note")?.let { Db.exec("UPDATE db_template SET note=? WHERE id=?", it, id) }
+            b.str("description")?.let { Db.exec("UPDATE db_template SET description=? WHERE id=?", it, id) }
+            b.str("semanticJson")?.let { Db.exec("UPDATE db_template SET semantic_json=? WHERE id=?", it, id) }
             call.ok("message" to "已更新")
         }
 
@@ -668,6 +854,28 @@ fun Route.adminRoutes() {
             call.requireAdmin() ?: return@delete
             call.parameters["id"]?.let { Db.exec("DELETE FROM db_template WHERE id=?", it) }
             call.ok("message" to "已删除")
+        }
+
+        post("/db-templates/{id}/semantic/draft") {
+            call.requireAdmin() ?: return@post
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少 ID")
+            val tpl = Db.one(
+                "SELECT db_type,host,port,database_name,username,password_enc FROM db_template WHERE id=?", id
+            ) {
+                obj(
+                    "dbType" to it.getString(1), "host" to (it.getString(2) ?: "127.0.0.1"),
+                    "port" to ((it.getObject(3) as? Int) ?: 5432), "databaseName" to (it.getString(4) ?: ""),
+                    "username" to (it.getString(5) ?: ""),
+                    "password" to (Crypto.decrypt(it.getString(6)) ?: "")
+                )
+            } ?: return@post call.notFound("模板不存在")
+            val result = runCatching {
+                SemanticDraft.generate(
+                    tpl.str("dbType") ?: "", tpl.str("host") ?: "", (tpl.long("port") ?: 0).toInt(),
+                    tpl.str("databaseName") ?: "", tpl.str("username") ?: "", tpl.str("password") ?: ""
+                )
+            }.getOrElse { return@post call.badRequest(it.message ?: "生成草稿失败") }
+            call.respond(obj("semanticJson" to result))
         }
 
         get("/db-audits") {
@@ -779,7 +987,7 @@ fun Route.adminRoutes() {
                 else -> null
             } ?: return@post call.notFound("用户不存在")
             val result = WeChatService.notify(
-                uid, "task_done", "核体 HeTi 通知测试",
+                uid, "task_done", "核体 - HeTi 通知测试",
                 "收到这条消息说明服务号模板消息配置成功。", null
             )
             val mpOpenid = WeChatService.mpOpenidOf(uid)

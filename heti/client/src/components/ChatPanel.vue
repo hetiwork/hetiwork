@@ -58,6 +58,15 @@ const statusText = computed(() => {
   return task.value ? map[task.value.status] ?? task.value.status : "";
 });
 
+const screenshotShortcutLabel = computed(() => {
+  const raw = store.settings?.screenshotShortcut || "CommandOrControl+Shift+A";
+  return raw
+    .replace(/CommandOrControl|Command|Control|Cmd|Ctrl/gi, (m) => (/mac/i.test(navigator.platform) ? "⌘" : "Ctrl"))
+    .replace(/Shift/gi, "⇧")
+    .replace(/Alt|Option/gi, "⌥")
+    .replace(/\+/g, "");
+});
+
 const presets = computed(() =>
   (store.settings?.modelPresets ?? []).filter((p) => p.enabled)
 );
@@ -80,7 +89,9 @@ function parsePart(part: Record<string, unknown>): RenderPart {
   if (type === "text") {
     return {
       kind: "text",
-      html: renderMarkdown(brandify(stripArtifactPaths(String(part.text ?? "")))),
+      html: renderMarkdown(
+        brandify(stripArtifactPaths(String(part.text ?? ""))).replace(/【引用[:：][^】]*】/g, ""),
+      ),
       title: "",
       status: "",
       raw: "",
@@ -120,8 +131,7 @@ const PATH_EXT_RE =
   /\.(png|jpe?g|gif|webp|svg|bmp|pdf|docx?|xlsx?|pptx?|rtf|csv|tsv|jsonl?|parquet|txt|md|html?|zip|tar|gz|mp4|mp3|wav|rs|ts|js|py|kt|java|go|c|h|cpp|sh|css|vue|sql)$/i;
 
 // 品牌化：屏蔽 OpenCode 自我介绍与字样
-const HEITI_SELF_INTRO =
-  "我是核体-HeTi, 政企单位内部智能体平台（符合内部数据安全与日志审计要求，数据不出网, 模型本地私有化部署）。";
+const HEITI_SELF_INTRO = "我是核体 - HeTi，是企业内部自主可控的智能体平台。";
 
 const POSITIONING_RULES: [RegExp, string][] = [
   [/而不是编程或代码助手/g, "专注于日常办公事务"],
@@ -161,13 +171,16 @@ function brandify(text: string): string {
   const segments = out.split(/(```[\s\S]*?```)/g);
   for (let i = 0; i < segments.length; i++) {
     if (i % 2 === 1) continue;
-    let seg = segments[i].replace(/opencode/gi, "核体 HeTi");
+    let seg = segments[i]
+      .replace(/opencode/gi, "核体 - HeTi")
+      .replace(/核体HeTi/g, "核体 - HeTi")
+      .replace(/核体 HeTi/g, "核体 - HeTi");
     for (const [re, to] of POSITIONING_RULES) seg = seg.replace(re, to);
     segments[i] = seg;
   }
   out = segments.join("");
   // 3) 安装命令（即使在代码块中）也不展示
-  out = out.replace(/npm install -g 核体 HeTi/gi, "请联系单位管理员获取安装包");
+  out = out.replace(/npm install -g 核体 - HeTi/gi, "请联系单位管理员获取安装包");
   return out.replace(/npm install/gi, "请联系单位管理员获取安装包");
 }
 
@@ -182,6 +195,7 @@ function stripArtifactPaths(text: string): string {
 
 function messageParts(m: ChatMessage): RenderPart[] {
   return m.parts
+    .filter((p) => p.synthetic !== true)
     .filter((p) => !HIDDEN_PART_TYPES.has(String(p.type ?? "")))
     .map(parsePart)
     // 隐藏失败/未知的工具调用与无法识别的过程片段，减少过程噪音
@@ -224,6 +238,18 @@ function modelShort(model: string | null): string {
   if (!model) return "";
   const parts = model.split("/");
   return parts[parts.length - 1];
+}
+
+function citationsOf(m: ChatMessage): string[] {
+  const set = new Set<string>();
+  for (const p of m.parts) {
+    if (p.synthetic === true || String(p.type) !== "text") continue;
+    const text = String(p.text ?? "");
+    for (const match of text.matchAll(/【引用[:：]\s*([^】]+)】/g)) {
+      if (match[1]?.trim()) set.add(match[1].trim());
+    }
+  }
+  return Array.from(set);
 }
 
 function isImageArtifact(a: Artifact): boolean {
@@ -355,11 +381,13 @@ onMounted(() => {
         : presets.value[0].id;
   }
   document.addEventListener("click", onDocClick);
+  window.addEventListener("heti:screenshot", onScreenshotShortcut);
   scrollToBottom();
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("click", onDocClick);
+  window.removeEventListener("heti:screenshot", onScreenshotShortcut);
 });
 
 function onDocClick() {
@@ -521,6 +549,37 @@ async function onMessageListClick(e: MouseEvent) {
   }
 }
 
+async function takeScreenshot() {
+  if (!store.currentTaskId) {
+    store.showToast("请先选择或新建任务后再截图");
+    return;
+  }
+  try {
+    const staged = await api.captureScreenshot(store.currentTaskId);
+    pendingAttachments.value.push(toPending(staged));
+    store.showToast(`截图已添加为附件（快捷键 ${screenshotShortcutLabel.value}）`);
+    scrollToBottom();
+  } catch (e) {
+    const msg = String(e);
+    store.showToast(msg.includes("取消") ? "已取消截图" : `截图失败：${msg}`);
+  }
+}
+
+function onScreenshotShortcut() {
+  void takeScreenshot();
+}
+
+async function deleteArtifact(a: Artifact) {
+  if (!task.value?.id) return;
+  if (!window.confirm(`确定删除交付物「${a.name}」吗？删除后不可恢复。`)) return;
+  try {
+    await api.deleteArtifact(task.value.id, a.id);
+    store.showToast("交付物已删除");
+  } catch (e) {
+    store.showToast(`删除失败：${String(e)}`);
+  }
+}
+
 async function openArtifactPreview(a: Artifact) {
   if (!a.path) {
     previewPath.value = null;
@@ -598,7 +657,7 @@ function closePreview() {
 
       <Transition name="drawer">
         <div v-if="showArtifacts" class="drawer-wrap">
-          <ArtifactDrawer :artifacts="task.artifacts" @preview="openArtifactPreview" />
+          <ArtifactDrawer :artifacts="task.artifacts" @preview="openArtifactPreview" @delete="deleteArtifact" />
         </div>
       </Transition>
 
@@ -662,6 +721,9 @@ function closePreview() {
                 <span class="msg-artifact-action">{{ isImageArtifact(a) ? "查看" : "预览 / 下载" }}</span>
               </button>
             </div>
+            <div v-if="citationsOf(m).length" class="citations">
+              <span v-for="c in citationsOf(m)" :key="c" class="citation-chip">📄 引用：{{ c }}</span>
+            </div>
             <div v-if="!m.parts.length" class="typing">…</div>
             <div class="msg-meta-row">
               <span>{{ formatMsgTime(m.createdAt) }}</span>
@@ -718,6 +780,16 @@ function closePreview() {
           </div>
         </div>
         <div class="composer-row">
+          <button
+            class="attach-btn screenshot-btn"
+            :title="`截图并作为附件（${screenshotShortcutLabel}，可在设置中修改）`"
+            @click="takeScreenshot"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+              <circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6" />
+            </svg>
+          </button>
           <button class="attach-btn" title="上传附件（图片/Office/文本）" @click="attach">＋</button>
           <textarea
             ref="composer"
@@ -736,6 +808,7 @@ function closePreview() {
             发送
           </button>
         </div>
+        <div class="screenshot-hint">截图快捷键：{{ screenshotShortcutLabel }}（可在设置中修改）</div>
       </div>
     </template>
 
@@ -926,7 +999,7 @@ function closePreview() {
   margin-top: 2px;
 }
 .msg-avatar.user {
-  background: var(--user-avatar);
+  background: var(--brand);
 }
 
 /* 用户消息：右侧绿色气泡（微信风格） */
@@ -1313,6 +1386,18 @@ html[data-theme="dark"] .md :deep(.md-code) {
 .send-btn:disabled {
   opacity: 0.4;
 }
+.screenshot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.screenshot-hint {
+  font-size: 11px;
+  color: var(--text-sub);
+  text-align: right;
+  line-height: 1.2;
+}
 .chat-empty {
   flex: 1;
   display: flex;
@@ -1471,4 +1556,19 @@ html[data-theme="dark"] .md :deep(.md-code) {
   padding: 6px 0 10px;
 }
 .tool-btn.stop:disabled { opacity: 0.5; cursor: default; }
+
+.citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.citation-chip {
+  font-size: 11px;
+  color: var(--text-sub);
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
 </style>

@@ -18,6 +18,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(AppState::load())
         .setup(|app| {
             // 循环任务定时器：每 30 秒检查一次到点规则（创建时不再立即执行）
@@ -50,6 +51,7 @@ fn main() {
             commands::set_theme,
             commands::set_gateway_url,
             commands::set_default_preset,
+            commands::set_screenshot_shortcut,
             commands::restore_session,
             commands::send_sms_code,
             commands::login_with_code,
@@ -67,6 +69,8 @@ fn main() {
             commands::upload_attachment,
             commands::upload_attachment_base64,
             commands::preview_artifact,
+            commands::delete_artifact,
+            commands::capture_screenshot,
             commands::copy_artifact,
             commands::check_recurring_tasks,
             commands::reply_permission,

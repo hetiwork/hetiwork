@@ -1,6 +1,3 @@
--- 核体 HeTi 运营平台数据库结构（PostgreSQL 14+，开发环境与生产环境统一使用）
--- 所有主键为应用侧生成的 UUID（VARCHAR(36)）；时间戳统一为 epoch 毫秒 BIGINT。
-
 CREATE TABLE IF NOT EXISTS admin_user (
   id            VARCHAR(36) PRIMARY KEY,
   username      VARCHAR(64) NOT NULL UNIQUE,
@@ -147,7 +144,7 @@ CREATE TABLE IF NOT EXISTS db_audit (
   sql_digest      VARCHAR(500),
   duration_ms     BIGINT,
   status          VARCHAR(16) NOT NULL,
-  rows            INTEGER,
+  row_count       INTEGER,
   created_at      BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON db_audit(created_at);
@@ -167,15 +164,18 @@ CREATE INDEX IF NOT EXISTS idx_command_device ON device_command(device_id, statu
 CREATE TABLE IF NOT EXISTS wechat_binding (
   id         VARCHAR(36) PRIMARY KEY,
   user_id    VARCHAR(36) NOT NULL,
-  openid     VARCHAR(128) NOT NULL UNIQUE,
+  openid     VARCHAR(128) UNIQUE,
+  mp_openid  VARCHAR(128),
   unionid    VARCHAR(128),
   created_at BIGINT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_wechat_binding_user ON wechat_binding(user_id);
+CREATE INDEX IF NOT EXISTS idx_wechat_binding_unionid ON wechat_binding(unionid);
 
 CREATE TABLE IF NOT EXISTS system_setting (
-  key        VARCHAR(64) PRIMARY KEY,
-  value      TEXT NOT NULL,
-  updated_at BIGINT NOT NULL
+  setting_key   VARCHAR(64) PRIMARY KEY,
+  setting_value TEXT NOT NULL,
+  updated_at    BIGINT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS artifact_blob (
@@ -209,3 +209,56 @@ CREATE TABLE IF NOT EXISTS audit_event (
 CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_event(created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_event_user ON audit_event(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_event_category ON audit_event(category, created_at);
+
+CREATE TABLE IF NOT EXISTS app_release (
+  id           VARCHAR(36) PRIMARY KEY,
+  platform     VARCHAR(24) NOT NULL,
+  version      VARCHAR(32) NOT NULL,
+  download_url VARCHAR(1000) NOT NULL,
+  notes        TEXT,
+  enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at   BIGINT NOT NULL,
+  updated_at   BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS doc (
+  id              VARCHAR(36) PRIMARY KEY,
+  title           VARCHAR(300) NOT NULL,
+  category        VARCHAR(100) NOT NULL DEFAULT '未分类',
+  summary         TEXT,
+  tags            VARCHAR(500),
+  status          VARCHAR(20) NOT NULL DEFAULT 'draft',
+  current_version VARCHAR(32),
+  org_id          VARCHAR(36),
+  created_by      VARCHAR(36),
+  created_at      BIGINT NOT NULL,
+  updated_at      BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS doc_version (
+  id           VARCHAR(36) PRIMARY KEY,
+  doc_id       VARCHAR(36) NOT NULL,
+  version      VARCHAR(32) NOT NULL,
+  markdown     TEXT NOT NULL,
+  summary      TEXT,
+  source_name  VARCHAR(300),
+  source_mime  VARCHAR(128),
+  status       VARCHAR(20) NOT NULL DEFAULT 'draft',
+  published_at BIGINT,
+  created_by   VARCHAR(36),
+  created_at   BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_doc_version_doc ON doc_version(doc_id, created_at);
+
+CREATE TABLE IF NOT EXISTS doc_section (
+  id           VARCHAR(36) PRIMARY KEY,
+  doc_id       VARCHAR(36) NOT NULL,
+  version_id   VARCHAR(36) NOT NULL,
+  anchor       VARCHAR(200),
+  heading_path VARCHAR(1000),
+  ord          INT NOT NULL DEFAULT 0,
+  content      TEXT NOT NULL,
+  summary      TEXT,
+  tokens       INT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_doc_section_version ON doc_section(version_id, ord);

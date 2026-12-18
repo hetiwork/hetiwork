@@ -27,7 +27,7 @@ object ArtifactStore {
             val name = o.str("name")?.takeIf { it.isNotBlank() } ?: return@forEach
             if (Db.count("SELECT COUNT(*) FROM artifact_blob WHERE task_id=? AND name=?", taskId, name) > 0L) return@forEach
             val type = o.str("type") ?: "File"
-            val summary = o.str("summary") ?: "由核体 HeTi 智能体生成的交付物"
+            val summary = o.str("summary") ?: "由核体 - HeTi 智能体生成的交付物"
             val (bytes, mime) = generate(name, type, summary)
             save(taskId, name, mime, bytes)
         }
@@ -72,8 +72,8 @@ object ArtifactStore {
                 "pptx" -> pptx(name, summary) to "application/vnd.openxmlformats-officedocument.presentationml.presentation"
                 "csv" -> csv(summary) to "text/csv; charset=utf-8"
                 "json" -> "{\n  \"title\": \"${name.replace("\"", "")}\",\n  \"summary\": \"${summary.replace("\"", "")}\",\n  \"generatedBy\": \"HeTi\"\n}\n".toByteArray(Charsets.UTF_8) to "application/json; charset=utf-8"
-                "md" -> "# $name\n\n$summary\n\n> 由核体 HeTi 智能体生成。\n".toByteArray(Charsets.UTF_8) to "text/markdown; charset=utf-8"
-                else -> "$name\n\n$summary\n\n由核体 HeTi 智能体生成。\n".toByteArray(Charsets.UTF_8) to "text/plain; charset=utf-8"
+                "md" -> "# $name\n\n$summary\n\n> 由核体 - HeTi 智能体生成。\n".toByteArray(Charsets.UTF_8) to "text/markdown; charset=utf-8"
+                else -> "$name\n\n$summary\n\n由核体 - HeTi 智能体生成。\n".toByteArray(Charsets.UTF_8) to "text/plain; charset=utf-8"
             }
         }.getOrElse {
             log.warn("生成交付物文件失败，降级为文本: {} ({})", name, it.message)
@@ -90,7 +90,7 @@ object ArtifactStore {
                 run.fontSize = 18
             }
             doc.createParagraph().createRun().setText(summary)
-            doc.createParagraph().createRun().setText("本文件由核体 HeTi 智能体根据任务结果自动生成，可在运营后台或客户端在线查看与下载。")
+            doc.createParagraph().createRun().setText("本文件由核体 - HeTi 智能体根据任务结果自动生成，可在运营后台或客户端在线查看与下载。")
             val out = ByteArrayOutputStream()
             doc.write(out)
             return out.toByteArray()
@@ -114,7 +114,7 @@ object ArtifactStore {
             }
             sheet.createRow(3).apply {
                 createCell(0).setCellValue("来源")
-                createCell(1).setCellValue("核体 HeTi 智能体")
+                createCell(1).setCellValue("核体 - HeTi 智能体")
             }
             val out = ByteArrayOutputStream()
             wb.write(out)
@@ -136,5 +136,5 @@ object ArtifactStore {
     }
 
     private fun csv(summary: String): ByteArray =
-        ("字段,说明\n标题,$summary\n类型,数据集\n来源,核体 HeTi 智能体\n").toByteArray(Charsets.UTF_8)
+        ("字段,说明\n标题,$summary\n类型,数据集\n来源,核体 - HeTi 智能体\n").toByteArray(Charsets.UTF_8)
 }

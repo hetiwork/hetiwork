@@ -55,7 +55,7 @@ Page({
     if (this.data.wechatBound) {
       wx.showModal({
         title: '微信通知已绑定',
-        content: '任务完成、执行失败或需要审批时，会通过「核体HeTi」服务号推送通知；点击通知可直接进入对应任务。',
+        content: '任务完成、执行失败或需要审批时，会通过「核体 - HeTi」服务号推送通知；点击通知可直接进入对应任务。',
         showCancel: false,
         confirmColor: '#07C160'
       });
@@ -64,7 +64,7 @@ Page({
     const bindUrl = (config.baseUrl || '').replace(/\/+$/, '') + '/wechat/oauth';
     wx.showModal({
       title: '绑定微信通知',
-      content: '关注「核体HeTi」服务号，点击菜单「绑定账号」，或在微信中打开绑定链接完成手机号绑定。',
+      content: '关注「核体 - HeTi」服务号，点击菜单「绑定账号」，或在微信中打开绑定链接完成手机号绑定。',
       confirmText: '复制链接',
       confirmColor: '#07C160',
       success: (res) => {

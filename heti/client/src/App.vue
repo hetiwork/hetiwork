@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
+import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import { useAppStore } from "./stores/app";
 import AppLogo from "./components/AppLogo.vue";
 import LoginView from "./views/LoginView.vue";
@@ -9,6 +10,32 @@ import PermissionDialog from "./components/PermissionDialog.vue";
 const store = useAppStore();
 const ready = ref(false);
 
+async function applyScreenshotShortcut(shortcut: string | undefined) {
+  try {
+    await unregisterAll();
+  } catch {
+    // 忽略插件未启用的场景
+  }
+  const value = (shortcut || "").trim();
+  if (!value) return;
+  try {
+    await register(value, (event) => {
+      if (event.state === "Pressed") {
+        window.dispatchEvent(new Event("heti:screenshot"));
+      }
+    });
+  } catch (e) {
+    store.showToast(`截图快捷键注册失败：${String(e)}`);
+  }
+}
+
+watch(
+  () => store.settings?.screenshotShortcut,
+  (value) => {
+    if (ready.value) void applyScreenshotShortcut(value);
+  }
+);
+
 onMounted(async () => {
   try {
     await store.init();
@@ -16,6 +43,7 @@ onMounted(async () => {
     console.error("初始化失败", e);
   }
   ready.value = true;
+  void applyScreenshotShortcut(store.settings?.screenshotShortcut);
 });
 </script>
 

@@ -68,6 +68,7 @@ export interface Settings {
   defaultPresetId: string | null;
   dbConnections: DbConnection[];
   apiConnectors: ApiConnector[];
+  screenshotShortcut: string;
 }
 
 export type TaskStatus =

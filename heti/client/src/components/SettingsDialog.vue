@@ -14,6 +14,7 @@ const testResults = ref<Record<string, string>>({});
 
 const theme = ref(store.settings?.theme ?? "system");
 const gatewayUrl = ref(store.settings?.gatewayUrl ?? "");
+const screenshotShortcut = ref(store.settings?.screenshotShortcut ?? "CommandOrControl+Shift+A");
 const defaultPresetId = ref(store.settings?.defaultPresetId ?? "");
 const capabilities = ref<CapabilitiesStatus | null>(null);
 
@@ -38,6 +39,18 @@ async function saveGateway() {
   try {
     await store.setGatewayUrl(gatewayUrl.value.trim());
     store.showToast("网关地址已保存，重新登录后生效");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function saveScreenshotShortcut() {
+  busy.value = true;
+  try {
+    await store.setScreenshotShortcut(screenshotShortcut.value.trim());
+    store.showToast(screenshotShortcut.value.trim() ? "截图快捷键已保存" : "已禁用截图快捷键");
+  } catch (e) {
+    store.showToast(`保存失败：${String(e)}`);
   } finally {
     busy.value = false;
   }
@@ -129,6 +142,14 @@ async function setDefaultPreset(presetId: string) {
               <button class="btn btn-plain" :disabled="busy" @click="saveGateway">保存</button>
             </div>
           </div>
+          <div class="form-row">
+            <label>截图快捷键</label>
+            <div class="row-inline">
+              <input v-model="screenshotShortcut" placeholder="CommandOrControl+Shift+A" />
+              <button class="btn btn-plain" :disabled="busy" @click="saveScreenshotShortcut">保存</button>
+            </div>
+          </div>
+          <div class="field-hint">用于全局截图并作为附件；留空表示禁用。示例：CommandOrControl+Shift+A（macOS 为 ⌘⇧A）。</div>
           <div class="form-row">
             <label>设备 ID</label>
             <code class="device-id">{{ store.settings?.deviceId }}</code>

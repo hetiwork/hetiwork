@@ -235,6 +235,20 @@ impl AppState {
         }
     }
 
+    pub fn remove_artifact(&self, session_id: &str, artifact_id: &str) -> Option<Artifact> {
+        {
+            let mut store = self.artifacts.lock().unwrap();
+            let list = store.get_mut(session_id)?;
+            let pos = list.iter().position(|a| a.id == artifact_id)?;
+            let artifact = list.remove(pos);
+            if list.is_empty() {
+                store.remove(session_id);
+            }
+            st::save_artifacts(&store);
+            return Some(artifact);
+        }
+    }
+
     pub fn artifacts_of(&self, session_id: &str) -> Vec<Artifact> {
         self.artifacts
             .lock()

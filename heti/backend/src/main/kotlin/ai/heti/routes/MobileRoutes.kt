@@ -283,6 +283,86 @@ fun Route.mobileRoutes() {
             call.respond(arr(rows))
         }
 
+        // ---------------------------------------------------------- 知识库（只读）
+        get("/knowledge/catalog") {
+            call.requireUser() ?: return@get
+            val rows = Db.list(
+                "SELECT d.id,d.title,d.category,d.summary,d.tags,d.current_version" +
+                    " FROM doc d JOIN doc_version v ON v.doc_id=d.id AND v.version=d.current_version AND v.status='published'" +
+                    " WHERE d.status='published' ORDER BY d.category ASC, d.title ASC"
+            ) {
+                obj(
+                    "id" to it.getString(1), "title" to it.getString(2), "category" to (it.getString(3) ?: "未分类"),
+                    "summary" to (it.getString(4) ?: ""), "tags" to (it.getString(5) ?: ""),
+                    "version" to (it.getString(6) ?: "")
+                )
+            }
+            val categories = rows.groupBy { (it as kotlinx.serialization.json.JsonObject)["category"]?.toString()?.trim('"') ?: "未分类" }
+                .map { (cat, list) -> obj("name" to cat, "documents" to arr(list)) }
+            call.respond(obj("documents" to arr(rows), "categories" to arr(categories), "count" to rows.size))
+        }
+
+        get("/knowledge/search") {
+            call.requireUser() ?: return@get
+            val q = call.q("q").trim()
+            if (q.isEmpty()) return@get call.badRequest("缺少查询词 q")
+            val limit = call.qInt("limit", 6).coerceIn(1, 10)
+            val like = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
+            val tagList = call.q("tags").split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }
+            val tagSql = if (tagList.isEmpty()) "" else
+                " AND (" + tagList.joinToString(" OR ") { "d.tags ILIKE ?" } + ")"
+            val args = mutableListOf<Any?>(like, like, like, like)
+            tagList.forEach { args.add("%$it%") }
+            args.add(like)
+            args.add(like)
+            args.add(limit)
+            val rows = Db.list(
+                "SELECT s.id,d.id,d.title,d.category,v.version,s.heading_path,s.content,d.summary" +
+                    " FROM doc_section s JOIN doc d ON d.id=s.doc_id" +
+                    " JOIN doc_version v ON v.id=s.version_id" +
+                    " WHERE d.status='published' AND v.status='published'" +
+                    " AND (s.content ILIKE ? OR s.heading_path ILIKE ? OR d.title ILIKE ? OR d.summary ILIKE ?)" +
+                    tagSql +
+                    " ORDER BY (CASE WHEN d.title ILIKE ? THEN 0 ELSE 1 END)," +
+                    " (CASE WHEN d.summary ILIKE ? THEN 0 ELSE 1 END), length(s.content) ASC LIMIT ?",
+                *args.toTypedArray()
+            ) {
+                val content = it.getString(7) ?: ""
+                val idx = content.indexOf(q, ignoreCase = true)
+                val start = if (idx > 60) idx - 60 else 0
+                val end = minOf(start + 220, content.length)
+                val snippet = (if (start > 0) "…" else "") + content.substring(start, end) + (if (end < content.length) "…" else "")
+                obj(
+                    "sectionId" to it.getString(1), "docId" to it.getString(2), "title" to it.getString(3),
+                    "category" to (it.getString(4) ?: "未分类"), "version" to it.getString(5),
+                    "headingPath" to (it.getString(6) ?: ""), "snippet" to snippet,
+                    "docSummary" to (it.getString(8) ?: "")
+                )
+            }
+            call.respond(obj("query" to q, "hits" to arr(rows), "count" to rows.size))
+        }
+
+        get("/knowledge/sections/{id}") {
+            val uid = call.requireUser() ?: return@get
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少章节 ID")
+            val row = Db.one(
+                "SELECT s.id,d.id,d.title,d.category,v.version,v.id,s.heading_path,s.content,s.summary" +
+                    " FROM doc_section s JOIN doc d ON d.id=s.doc_id" +
+                    " JOIN doc_version v ON v.id=s.version_id" +
+                    " WHERE s.id=? AND d.status='published' AND v.status='published'",
+                id
+            ) {
+                obj(
+                    "sectionId" to it.getString(1), "docId" to it.getString(2), "title" to it.getString(3),
+                    "category" to (it.getString(4) ?: "未分类"), "version" to it.getString(5),
+                    "versionId" to it.getString(6), "headingPath" to (it.getString(7) ?: ""),
+                    "content" to (it.getString(8) ?: ""), "summary" to (it.getString(9) ?: "")
+                )
+            } ?: return@get call.notFound("章节不存在或未发布")
+            AuditLog.record(uid, null, null, "knowledge", "阅读文档章节", row.str("title"), row.str("headingPath"))
+            call.respond(row)
+        }
+
         get("/models") {
             call.requireUser() ?: return@get
             val rows = Db.list(
@@ -522,14 +602,15 @@ fun Route.mobileRoutes() {
                 )
             }
             val databases = Db.list(
-                "SELECT id,name,db_type,host,port,database_name,username,password_enc,read_only,note FROM db_template WHERE enabled=TRUE ORDER BY created_at DESC"
+                "SELECT id,name,db_type,host,port,database_name,username,password_enc,read_only,note,description,semantic_json FROM db_template WHERE enabled=TRUE ORDER BY created_at DESC"
             ) {
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2), "dbType" to it.getString(3),
                     "host" to it.getString(4), "port" to (it.getObject(5) as? Int),
                     "databaseName" to it.getString(6), "username" to it.getString(7),
                     "password" to (Crypto.decrypt(it.getString(8)) ?: ""),
-                    "readOnly" to it.getBoolean(9), "note" to it.getString(10)
+                    "readOnly" to it.getBoolean(9), "note" to (it.getString(10) ?: ""),
+                    "description" to (it.getString(11) ?: ""), "semanticJson" to (it.getString(12) ?: "")
                 )
             }
             call.respond(obj("models" to arr(models), "apiConnectors" to arr(connectors), "dbTemplates" to arr(databases), "syncedAt" to Db.now()))
@@ -635,6 +716,16 @@ fun Route.mobileRoutes() {
                     "heartbeatSeconds" to 30
                 )
             )
+        }
+
+        delete("/tasks/{id}/artifacts/{name}") {
+            val deviceId = call.requireDevice() ?: return@delete
+            val taskId = call.parameters["id"] ?: return@delete call.badRequest("缺少任务 ID")
+            val name = call.parameters["name"] ?: return@delete call.badRequest("缺少交付物名称")
+            val owner = Db.one("SELECT device_id FROM task WHERE id=?", taskId) { it.getString(1) }
+            if (owner == null || owner != deviceId) return@delete call.notFound("任务不存在")
+            val n = Db.exec("DELETE FROM artifact_blob WHERE task_id=? AND name=?", taskId, name)
+            call.ok("message" to "已删除", "count" to n)
         }
 
         post("/tasks/{id}/artifacts/upload") {

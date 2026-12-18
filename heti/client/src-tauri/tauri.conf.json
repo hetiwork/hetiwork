@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "核体 HeTi",
+        "title": "核体 - HeTi",
         "width": 1280,
         "height": 800,
         "minWidth": 960,
@@ -20,7 +20,15 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$HOME/**",
+          "/tmp/**",
+          "/private/tmp/**"
+        ]
+      }
     }
   },
   "bundle": {

@@ -58,11 +58,11 @@ async function upgrade() {
     <div class="heti-dialog about-dialog">
       <div class="about-hero">
         <AppLogo :size="72" />
-        <div class="about-name">核体 HeTi</div>
+        <div class="about-name">核体 - HeTi</div>
         <div class="about-version">桌面客户端 v{{ version }}</div>
       </div>
       <div class="about-body">
-        <p>智能体工作台 · 移动端任务接续处理</p>
+        <p>企业内部自主可控的智能体平台</p>
         <div class="version-info">
           <div class="version-row">
             <span class="version-k">当前版本</span>

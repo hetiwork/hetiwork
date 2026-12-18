@@ -31,24 +31,19 @@
       </div>
 
       <div class="list-scroll">
-      <div v-loading="loading" class="entity-grid entity-grid-wide">
-        <div v-for="row in rows" :key="row.id" class="entity-card">
-          <div class="entity-head">
-            <div class="entity-title">{{ row.title || '未命名通知' }}</div>
+      <div v-loading="loading" class="notif-list">
+        <div class="notif-list-head">
+          <span>标题</span><span>内容</span><span>范围</span><span>时间</span><span>状态</span>
+        </div>
+        <div v-for="row in rows" :key="row.id" class="notif-list-row">
+          <span class="notif-ellipsis" :title="row.title || '未命名通知'">{{ row.title || '未命名通知' }}</span>
+          <span class="notif-ellipsis" :title="row.content || ''">{{ truncate(row.content, 160) }}</span>
+          <span>{{ scopeLabel(row.scope) }}</span>
+          <span class="notif-time">{{ formatDateTime(row.createdAt) }}</span>
+          <span>
             <StatusTag v-if="row.status" :status="row.status" />
             <span v-else class="muted">-</span>
-          </div>
-          <div class="entity-text">{{ truncate(row.content, 160) }}</div>
-          <div class="entity-fields">
-            <div class="entity-field">
-              <span class="k">通知类型 / 范围</span>
-              <span class="v">{{ scopeLabel(row.scope) }}</span>
-            </div>
-            <div class="entity-field">
-              <span class="k">创建时间</span>
-              <span class="v">{{ formatDateTime(row.createdAt) }}</span>
-            </div>
-          </div>
+          </span>
         </div>
       </div>
 
@@ -198,4 +193,31 @@ onMounted(() => {
 .card-title-plain { font-size: 15px; font-weight: 600; color: var(--text-primary); }
 .card-sub { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
 .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.notif-list {
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  overflow: hidden;
+  min-width: 0;
+}
+.notif-list-head,
+.notif-list-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.1fr) minmax(0, 2fr) 90px 150px 70px;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  align-items: start;
+  min-width: 0;
+}
+.notif-list-head {
+  background: #f7f8f8;
+  color: var(--text-secondary);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.notif-list-row { border-top: 1px solid var(--border-default); }
+.notif-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.notif-time { color: var(--text-secondary); white-space: nowrap; }
 </style>

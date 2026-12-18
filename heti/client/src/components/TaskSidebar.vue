@@ -95,6 +95,10 @@ const sorted = computed(() => {
 });
 
 const filtered = computed(() => sorted.value.slice(0, visibleCount.value));
+
+const railTasks = computed(() =>
+  [...store.tasks].sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+);
 const hasMore = computed(() => visibleCount.value < sorted.value.length);
 
 watch(keyword, () => {
@@ -129,21 +133,33 @@ async function refreshList() {
   }
 }
 
+// 与小程序端 relativeTime 表述保持一致
 function formatTime(ts: number): string {
   if (!ts) return "";
   const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
-  if (d.toDateString() === now.toDateString()) {
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const diff = Date.now() - d.getTime();
+  if (diff >= 0) {
+    const sec = Math.floor(diff / 1000);
+    if (sec < 60) return "刚刚";
+    const min = Math.floor(sec / 60);
+    if (min < 60) return `${min}分钟前`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr}小时前`;
+    const day = Math.floor(hr / 24);
+    if (day < 7) return `${day}天前`;
   }
+  if (d.toDateString() === now.toDateString()) return hhmm;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (d.toDateString() === yesterday.toDateString()) return "昨天";
+  if (d.toDateString() === yesterday.toDateString()) return `昨天 ${hhmm}`;
   if (d.getFullYear() === now.getFullYear()) {
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return `${d.getMonth() + 1}-${d.getDate()} ${hhmm}`;
   }
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
 }
 
 function statusText(status: string): string {
@@ -161,6 +177,20 @@ function statusText(status: string): string {
 
 function statusClass(status: string): string {
   return status.toLowerCase().replace("waitingapproval", "waiting");
+}
+
+const STATUS_GLYPH: Record<string, string> = {
+  Running: "▶",
+  Pending: "…",
+  WaitingApproval: "!",
+  Completed: "✓",
+  Failed: "×",
+  Cancelled: "■",
+  Stopped: "■",
+};
+
+function statusGlyph(status: string): string {
+  return STATUS_GLYPH[status] ?? "•";
 }
 
 function artifactSummary(task: { artifacts: { kind: string }[] }): string {
@@ -287,6 +317,19 @@ async function createTask() {
       </div>
       <button class="new-btn" title="新建任务" @click="showCreate = true">＋</button>
       <button class="rail-expand" title="展开侧栏" @click="emit('toggle')">»</button>
+      <div v-if="sorted.length" class="rail-tasks">
+        <button
+          v-for="task in railTasks"
+          :key="task.id"
+          class="rail-task"
+          :class="[statusClass(task.status), { active: task.id === store.currentTaskId }]"
+          :title="`${task.title}（${statusText(task.status)}）`"
+          :aria-label="`${task.title}（${statusText(task.status)}）`"
+          @click="store.selectTask(task.id)"
+        >
+          <span class="rail-task-glyph">{{ statusGlyph(task.status) }}</span>
+        </button>
+      </div>
     </div>
 
     <template v-else>
@@ -302,7 +345,7 @@ async function createTask() {
         <button class="icon-btn" title="更多" @click.stop="userMenuOpen = !userMenuOpen">⋯</button>
         <button class="icon-btn" title="折叠侧栏" @click="emit('toggle')">«</button>
         <div v-if="userMenuOpen" class="user-menu" @click.stop>
-          <button @click="userMenuOpen = false; emit('about')">关于核体 HeTi</button>
+          <button @click="userMenuOpen = false; emit('about')">关于核体 - HeTi</button>
           <button @click="userMenuOpen = false; emit('settings')">系统设置</button>
           <button class="danger" @click="userMenuOpen = false; store.logout()">退出登录</button>
         </div>
@@ -837,4 +880,54 @@ async function createTask() {
   background: var(--hover);
   color: var(--text);
 }
+.rail-tasks {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0 8px;
+  scrollbar-width: thin;
+}
+.rail-tasks::-webkit-scrollbar {
+  width: 4px;
+}
+.rail-tasks::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 4px;
+}
+.rail-task {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+  padding: 0;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+.rail-task:hover {
+  background: var(--hover);
+}
+.rail-task.active {
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+.rail-task.running { color: #07c160; border-color: rgba(7, 193, 96, 0.5); }
+.rail-task.waiting { color: #ff9f0a; border-color: rgba(255, 159, 10, 0.5); }
+.rail-task.completed { color: #8e8e93; }
+.rail-task.failed { color: #fa5151; border-color: rgba(250, 81, 81, 0.45); }
+.rail-task.cancelled,
+.rail-task.stopped { color: #b2b2b2; }
+.rail-task.pending { color: #576b95; }
+.rail-task-glyph { transform: translateY(-0.5px); }
 </style>

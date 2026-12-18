@@ -220,3 +220,45 @@ CREATE TABLE IF NOT EXISTS app_release (
   created_at   BIGINT NOT NULL,
   updated_at   BIGINT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS doc (
+  id              VARCHAR(36) PRIMARY KEY,
+  title           VARCHAR(300) NOT NULL,
+  category        VARCHAR(100) NOT NULL DEFAULT '未分类',
+  summary         TEXT,
+  tags            VARCHAR(500),
+  status          VARCHAR(20) NOT NULL DEFAULT 'draft',
+  current_version VARCHAR(32),
+  org_id          VARCHAR(36),
+  created_by      VARCHAR(36),
+  created_at      BIGINT NOT NULL,
+  updated_at      BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS doc_version (
+  id           VARCHAR(36) PRIMARY KEY,
+  doc_id       VARCHAR(36) NOT NULL,
+  version      VARCHAR(32) NOT NULL,
+  markdown     TEXT NOT NULL,
+  summary      TEXT,
+  source_name  VARCHAR(300),
+  source_mime  VARCHAR(128),
+  status       VARCHAR(20) NOT NULL DEFAULT 'draft',
+  published_at BIGINT,
+  created_by   VARCHAR(36),
+  created_at   BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_doc_version_doc ON doc_version(doc_id, created_at);
+
+CREATE TABLE IF NOT EXISTS doc_section (
+  id           VARCHAR(36) PRIMARY KEY,
+  doc_id       VARCHAR(36) NOT NULL,
+  version_id   VARCHAR(36) NOT NULL,
+  anchor       VARCHAR(200),
+  heading_path VARCHAR(1000),
+  ord          INT NOT NULL DEFAULT 0,
+  content      TEXT NOT NULL,
+  summary      TEXT,
+  tokens       INT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_doc_section_version ON doc_section(version_id, ord);
