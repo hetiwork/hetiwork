@@ -127,27 +127,23 @@ button:focus-visible {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex: none;
 }
 
 .brand-mark {
-  border-radius: 11px;
-  box-shadow: 0 4px 12px rgba(7, 193, 96, 0.18);
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(7, 193, 96, 0.25);
 }
 
 .brand-name {
-  font-size: 19px;
+  color: var(--ink);
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.5px;
   white-space: nowrap;
-}
-
-.brand-name span {
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-  margin-left: 2px;
 }
 
 .main-nav {
@@ -1807,6 +1803,42 @@ body.lightbox-open {
   .contact-card,
   .experience-card {
     padding: 24px;
+  }
+}
+
+@media (max-width: 360px) {
+  .header-inner {
+    gap: 12px;
+  }
+
+  .brand {
+    gap: 8px;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  .brand-name {
+    font-size: 16px;
+    letter-spacing: 0;
+  }
+
+  .header-actions {
+    gap: 6px;
+  }
+
+  .header-actions .btn-primary {
+    padding: 7px 10px;
+    font-size: 12.5px;
+  }
+
+  .nav-toggle {
+    width: 36px;
+    height: 36px;
+    padding: 8px;
   }
 }
 
