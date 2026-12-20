@@ -111,6 +111,7 @@
 - 任务完成、失败、待审批时写入站内通知，并按用户开关推送微信服务号模板消息。
 - 模板消息携带小程序跳转路径，点击直达对应任务页。
 - 小程序支持微信静默登录、手机号绑定、服务号 → 小程序免登录。
+- 桌面客户端支持微信扫码登录：首次扫码需绑定手机号，之后按 unionid / 手机号与小程序、服务号统一账号。
 - 后端提供绑定人数查询与测试消息接口，便于企业按需扩展管理端入口。
 
 ### 3.9 版本升级与客户端管理
@@ -208,7 +209,7 @@
 
 #### 系统设置
 
-配置平台基础参数：站点名称、网关地址、短信通道（Mock / 阿里云）、微信小程序与服务号 AppID/Secret、任务完成/审批/失败模板消息 ID，以及管理员密码修改。
+配置平台基础参数：站点名称、网关地址、短信通道（Mock / 阿里云）、微信生态配置（小程序、服务号、微信开放平台网站应用、扫码登录开关与回调地址、任务完成/审批/失败模板消息 ID），以及管理员密码修改。
 
 <img src="screen/admin/13-系统设置.png" alt="系统设置" width="100%">
 
@@ -226,11 +227,12 @@
 
 **登录页**：支持手机号验证码登录与密码登录，提供“忘记密码 / 首次设置密码”；未登录也可配置服务器地址，适配私有化部署环境。
 
-<img src="screen/client/03-登录页.png" alt="客户端登录页" width="100%">
+<img src="screen/client/03-登录页.png" alt="客户端登录页（验证码 / 密码 / 微信扫码）" width="100%">
 
 客户端核心能力：
 
 - **真实智能体运行时**：内置 OpenCode v1.19.6 sidecar（MIT），仅监听回环地址，随机密码，登录后自动写入后台模型预设。
+- **微信扫码登录**：支持微信扫一扫登录；首次扫码需绑定手机号，之后与小程序、服务号按 unionid / 手机号统一账号。
 - **本地优先数据**：任务与消息保存在本地，任务状态持久化；登录/启动时从服务器回填历史任务，多端一致。
 - **企业能力工具**：通过本机 MCP 服务提供数据库查询、外部 API 调用、文档解析、图片 OCR、Word/Excel 生成、PNG 生成等能力。
 - **安全存储**：模型密钥、API 认证与数据库凭据存入系统安全存储，界面只读。
@@ -376,6 +378,8 @@ npm run tauri:build    # 构建安装包
 | `HETI_WX_SERVICE_APPID` | 空 | 服务号 AppID |
 | `HETI_WX_SERVICE_SECRET` | 空 | 服务号 Secret |
 | `HETI_WX_SERVICE_TOKEN` | `heti` | 服务号服务器 Token |
+| `HETI_WX_OPEN_APPID` | 空 | 微信开放平台网站应用 AppID（扫码登录） |
+| `HETI_WX_OPEN_SECRET` | 空 | 微信开放平台网站应用 Secret（扫码登录） |
 | `HETI_STATIC_DIR` | 空 | 可选的外部静态资源目录 |
 
 ### 6.5 生产部署建议
@@ -383,7 +387,7 @@ npm run tauri:build    # 构建安装包
 - 使用 systemd / supervisor 托管 `heti-admin.jar`，通过 Nginx 反向代理并启用 HTTPS。
 - 必须修改 `HETI_JWT_SECRET`、数据库密码与默认管理员密码；建议关闭 Mock 短信，接入阿里云短信。
 - 定期备份 PostgreSQL；如需公网访问，仅暴露网关端口，管理后台建议加 IP 白名单或 VPN。
-- 微信服务号网页授权与模板消息跳转需要公网 HTTPS 地址，请将网关地址配置为公网可访问域名。
+- 微信服务号网页授权、模板消息跳转与客户端扫码登录均需要公网 HTTPS 地址，请将网关地址配置为公网可访问域名，并在微信开放平台配置网站应用授权回调域。
 
 ## 七、依赖组件
 
@@ -429,6 +433,7 @@ npm run tauri:build    # 构建安装包
 | --- | --- |
 | 微信小程序原生框架 | WXML / WXSS / JavaScript，基础库 3.5.7 |
 | 微信服务号 | 网页授权、模板消息、事件接收 |
+| 微信开放平台 | 网站应用扫码登录，按 unionid 统一客户端、小程序与服务号账号 |
 | PostgreSQL | 14+，业务数据、审计、文档与配置存储 |
 | tesseract（可选） | 本地图片 OCR，需安装 `chi_sim` 简体中文语言包 |
 
@@ -540,13 +545,13 @@ java -jar heti-admin.jar
 psql -h 127.0.0.1 -U postgres -d heti -f sql/schema.sql
 ```
 
-脚本包含 21 张表，按领域划分：
+脚本包含 22 张表，按领域划分：
 
 | 领域 | 表 |
 | --- | --- |
 | 账户与组织 | `admin_user`、`app_user`、`org_node`、`sms_code` |
 | 设备与任务 | `device`、`task`、`message`、`device_command`、`artifact_blob` |
-| 通知与微信 | `notification`、`wechat_binding` |
+| 通知与微信 | `notification`、`wechat_binding`、`wechat_login_session` |
 | 知识与模型 | `doc`、`doc_version`、`doc_section`、`model_preset` |
 | 集成与审计 | `api_connector`、`db_template`、`db_audit`、`audit_event` |
 | 系统与发布 | `system_setting`、`app_release` |

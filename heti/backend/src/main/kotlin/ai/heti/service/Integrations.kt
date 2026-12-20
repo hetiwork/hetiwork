@@ -115,6 +115,48 @@ object WeChatService {
     fun serviceAppId() = cfg("wechat.serviceAppId", Cfg.wxServiceAppId)
     fun serviceSecret() = cfg("wechat.serviceAppSecret", Cfg.wxServiceSecret)
     fun serviceToken() = cfg("wechat.serviceToken", Cfg.wxServiceToken)
+    fun openAppId() = cfg("wechat.openAppId", Cfg.wxOpenAppId)
+    fun openAppSecret() = cfg("wechat.openAppSecret", Cfg.wxOpenSecret)
+
+    /** 微信扫码登录是否可用：开关打开且已配置开放平台网站应用。 */
+    fun qrLoginEnabled(): Boolean =
+        Db.setting("wechat.qrLoginEnabled", "true") != "false" &&
+            openAppId().isNotBlank() && openAppSecret().isNotBlank()
+
+    /** 微信开放平台网站应用授权回调地址；可在后台覆盖。 */
+    fun qrRedirectUri(): String {
+        val configured = Db.setting("wechat.qrRedirectUri").trim()
+        if (configured.isNotBlank()) return configured
+        val base = Db.setting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}").trimEnd('/')
+        return "$base/wechat/qr/callback"
+    }
+
+    /** 网站应用扫码登录地址（qrconnect）。 */
+    fun webQrConnectUrl(redirectUri: String, state: String): String? {
+        val appId = openAppId()
+        if (appId.isBlank() || openAppSecret().isBlank()) return null
+        val enc = URLEncoder.encode(redirectUri, "UTF-8")
+        return "https://open.weixin.qq.com/connect/qrconnect?appid=$appId&redirect_uri=$enc" +
+            "&response_type=code&scope=snsapi_login&state=${URLEncoder.encode(state, "UTF-8")}#wechat_redirect"
+    }
+
+    /** 网站应用扫码 code 换取 openid/unionid。 */
+    fun webCode2Session(code: String): Pair<String, String?>? {
+        val appId = openAppId()
+        val secret = openAppSecret()
+        if (appId.isBlank() || secret.isBlank()) return null
+        val body = get(
+            "https://api.weixin.qq.com/sns/oauth2/access_token?appid=$appId&secret=$secret&code=$code&grant_type=authorization_code"
+        ) ?: return null
+        return try {
+            val o = J.parseToJsonElement(body).jsonObject
+            val openid = o.str("openid")
+            if (openid == null) {
+                log.warn("网站应用扫码登录失败: {}", body.take(300))
+                null
+            } else openid to o.str("unionid")
+        } catch (_: Exception) { null }
+    }
 
     fun verifySignature(signature: String, timestamp: String, nonce: String): Boolean {
         val token = serviceToken()
@@ -210,6 +252,25 @@ object WeChatService {
         Db.one("SELECT user_id,unionid FROM wechat_binding WHERE mp_openid=? LIMIT 1", openid) {
             it.getString(1) to it.getString(2)
         }
+
+    fun userByWebOpenid(openid: String): Pair<String, String?>? =
+        Db.one("SELECT user_id,unionid FROM wechat_binding WHERE web_openid=? LIMIT 1", openid) {
+            it.getString(1) to it.getString(2)
+        }
+
+    /** 写入微信开放平台扫码绑定：优先复用该用户已有绑定行，否则新增一行。 */
+    fun linkWebOpenid(userId: String, webOpenid: String, unionid: String?) {
+        if (webOpenid.isBlank()) return
+        val existing = Db.one("SELECT id FROM wechat_binding WHERE user_id=? ORDER BY created_at ASC LIMIT 1", userId) { it.getString(1) }
+        if (existing != null) {
+            Db.exec("UPDATE wechat_binding SET web_openid=?, unionid=COALESCE(?, unionid) WHERE id=?", webOpenid, unionid, existing)
+        } else {
+            Db.exec(
+                "INSERT INTO wechat_binding(id,user_id,openid,mp_openid,web_openid,unionid,created_at) VALUES(?,?,NULL,NULL,?,?,?)",
+                Db.uuid(), userId, webOpenid, unionid, Db.now()
+            )
+        }
+    }
 
     /** 写入服务号绑定：优先复用该用户已有绑定行，否则新增一行（小程序 openid 可为空）。 */
     fun linkMpOpenid(userId: String, mpOpenid: String, unionid: String?) {

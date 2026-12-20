@@ -20,6 +20,23 @@ export interface SmsResult {
   cooldownSeconds: number;
 }
 
+export interface AuthConfig {
+  wechatQrEnabled: boolean;
+}
+
+export interface WeChatQrStart {
+  state: string;
+  qrUrl: string;
+  expiresIn: number;
+}
+
+export interface WeChatQrPoll {
+  status: "pending" | "need_bind" | "authorized" | "expired" | string;
+  bindTicket: string | null;
+  expiresIn: number | null;
+  session: AuthSession | null;
+}
+
 export interface ModelPreset {
   id: string;
   providerId: string;

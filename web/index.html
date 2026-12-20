@@ -194,7 +194,7 @@
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-bell"/></svg></span>
             <h3>微信通知与小程序</h3>
-            <p>服务号模板消息直达任务页，移动端随时查看进展、继续对话。</p>
+            <p>服务号模板消息直达任务页，支持微信扫码登录与移动端随时处理。</p>
           </article>
         </div>
       </div>
@@ -218,7 +218,7 @@
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/03-orgs.png" data-title="组织架构">
             <span class="shot-media"><img src="assets/screens/admin/03-orgs.png" alt="管理后台组织架构" loading="lazy"></span>
-            <span class="shot-body"><strong>组织架构</strong><span>部门树、成员列表与递归人数统计</span></span>
+            <span class="shot-body"><strong>组织架构</strong><span>部门树、成员列表、关键词与状态筛选</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/04-devices.png" data-title="智能体客户端">
             <span class="shot-media"><img src="assets/screens/admin/04-devices.png" alt="管理后台智能体客户端" loading="lazy"></span>
@@ -258,7 +258,7 @@
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/13-settings.png" data-title="系统设置">
             <span class="shot-media"><img src="assets/screens/admin/13-settings.png" alt="管理后台系统设置" loading="lazy"></span>
-            <span class="shot-body"><strong>系统设置</strong><span>站点、网关、短信与微信参数配置</span></span>
+            <span class="shot-body"><strong>系统设置</strong><span>站点、网关、短信与微信生态配置</span></span>
           </button>
         </div>
       </div>
@@ -281,7 +281,7 @@
               <span>折叠任务栏</span>
             </button>
             <button class="shot-thumb" type="button" data-img="assets/screens/client/03-login.png" data-title="登录页">
-              <img src="assets/screens/client/03-login.png" alt="客户端登录页" loading="lazy">
+              <img src="assets/screens/client/03-login.png" alt="客户端登录页（验证码 / 密码 / 微信扫码）" loading="lazy">
               <span>登录与服务器配置</span>
             </button>
           </div>
@@ -295,6 +295,7 @@
             <li><svg class="icon"><use href="#i-check"/></svg>任务栏可折叠，专注当前会话</li>
             <li><svg class="icon"><use href="#i-check"/></svg>图片、文件直接粘贴，交付物在线预览与下载</li>
             <li><svg class="icon"><use href="#i-check"/></svg>循环任务、权限确认与模型切换</li>
+            <li><svg class="icon"><use href="#i-check"/></svg>微信扫码登录，首次绑定手机号后与小程序/服务号打通</li>
             <li><svg class="icon"><use href="#i-check"/></svg>macOS · Windows · Ubuntu · 麒麟 Linux</li>
           </ul>
           <a class="btn btn-primary" href="#download"><svg class="icon"><use href="#i-download"/></svg>选择客户端平台</a>
@@ -307,7 +308,7 @@
         <div class="split-copy reveal">
           <span class="eyebrow">微信小程序 · 服务号</span>
           <h2>离开电脑，也能掌握任务进展</h2>
-          <p>小程序「核体」提供任务列表、继续对话、交付物预览、设备与通知设置；服务号「核体」在任务完成、失败或待审批时推送模板消息，点击直达对应任务页。支持微信静默登录与企业账号绑定。</p>
+          <p>小程序「核体」提供任务列表、继续对话、交付物预览、设备与通知设置；服务号「核体」在任务完成、失败或待审批时推送模板消息，点击直达对应任务页。桌面端支持微信扫码登录，账号按 unionid / 手机号统一。</p>
           <ul class="check-list">
             <li><svg class="icon"><use href="#i-check"/></svg>任务列表按更新时间排序，支持客户端筛选</li>
             <li><svg class="icon"><use href="#i-check"/></svg>继续对话、快捷指令与交付物查看</li>
@@ -440,7 +441,7 @@ npm run tauri:dev</code></pre>
               <div class="stack-group"><span class="stack-label">服务端</span><div class="chips"><span>Kotlin 2.2</span><span>Ktor 3.2</span><span>PostgreSQL 14+</span><span>HikariCP</span></div></div>
               <div class="stack-group"><span class="stack-label">管理后台</span><div class="chips"><span>Vue 3.5</span><span>TypeScript</span><span>Element Plus</span><span>ECharts</span><span>Vite 6</span></div></div>
               <div class="stack-group"><span class="stack-label">桌面客户端</span><div class="chips"><span>Tauri 2</span><span>Rust</span><span>OpenCode 1.19.6</span><span>SQLite</span><span>Vue 3.5</span></div></div>
-              <div class="stack-group"><span class="stack-label">移动端</span><div class="chips"><span>微信小程序原生</span><span>微信服务号</span><span>基础库 3.5.7</span></div></div>
+              <div class="stack-group"><span class="stack-label">移动端</span><div class="chips"><span>微信小程序原生</span><span>微信服务号</span><span>微信开放平台</span><span>基础库 3.5.7</span></div></div>
             </div>
           </div>
           <div class="panel reveal">

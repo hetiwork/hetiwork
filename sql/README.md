@@ -6,7 +6,7 @@
 
 - 与 `heti/backend/src/main/resources/schema.sql` 保持一致。
 - 全部使用 `CREATE TABLE IF NOT EXISTS` 与 `CREATE INDEX IF NOT EXISTS`，可重复执行。
-- 包含账户与组织、设备与任务、通知与微信、知识与模型、集成与审计、系统与发布等领域共 21 张表。
+- 包含账户与组织、设备与任务、通知与微信、知识与模型、集成与审计、系统与发布等领域共 22 张表。
 
 ## 使用方式
 

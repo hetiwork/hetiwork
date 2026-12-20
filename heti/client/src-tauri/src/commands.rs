@@ -134,6 +134,43 @@ pub async fn login_with_password(app: AppHandle, state: State<'_, AppState>, pho
 }
 
 #[tauri::command]
+pub async fn get_auth_config(state: State<'_, AppState>) -> Result<AuthConfig, String> {
+    gateway::auth_config(&state).await
+}
+
+#[tauri::command]
+pub async fn wechat_qr_start(state: State<'_, AppState>) -> Result<WeChatQrStart, String> {
+    gateway::wechat_qr_start(&state).await
+}
+
+#[tauri::command]
+pub async fn wechat_qr_poll(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    qr_state: String,
+) -> Result<WeChatQrPoll, String> {
+    let poll = gateway::wechat_qr_poll(&state, &qr_state).await?;
+    if let Some(session) = poll.session.clone() {
+        after_login(&app, &state, session).await?;
+    }
+    Ok(poll)
+}
+
+#[tauri::command]
+pub async fn wechat_qr_bind(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    qr_state: String,
+    bind_ticket: String,
+    phone: String,
+    code: String,
+) -> Result<AuthSession, String> {
+    let session = gateway::wechat_qr_bind(&state, &qr_state, &bind_ticket, &phone, &code).await?;
+    after_login(&app, &state, session.clone()).await?;
+    Ok(session)
+}
+
+#[tauri::command]
 pub async fn reset_password(state: State<'_, AppState>, phone: String, code: String, new_password: String) -> Result<(), String> {
     gateway::reset_password(&state, &phone, &code, &new_password).await
 }

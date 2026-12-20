@@ -903,7 +903,7 @@ fun Route.adminRoutes() {
             call.requireAdmin() ?: return@get
             val secretKeys = setOf(
                 "aliyunSmsKeySecret", "wechat.miniProgramSecret", "wechat.serviceAppSecret",
-                "aliyunSmsKeyId", "wechat.serviceToken"
+                "aliyunSmsKeyId", "wechat.serviceToken", "wechat.openAppSecret"
             )
             val all = Db.list("SELECT setting_key, setting_value FROM system_setting") { it.getString(1) to it.getString(2) }
                 .toMap()
@@ -923,13 +923,18 @@ fun Route.adminRoutes() {
                 "aliyunSmsKeyId", "aliyunSmsKeySecret", "aliyunSmsSignName", "aliyunSmsTemplateCode",
                 "wechat.miniProgramAppId", "wechat.miniProgramSecret",
                 "wechat.serviceAppId", "wechat.serviceAppSecret", "wechat.serviceToken",
-                "wechat.templateTaskDone", "wechat.templateApproval", "wechat.templateFailed"
+                "wechat.templateTaskDone", "wechat.templateApproval", "wechat.templateFailed",
+                "wechat.openAppId", "wechat.openAppSecret", "wechat.qrLoginEnabled", "wechat.qrRedirectUri"
+            )
+            val secretKeys = setOf(
+                "aliyunSmsKeySecret", "wechat.miniProgramSecret", "wechat.serviceAppSecret",
+                "wechat.serviceToken", "wechat.openAppSecret"
             )
             var n = 0
             b.forEach { (k, v) ->
                 if (k in whitelist) {
                     val text = v.jsonPrimitive.contentOrNull ?: return@forEach
-                    if (text != "******") {
+                    if (text != "******" && !(k in secretKeys && text.contains('*'))) {
                         Db.putSetting(k, text)
                         n++
                     }
@@ -950,8 +955,14 @@ fun Route.adminRoutes() {
                     "templateTaskDone" to Db.setting("wechat.templateTaskDone"),
                     "templateApproval" to Db.setting("wechat.templateApproval"),
                     "templateFailed" to Db.setting("wechat.templateFailed"),
+                    "openAppId" to Db.setting("wechat.openAppId"),
+                    "openAppSecret" to maskSecret(Db.setting("wechat.openAppSecret")),
+                    "qrLoginEnabled" to (Db.setting("wechat.qrLoginEnabled", "true") != "false"),
+                    "qrRedirectUri" to Db.setting("wechat.qrRedirectUri"),
+                    "qrCallbackUrl" to WeChatService.qrRedirectUri(),
                     "bindUrl" to WeChatService.bindUrl(),
-                    "mpBoundUsers" to Db.count("SELECT COUNT(*) FROM wechat_binding WHERE mp_openid IS NOT NULL")
+                    "mpBoundUsers" to Db.count("SELECT COUNT(*) FROM wechat_binding WHERE mp_openid IS NOT NULL"),
+                    "webBoundUsers" to Db.count("SELECT COUNT(*) FROM wechat_binding WHERE web_openid IS NOT NULL")
                 )
             )
         }
@@ -967,12 +978,22 @@ fun Route.adminRoutes() {
                 "serviceToken" to "wechat.serviceToken",
                 "templateTaskDone" to "wechat.templateTaskDone",
                 "templateApproval" to "wechat.templateApproval",
-                "templateFailed" to "wechat.templateFailed"
+                "templateFailed" to "wechat.templateFailed",
+                "openAppId" to "wechat.openAppId",
+                "openAppSecret" to "wechat.openAppSecret",
+                "qrRedirectUri" to "wechat.qrRedirectUri"
             )
+            val secretFields = setOf("miniProgramSecret", "serviceAppSecret", "serviceToken", "openAppSecret")
             map.forEach { (field, key) ->
-                b.str(field)?.takeIf { it != "******" }?.let { Db.putSetting(key, it) }
+                b.str(field)?.let { value ->
+                    if (value != "******" && !(field in secretFields && value.contains('*'))) {
+                        Db.putSetting(key, value)
+                    }
+                }
             }
-            call.ok("message" to "微信配置已保存")
+            val qrEnabled = b.bool("qrLoginEnabled") ?: b.str("qrLoginEnabled")?.toBooleanStrictOrNull()
+            if (qrEnabled != null) Db.putSetting("wechat.qrLoginEnabled", qrEnabled.toString())
+            call.ok("message" to "微信生态配置已保存")
         }
 
         // 发送一条测试模板消息，验证服务号配置与用户绑定是否生效

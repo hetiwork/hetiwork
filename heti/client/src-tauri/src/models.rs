@@ -45,6 +45,29 @@ pub struct SmsResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AuthConfig {
+    pub wechat_qr_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeChatQrStart {
+    pub state: String,
+    pub qr_url: String,
+    pub expires_in: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeChatQrPoll {
+    pub status: String,
+    pub bind_ticket: Option<String>,
+    pub expires_in: Option<u32>,
+    pub session: Option<AuthSession>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelPreset {
     pub id: String,
     pub provider_id: String,
