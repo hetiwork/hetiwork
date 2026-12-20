@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">系统设置</h1>
-        <p class="page-desc">配置站点信息、网关地址与短信通道参数</p>
+        <p class="page-desc">配置站点信息、网关地址、短信通道与微信生态参数</p>
       </div>
       <div class="header-actions">
         <el-button :icon="Refresh" @click="load" :loading="loading">重新加载</el-button>
@@ -71,8 +71,8 @@
         <div class="page-card wechat-card">
           <div class="card-header">
             <div>
-              <div class="card-title-plain">微信服务号配置</div>
-              <div class="card-sub">用于小程序绑定与服务号模板消息推送。密钥字段留空表示不修改。</div>
+              <div class="card-title-plain">微信生态配置</div>
+              <div class="card-sub">统一配置微信小程序、服务号、开放平台扫码登录与模板消息。密钥字段留空表示不修改。</div>
             </div>
             <div class="header-actions">
               <el-button :icon="Refresh" @click="loadWechat" :loading="wechatLoading">重新加载</el-button>
@@ -113,6 +113,39 @@
                 </el-form-item>
               </el-col>
             </el-row>
+
+            <el-divider content-position="left">微信开放平台 · 客户端扫码登录</el-divider>
+            <el-row :gutter="20">
+              <el-col :xs="24" :md="12">
+                <el-form-item label="网站应用 AppID">
+                  <el-input v-model="wechatForm.openAppId" placeholder="wx..." />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="网站应用 Secret">
+                  <el-input v-model="wechatForm.openAppSecret" type="password" show-password placeholder="留空表示不修改" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="启用扫码登录">
+                  <el-switch v-model="wechatForm.qrLoginEnabled" active-text="启用" inactive-text="停用" />
+                  <div class="field-hint">关闭后客户端不再展示微信扫码登录入口。</div>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="授权回调地址">
+                  <el-input v-model="wechatForm.qrRedirectUri" placeholder="留空自动使用网关地址" />
+                  <div class="field-hint">当前生效：{{ wechatForm.qrCallbackUrl || '—' }}；需与微信开放平台网站应用的回调域一致。</div>
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-alert
+              type="info"
+              :closable="false"
+              show-icon
+              title="首次扫码登录仍需绑定手机号；绑定关系会与小程序、服务号按 unionid / 手机号打通。"
+              class="mock-alert"
+            />
 
             <el-divider content-position="left">模板消息 ID</el-divider>
             <el-row :gutter="20">
@@ -245,6 +278,10 @@ async function save() {
       // don't overwrite masked placeholder; remove so backend keeps existing
       delete payload.aliyunSmsKeySecret
     }
+    // 微信配置由独立表单维护，避免基础配置保存时用页面加载时的旧值覆盖
+    Object.keys(payload).forEach((key) => {
+      if (key.startsWith('wechat.')) delete payload[key]
+    })
     await settingsApi.save(payload)
     ElMessage.success('设置已保存')
     await load()
@@ -267,6 +304,11 @@ const wechatForm = reactive<WeChatConfig>({
   templateTaskDone: '',
   templateApproval: '',
   templateFailed: '',
+  openAppId: '',
+  openAppSecret: '',
+  qrLoginEnabled: true,
+  qrRedirectUri: '',
+  qrCallbackUrl: '',
 })
 
 async function loadWechat() {
@@ -281,6 +323,11 @@ async function loadWechat() {
     wechatForm.templateTaskDone = data.templateTaskDone || ''
     wechatForm.templateApproval = data.templateApproval || ''
     wechatForm.templateFailed = data.templateFailed || ''
+    wechatForm.openAppId = data.openAppId || ''
+    wechatForm.openAppSecret = data.openAppSecret || ''
+    wechatForm.qrLoginEnabled = data.qrLoginEnabled !== false
+    wechatForm.qrRedirectUri = data.qrRedirectUri || ''
+    wechatForm.qrCallbackUrl = data.qrCallbackUrl || ''
   } finally {
     wechatLoading.value = false
   }
@@ -301,6 +348,9 @@ async function saveWechat() {
       templateTaskDone: wechatForm.templateTaskDone?.trim(),
       templateApproval: wechatForm.templateApproval?.trim(),
       templateFailed: wechatForm.templateFailed?.trim(),
+      openAppId: wechatForm.openAppId?.trim(),
+      qrLoginEnabled: wechatForm.qrLoginEnabled,
+      qrRedirectUri: wechatForm.qrRedirectUri?.trim(),
     }
     // only send secrets when user actually typed a new value (not masked placeholder)
     if (wechatForm.miniProgramSecret && !isMaskedSecret(wechatForm.miniProgramSecret)) {
@@ -312,8 +362,11 @@ async function saveWechat() {
     if (wechatForm.serviceToken && !isMaskedSecret(wechatForm.serviceToken)) {
       payload.serviceToken = wechatForm.serviceToken.trim()
     }
+    if (wechatForm.openAppSecret && !isMaskedSecret(wechatForm.openAppSecret)) {
+      payload.openAppSecret = wechatForm.openAppSecret.trim()
+    }
     await wechatApi.save(payload)
-    ElMessage.success('微信配置已保存')
+    ElMessage.success('微信生态配置已保存')
     loadWechat()
   } finally {
     wechatSaving.value = false

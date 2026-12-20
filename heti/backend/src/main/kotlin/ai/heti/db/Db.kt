@@ -61,10 +61,12 @@ object Db {
             "ALTER TABLE audit_event ALTER COLUMN task_id TYPE VARCHAR(64)",
             "ALTER TABLE db_audit ALTER COLUMN connection_id TYPE VARCHAR(64)",
             "ALTER TABLE wechat_binding ADD COLUMN IF NOT EXISTS mp_openid VARCHAR(128)",
+            "ALTER TABLE wechat_binding ADD COLUMN IF NOT EXISTS web_openid VARCHAR(128)",
             "ALTER TABLE wechat_binding ALTER COLUMN openid DROP NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_wechat_binding_user ON wechat_binding(user_id)",
             "CREATE INDEX IF NOT EXISTS idx_wechat_binding_unionid ON wechat_binding(unionid)",
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_mp_openid ON wechat_binding(mp_openid) WHERE mp_openid IS NOT NULL"
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_mp_openid ON wechat_binding(mp_openid) WHERE mp_openid IS NOT NULL",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_web_openid ON wechat_binding(web_openid) WHERE web_openid IS NOT NULL"
         )
         ds.connection.use { c ->
             c.createStatement().use { st ->

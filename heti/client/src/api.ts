@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ArtifactPreview,
   AttachmentPayload,
+  AuthConfig,
   AuthSession,
   BootProgress,
   CapabilitiesStatus,
@@ -12,6 +13,8 @@ import type {
   SmsResult,
   StagedAttachment,
   TaskMeta,
+  WeChatQrPoll,
+  WeChatQrStart,
 } from "./types";
 
 export async function getSettings(): Promise<Settings> {
@@ -40,6 +43,27 @@ export async function loginWithCode(phone: string, code: string): Promise<AuthSe
 
 export async function loginWithPassword(phone: string, password: string): Promise<AuthSession> {
   return invoke<AuthSession>("login_with_password", { phone, password });
+}
+
+export async function getAuthConfig(): Promise<AuthConfig> {
+  return invoke<AuthConfig>("get_auth_config");
+}
+
+export async function wechatQrStart(): Promise<WeChatQrStart> {
+  return invoke<WeChatQrStart>("wechat_qr_start");
+}
+
+export async function wechatQrPoll(qrState: string): Promise<WeChatQrPoll> {
+  return invoke<WeChatQrPoll>("wechat_qr_poll", { qrState });
+}
+
+export async function wechatQrBind(
+  qrState: string,
+  bindTicket: string,
+  phone: string,
+  code: string
+): Promise<AuthSession> {
+  return invoke<AuthSession>("wechat_qr_bind", { qrState, bindTicket, phone, code });
 }
 
 export async function resetPassword(phone: string, code: string, newPassword: string): Promise<void> {

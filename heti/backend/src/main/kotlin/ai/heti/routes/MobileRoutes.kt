@@ -11,6 +11,7 @@ import ai.heti.service.AuditLog
 import ai.heti.service.GatewayHub
 import ai.heti.service.Notifier
 import ai.heti.service.SmsService
+import ai.heti.service.WeChatQrService
 import ai.heti.service.WeChatService
 import ai.heti.util.*
 import io.ktor.http.*
@@ -100,6 +101,10 @@ private fun resolveUser(phone: String): Triple<String, String, String> =
 
 fun Route.mobileRoutes() {
     route("/mobile") {
+
+        get("/auth/config") {
+            call.respond(obj("wechatQrEnabled" to WeChatService.qrLoginEnabled()))
+        }
 
         post("/auth/sms/send") {
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
@@ -231,6 +236,100 @@ fun Route.mobileRoutes() {
                     "INSERT INTO wechat_binding(id,user_id,openid,unionid,created_at) VALUES(?,?,?,?,?)",
                     Db.uuid(), user.first, openid, unionid, Db.now()
                 )
+            }
+            Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), user.first)
+            call.respond(issueLogin(user.first, user.second, user.third))
+        }
+
+        // ------------------------------------------------------ 微信开放平台扫码登录
+        post("/auth/wechat/qr/start") {
+            val started = WeChatQrService.start()
+                ?: return@post call.respond(
+                    HttpStatusCode.BadRequest,
+                    obj(
+                        "error" to "wechat_qr_not_configured",
+                        "message" to "微信扫码登录未配置，请在管理后台「系统设置 → 微信生态配置」中填写微信开放平台网站应用信息"
+                    )
+                )
+            call.respond(
+                obj(
+                    "state" to started.state,
+                    "qrUrl" to started.qrUrl,
+                    "expiresIn" to started.expiresIn
+                )
+            )
+        }
+
+        get("/auth/wechat/qr/poll") {
+            val state = call.q("state")
+            if (state.isBlank()) return@get call.badRequest("缺少登录状态")
+            val session = WeChatQrService.get(state)
+                ?: return@get call.respond(obj("status" to "expired"))
+            if (session.expiresAt < Db.now() && session.status != "authorized") {
+                WeChatQrService.expire(state)
+                return@get call.respond(obj("status" to "expired"))
+            }
+            when (session.status) {
+                "authorized" -> {
+                    val consumed = WeChatQrService.consumeAuthorized(state)
+                        ?: return@get call.respond(obj("status" to "expired"))
+                    val uid = consumed.userId ?: return@get call.respond(obj("status" to "expired"))
+                    val user = Db.one("SELECT id,phone,nickname,status FROM app_user WHERE id=?", uid) {
+                        listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4))
+                    } ?: return@get call.notFound("账号不存在")
+                    if (user[3] == "disabled") {
+                        return@get call.respond(HttpStatusCode.Forbidden, obj("error" to "disabled", "message" to "账号已停用"))
+                    }
+                    Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), uid)
+                    val login = issueLogin(user[0], user[1], user[2])
+                    call.respond(buildJsonObject {
+                        put("status", "authorized")
+                        login.forEach { (k, v) -> put(k, v) }
+                    })
+                }
+                "need_bind" -> call.respond(
+                    obj(
+                        "status" to "need_bind",
+                        "bindTicket" to session.bindTicket,
+                        "expiresIn" to WeChatQrService.remainingSeconds(session)
+                    )
+                )
+                else -> call.respond(
+                    obj(
+                        "status" to if (session.status == "consumed" || session.status == "expired" || session.expiresAt < Db.now()) "expired" else "pending"
+                    )
+                )
+            }
+        }
+
+        post("/auth/wechat/qr/bind") {
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val state = b.str("state")?.trim().orEmpty()
+            val bindTicket = b.str("bindTicket")?.trim().orEmpty()
+            val phone = b.str("phone")?.trim().orEmpty()
+            val smsCode = b.str("code")?.trim().orEmpty()
+            if (state.isBlank() || bindTicket.isBlank()) return@post call.badRequest("缺少登录状态")
+            if (!phoneRegex.matches(phone)) return@post call.badRequest("手机号格式不正确")
+            val session = WeChatQrService.get(state)
+                ?: return@post call.badRequest("二维码已失效，请重新扫码")
+            if (session.status != "need_bind" || session.bindTicket.isNullOrBlank() || session.bindTicket != bindTicket) {
+                return@post call.badRequest("二维码已失效，请重新扫码")
+            }
+            if (session.expiresAt < Db.now()) {
+                WeChatQrService.expire(state)
+                return@post call.badRequest("二维码已过期，请重新扫码")
+            }
+            if (!verifySms(phone, smsCode, "bind")) return@post call.badRequest("验证码错误或已过期")
+            val webOpenid = session.webOpenid.orEmpty()
+            if (webOpenid.isBlank()) return@post call.badRequest("微信身份信息缺失，请重新扫码")
+            val user = resolveUser(phone)
+            val status = Db.one("SELECT status FROM app_user WHERE id=?", user.first) { it.getString(1) }
+            if (status == "disabled") {
+                return@post call.respond(HttpStatusCode.Forbidden, obj("error" to "disabled", "message" to "账号已停用"))
+            }
+            WeChatService.linkWebOpenid(user.first, webOpenid, session.unionid)
+            if (!WeChatQrService.completeBind(state, user.first)) {
+                return@post call.badRequest("二维码已失效，请重新扫码")
             }
             Db.exec("UPDATE app_user SET last_login_at=? WHERE id=?", Db.now(), user.first)
             call.respond(issueLogin(user.first, user.second, user.third))

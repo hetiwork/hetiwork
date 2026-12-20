@@ -156,6 +156,11 @@ export const useAppStore = defineStore("app", {
       await this.connect();
     },
 
+    async loginWithSession(session: AuthSession) {
+      this.session = session;
+      await this.connect();
+    },
+
     async logout() {
       await api.logout();
       this.session = null;

@@ -3,6 +3,7 @@ package ai.heti.routes
 import ai.heti.Cfg
 import ai.heti.db.Db
 import ai.heti.service.SmsService
+import ai.heti.service.WeChatQrService
 import ai.heti.service.WeChatService
 import ai.heti.util.obj
 import io.ktor.http.*
@@ -68,6 +69,24 @@ private fun successPage(userName: String): String = page(
 private fun errorPage(message: String): String = page(
     "绑定未完成",
     """<p class="err">${htmlEscape(message)}</p><p class="tip">请返回微信重试，或联系管理员。</p>"""
+)
+
+private fun qrSuccessPage(nickname: String): String = page(
+    "扫码成功",
+    """
+<div class="ok">✓</div>
+<p>微信身份已确认（<b>${htmlEscape(nickname)}</b>）。<br>请返回「核体 - HeTi」客户端，登录将自动完成。</p>
+<p class="tip">如果客户端未响应，请关闭本页并在客户端刷新二维码。</p>
+"""
+)
+
+private fun qrBindPage(): String = page(
+    "扫码成功",
+    """
+<div class="ok">✓</div>
+<p>首次使用微信扫码登录。<br>请返回「核体 - HeTi」客户端，使用手机号完成绑定后即可登录。</p>
+<p class="tip">绑定关系会与微信小程序、服务号按 unionid / 手机号自动打通。</p>
+"""
 )
 
 private fun bindFormPage(token: String, mpOpenidHint: String): String = page(
@@ -172,6 +191,28 @@ fun Route.wechatRoutes() {
         call.respondText("success", ContentType.Text.Plain)
     }
 
+    // ------------------------------------------------------------ 微信开放平台扫码登录回调
+    get("/qr/callback") {
+        val state = call.request.queryParameters["state"].orEmpty()
+        val code = call.request.queryParameters["code"].orEmpty()
+        if (state.isBlank()) {
+            call.respondText(errorPage("缺少登录状态，请在客户端重新获取二维码"), ContentType.Text.Html)
+            return@get
+        }
+        if (code.isBlank()) {
+            call.respondText(errorPage("微信授权已取消或失败，请在客户端重新获取二维码"), ContentType.Text.Html)
+            return@get
+        }
+        when (val result = WeChatQrService.callback(state, code)) {
+            is WeChatQrService.CallbackResult.Authorized ->
+                call.respondText(qrSuccessPage(result.nickname), ContentType.Text.Html)
+            WeChatQrService.CallbackResult.NeedBind ->
+                call.respondText(qrBindPage(), ContentType.Text.Html)
+            is WeChatQrService.CallbackResult.Failed ->
+                call.respondText(errorPage(result.message), ContentType.Text.Html)
+        }
+    }
+
     // ------------------------------------------------------------ 服务号网页授权绑定
     get("/oauth") {
         val redirectUri = WeChatService.bindUrl() + "/callback"
@@ -180,7 +221,7 @@ fun Route.wechatRoutes() {
             call.respondText(
                 page(
                     "微信绑定未配置",
-                    """<p>后台尚未配置服务号 AppID / AppSecret。请在管理后台「系统设置 → 微信」中填写后重试。</p>"""
+                    """<p>后台尚未配置服务号 AppID / AppSecret。请在管理后台「系统设置 → 微信生态配置」中填写后重试。</p>"""
                 ),
                 ContentType.Text.Html
             )

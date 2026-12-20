@@ -1,7 +1,8 @@
 // 网关对接：手机号登录 / 集成同步 / 设备注册 / WebSocket 指令 / 任务回传
 // 契约与旧 Kotlin GatewayAuthApi / IntegrationSyncService / GatewaySyncService 对齐
 use crate::models::{
-    AccountBinding, ApiConnector, ApiEndpointDef, Artifact, AuthSession, AuthUser, DbConnection, ImportedMessage, ModelPreset, SmsResult,
+    AccountBinding, ApiConnector, ApiEndpointDef, Artifact, AuthConfig, AuthSession, AuthUser, DbConnection,
+    ImportedMessage, ModelPreset, SmsResult, WeChatQrPoll, WeChatQrStart,
 };
 use crate::opencode::{model_ref_by_key, now_ms, oc_request};
 use crate::state::AppState;
@@ -48,6 +49,30 @@ pub async fn user_get(state: &AppState, path: &str) -> Result<Value, String> {
         return Ok(Value::Null);
     }
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+async fn get_json(url: &str) -> Result<Value, String> {
+    let client = http_client()?;
+    let resp = client.get(url).send().await.map_err(|e| format!("网络请求失败: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let message = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v.get("message")
+                    .or_else(|| v.get("error").and_then(|e| e.get("message")))
+                    .and_then(|m| m.as_str().map(String::from))
+            })
+            .unwrap_or_else(|| {
+                if text.is_empty() { format!("HTTP {status}") } else { text.chars().take(300).collect() }
+            });
+        return Err(message);
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|e| format!("解析响应失败: {e}"))
 }
 
 async fn post_json(url: &str, body: Value, bearer: Option<&str>) -> Result<Value, String> {
@@ -98,9 +123,7 @@ pub async fn send_sms_code(state: &AppState, phone: &str, purpose: &str) -> Resu
     })
 }
 
-async fn login(state: &AppState, body: Value) -> Result<AuthSession, String> {
-    let url = format!("{}/api/mobile/auth/login", gateway_url(state));
-    let value = post_json(&url, body, None).await?;
+fn parse_session(value: &Value) -> Result<AuthSession, String> {
     let access = value
         .get("token")
         .or_else(|| value.get("accessToken"))
@@ -111,7 +134,7 @@ async fn login(state: &AppState, body: Value) -> Result<AuthSession, String> {
         return Err("登录响应缺少 token".to_string());
     }
     let user = value.get("user").cloned().unwrap_or(Value::Null);
-    let session = AuthSession {
+    Ok(AuthSession {
         access_token: access,
         refresh_token: value
             .get("refreshToken")
@@ -124,7 +147,13 @@ async fn login(state: &AppState, body: Value) -> Result<AuthSession, String> {
             nickname: user.get("nickname").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         },
         issued_at: now_ms(),
-    };
+    })
+}
+
+async fn login(state: &AppState, body: Value) -> Result<AuthSession, String> {
+    let url = format!("{}/api/mobile/auth/login", gateway_url(state));
+    let value = post_json(&url, body, None).await?;
+    let session = parse_session(&value)?;
     secrets::save_session(&session)?;
     Ok(session)
 }
@@ -135,6 +164,94 @@ pub async fn login_with_code(state: &AppState, phone: &str, code: &str) -> Resul
 
 pub async fn login_with_password(state: &AppState, phone: &str, password: &str) -> Result<AuthSession, String> {
     login(state, json!({ "phone": phone, "password": password })).await
+}
+
+// ---------------------------------------------------------------------------
+// 微信扫码登录
+// ---------------------------------------------------------------------------
+
+pub async fn auth_config(state: &AppState) -> Result<AuthConfig, String> {
+    let url = format!("{}/api/mobile/auth/config", gateway_url(state));
+    let value = get_json(&url).await?;
+    Ok(AuthConfig {
+        wechat_qr_enabled: value
+            .get("wechatQrEnabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    })
+}
+
+pub async fn wechat_qr_start(state: &AppState) -> Result<WeChatQrStart, String> {
+    let url = format!("{}/api/mobile/auth/wechat/qr/start", gateway_url(state));
+    let value = post_json(&url, json!({}), None).await?;
+    let state_id = value
+        .get("state")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let qr_url = value
+        .get("qrUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if state_id.is_empty() || qr_url.is_empty() {
+        return Err("启动微信扫码登录失败".to_string());
+    }
+    Ok(WeChatQrStart {
+        state: state_id,
+        qr_url,
+        expires_in: value.get("expiresIn").and_then(|v| v.as_u64()).unwrap_or(300) as u32,
+    })
+}
+
+pub async fn wechat_qr_poll(state: &AppState, qr_state: &str) -> Result<WeChatQrPoll, String> {
+    let url = format!(
+        "{}/api/mobile/auth/wechat/qr/poll?state={}",
+        gateway_url(state),
+        qr_state
+    );
+    let value = get_json(&url).await?;
+    let status = value
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("expired")
+        .to_string();
+    let mut session = None;
+    if status == "authorized" {
+        let parsed = parse_session(&value)?;
+        secrets::save_session(&parsed)?;
+        session = Some(parsed);
+    }
+    Ok(WeChatQrPoll {
+        status,
+        bind_ticket: value.get("bindTicket").and_then(|v| v.as_str()).map(String::from),
+        expires_in: value.get("expiresIn").and_then(|v| v.as_u64()).map(|v| v as u32),
+        session,
+    })
+}
+
+pub async fn wechat_qr_bind(
+    state: &AppState,
+    qr_state: &str,
+    bind_ticket: &str,
+    phone: &str,
+    code: &str,
+) -> Result<AuthSession, String> {
+    let url = format!("{}/api/mobile/auth/wechat/qr/bind", gateway_url(state));
+    let value = post_json(
+        &url,
+        json!({
+            "state": qr_state,
+            "bindTicket": bind_ticket,
+            "phone": phone,
+            "code": code
+        }),
+        None,
+    )
+    .await?;
+    let session = parse_session(&value)?;
+    secrets::save_session(&session)?;
+    Ok(session)
 }
 
 pub async fn reset_password(state: &AppState, phone: &str, code: &str, new_password: &str) -> Result<(), String> {

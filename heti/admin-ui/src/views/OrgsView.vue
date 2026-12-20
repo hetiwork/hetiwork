@@ -59,12 +59,39 @@
 
       <el-col :xs="24" :md="18" class="org-col">
         <div class="page-card">
-          <div class="card-header">
+          <div class="card-header member-header">
             <div>
               <div class="card-title-plain">{{ selectedNode ? selectedNode.name + ' · 成员' : '全部成员' }}</div>
               <div class="card-sub">共 {{ filteredUsers.length }} 人，可直接调整成员所属组织</div>
             </div>
-            <div class="member-head-right">
+            <div class="member-filters">
+              <el-input
+                v-model="memberKeyword"
+                placeholder="姓名 / 手机号"
+                clearable
+                style="width: 190px"
+                :prefix-icon="Search"
+                @clear="applyMemberFilters"
+                @keyup.enter="applyMemberFilters"
+              />
+              <el-select
+                v-model="memberStatus"
+                placeholder="全部状态"
+                clearable
+                style="width: 120px"
+                @change="applyMemberFilters"
+              >
+                <el-option label="启用" value="active" />
+                <el-option label="停用" value="disabled" />
+              </el-select>
+              <el-button type="primary" :icon="Search" @click="applyMemberFilters">查询</el-button>
+              <el-button :icon="Refresh" @click="resetMemberFilters">重置</el-button>
+            </div>
+          </div>
+
+          <div class="member-toolbar">
+            <span class="member-toolbar-tip">按选中组织展示成员，支持姓名、手机号与状态筛选</span>
+            <div class="member-toolbar-right">
               <el-pagination
                 v-model:current-page="memberPage"
                 v-model:page-size="memberPageSize"
@@ -79,32 +106,43 @@
               <el-button size="small" :icon="Refresh" :loading="userLoading" @click="loadUsers">刷新</el-button>
             </div>
           </div>
+
           <div class="member-scroll">
-          <div class="entity-grid member-grid">
-            <div v-for="u in pagedMembers" :key="u.id" class="entity-card">
-              <div class="entity-head">
-                <div>
-                  <div class="entity-title">{{ u.name || u.nickname || '未设置姓名' }}</div>
-                  <div class="entity-sub mono">{{ u.phone }}</div>
-                </div>
-                <StatusTag :status="u.status || 'active'" />
+            <div class="member-list">
+              <div class="member-list-head">
+                <span class="col-user">成员</span>
+                <span class="col-org">所属组织</span>
+                <span class="col-status">状态</span>
+                <span class="col-meta">客户端 / 任务</span>
               </div>
-              <div class="entity-field full">
-                <span class="k">所属组织</span>
-                <el-select
-                  v-model="u.orgId"
-                  size="small"
-                  clearable
-                  placeholder="未分配组织"
-                  style="width: 100%"
-                  @change="(val: string) => updateUserOrg(u, val)"
-                >
-                  <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
-                </el-select>
+              <div v-for="u in pagedMembers" :key="u.id" class="member-row">
+                <div class="member-user">
+                  <span class="member-avatar">{{ avatarText(u) }}</span>
+                  <div class="member-user-main">
+                    <div class="member-name">{{ u.name || u.nickname || '未设置姓名' }}</div>
+                    <div class="member-phone mono">{{ u.phone }}</div>
+                  </div>
+                </div>
+                <div class="member-org">
+                  <el-select
+                    v-model="u.orgId"
+                    size="small"
+                    clearable
+                    placeholder="未分配组织"
+                    style="width: 100%"
+                    @change="(val: string) => updateUserOrg(u, val)"
+                  >
+                    <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
+                  </el-select>
+                </div>
+                <div class="member-status"><StatusTag :status="u.status || 'active'" /></div>
+                <div class="member-meta">
+                  <span><b>{{ u.deviceCount ?? 0 }}</b> 客户端</span>
+                  <span><b>{{ u.taskCount ?? 0 }}</b> 任务</span>
+                </div>
               </div>
             </div>
-          </div>
-          <el-empty v-if="!userLoading && filteredUsers.length === 0" description="该组织暂无成员" :image-size="60" />
+            <el-empty v-if="!userLoading && filteredUsers.length === 0" description="没有匹配的成员" :image-size="60" />
           </div>
         </div>
       </el-col>
@@ -135,7 +173,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Plus, Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { orgsApi, usersApi } from '@/api'
 import type { OrgNode, UserItem } from '@/api/types'
 import StatusTag from '@/components/StatusTag.vue'
@@ -145,6 +183,10 @@ const treeLoading = ref(false)
 const users = ref<UserItem[]>([])
 const userLoading = ref(false)
 const selectedId = ref<string | null>(null)
+const memberKeyword = ref('')
+const memberStatus = ref('')
+const appliedKeyword = ref('')
+const appliedStatus = ref('')
 
 function flatten(nodes: OrgNode[], depth = 0): { id: string; label: string }[] {
   const out: { id: string; label: string }[] = []
@@ -181,10 +223,23 @@ function countUsers(node: OrgNode): number {
 }
 
 const filteredUsers = computed(() => {
+  let list = users.value
   const node = selectedNode.value
-  if (!node) return users.value
-  const ids = new Set(descendantIds(node))
-  return users.value.filter((u) => u.orgId && ids.has(u.orgId))
+  if (node) {
+    const ids = new Set(descendantIds(node))
+    list = list.filter((u) => u.orgId && ids.has(u.orgId))
+  }
+  const keyword = appliedKeyword.value.trim().toLowerCase()
+  if (keyword) {
+    list = list.filter((u) => {
+      const name = (u.name || u.nickname || '').toLowerCase()
+      return name.includes(keyword) || (u.phone || '').includes(keyword)
+    })
+  }
+  if (appliedStatus.value) {
+    list = list.filter((u) => (u.status || 'active') === appliedStatus.value)
+  }
+  return list
 })
 
 const memberPage = ref(1)
@@ -221,6 +276,26 @@ async function loadUsers() {
 function onSelect(data: OrgNode) {
   selectedId.value = selectedId.value === data.id ? null : data.id
   memberPage.value = 1
+}
+
+function applyMemberFilters() {
+  appliedKeyword.value = memberKeyword.value.trim()
+  appliedStatus.value = memberStatus.value
+  memberPage.value = 1
+}
+
+function resetMemberFilters() {
+  memberKeyword.value = ''
+  memberStatus.value = ''
+  appliedKeyword.value = ''
+  appliedStatus.value = ''
+  memberPage.value = 1
+}
+
+function avatarText(u: UserItem): string {
+  const name = (u.name || u.nickname || '').trim()
+  if (name) return name.slice(0, 1)
+  return (u.phone || '?').slice(-2)
 }
 
 function onOrgCommand(command: string, node: OrgNode) {
@@ -316,7 +391,68 @@ onMounted(() => { loadTree(); loadUsers() })
 <style scoped>
 .org-row { align-items: stretch; flex: 1; min-height: 0; overflow: hidden; }
 .org-col { display: flex; min-height: 0; height: 100%; max-height: 100%; overflow: hidden; }
-.member-head-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.member-header { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+.member-filters { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.member-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 10px; flex-shrink: 0; flex-wrap: wrap; }
+.member-toolbar-tip { font-size: 12px; color: var(--text-secondary); }
+.member-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.member-list { border: 1px solid var(--border-default); border-radius: 10px; overflow: hidden; background: var(--bg-card); }
+.member-list-head, .member-row {
+  display: grid;
+  grid-template-columns: minmax(190px, 1.35fr) minmax(170px, 1.1fr) 88px 130px;
+  gap: 12px;
+  align-items: center;
+}
+.member-list-head {
+  padding: 10px 14px;
+  background: #fafbfa;
+  border-bottom: 1px solid var(--border-default);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.member-row { padding: 10px 14px; border-bottom: 1px solid #f0f1f0; }
+.member-row:last-child { border-bottom: 0; }
+.member-row:hover { background: rgba(7, 193, 96, 0.035); }
+.member-user { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.member-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(7, 193, 96, 0.12);
+  color: var(--brand-primary, #07C160);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.member-user-main { min-width: 0; }
+.member-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.member-phone { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+.member-org { min-width: 0; }
+.member-status { justify-self: start; }
+.member-meta { display: flex; gap: 14px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; }
+.member-meta b { color: var(--text-primary); font-weight: 600; }
+@media (max-width: 1200px) {
+  .member-filters { width: 100%; justify-content: flex-start; margin-top: 4px; }
+  .member-list-head, .member-row {
+    grid-template-columns: minmax(170px, 1.2fr) minmax(150px, 1fr) 80px 110px;
+    gap: 10px;
+  }
+}
+@media (max-width: 760px) {
+  .member-list-head { display: none; }
+  .member-row { grid-template-columns: 1fr; gap: 10px; padding: 12px; }
+  .member-meta { justify-content: flex-start; }
+}
 @media (max-width: 992px) {
   .org-row { overflow: visible; }
   .org-col { height: auto; max-height: none; }
@@ -357,7 +493,6 @@ onMounted(() => { loadTree(); loadUsers() })
 }
 .org-more-btn:hover { background: rgba(0, 0, 0, 0.06); color: #191919; }
 .org-delete-text { color: var(--el-color-danger); }
-.member-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)) !important; }
 :deep(.el-tree-node__content) { height: 32px; border-radius: 6px; }
 :deep(.el-tree-node__content:hover) { background: rgba(7,193,96,0.08); }
 :deep(.el-tree-node.is-current > .el-tree-node__content) { background: rgba(7,193,96,0.12); }

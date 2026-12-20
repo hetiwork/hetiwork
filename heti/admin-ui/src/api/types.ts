@@ -210,6 +210,14 @@ export interface WeChatConfig {
   templateTaskDone?: string
   templateApproval?: string
   templateFailed?: string
+  openAppId?: string
+  openAppSecret?: string
+  qrLoginEnabled?: boolean
+  qrRedirectUri?: string
+  qrCallbackUrl?: string
+  bindUrl?: string
+  mpBoundUsers?: number
+  webBoundUsers?: number
 }
 
 export interface AuditOverview {

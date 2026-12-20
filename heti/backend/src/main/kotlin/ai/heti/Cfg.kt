@@ -25,6 +25,8 @@ object Cfg {
     val wxServiceAppId: String = env("HETI_WX_SERVICE_APPID", "")
     val wxServiceSecret: String = env("HETI_WX_SERVICE_SECRET", "")
     val wxServiceToken: String = env("HETI_WX_SERVICE_TOKEN", "heti")
+    val wxOpenAppId: String = env("HETI_WX_OPEN_APPID", "")
+    val wxOpenSecret: String = env("HETI_WX_OPEN_SECRET", "")
 
     val staticDir: String = env("HETI_STATIC_DIR", "")
 }
