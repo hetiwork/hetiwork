@@ -6,13 +6,17 @@ pub fn ocr(path: &str) -> Result<String, String> {
     if !file.is_file() {
         return Err(format!("图片不存在：{path}"));
     }
-    let output = std::process::Command::new("tesseract")
+    let mut ocr_cmd = std::process::Command::new("tesseract");
+    ocr_cmd
         .arg(path)
         .arg("stdout")
         .arg("-l")
         .arg("chi_sim+eng")
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // 静默执行：避免 OCR 时闪出控制台窗口（Windows）
+    crate::process_ext::hide_console(&mut ocr_cmd);
+    let output = ocr_cmd
         .output()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
