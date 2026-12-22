@@ -175,3 +175,22 @@ pub fn save_hidden_messages(store: &HashMap<String, HashSet<String>>) {
         }
     }
 }
+
+// 本地已删除的交付物（session id -> 文件名小写）
+// 交付物重建有两条回溯通路：服务器任务拉取（artifacts 数组）与本地历史消息扫描。
+// 只删记录与文件不够，重启后会被这两条通路重新写回，因此额外留一份删除墓碑。
+pub fn load_deleted_artifacts() -> HashMap<String, HashSet<String>> {
+    let Ok(home) = heti_home() else { return HashMap::new() };
+    std::fs::read_to_string(home.join("deleted-artifacts.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_deleted_artifacts(store: &HashMap<String, HashSet<String>>) {
+    if let Ok(home) = heti_home() {
+        if let Ok(text) = serde_json::to_string(store) {
+            let _ = std::fs::write(home.join("deleted-artifacts.json"), text);
+        }
+    }
+}

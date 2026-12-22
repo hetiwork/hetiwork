@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/app";
 import * as api from "../api";
@@ -531,16 +531,51 @@ function toPending(staged: StagedAttachment): PendingAttachment {
   return { ...staged, size, previewUrl };
 }
 
+// 统一把 Tauri / JS 抛出的错误转成可读中文提示；原始错误由调用方 console.error 记录
+function errorText(e: unknown): string {
+  let msg = "";
+  if (typeof e === "string") msg = e;
+  else if (e instanceof Error) msg = e.message;
+  else if (e && typeof e === "object" && "message" in e) msg = String((e as { message?: unknown }).message ?? "");
+  else msg = String(e ?? "");
+  msg = msg.replace(/^Error:\s*/i, "").trim();
+  if (!msg) return "未知错误";
+  const lower = msg.toLowerCase();
+  if (msg.includes("超时") || lower.includes("timed out") || lower.includes("timeout")) {
+    return "请求超时，请检查网络后重试";
+  }
+  if (msg.includes("401") || lower.includes("unauthorized") || msg.includes("登录状态已失效")) {
+    return "登录状态已失效，请点左上角刷新按钮重新加载登录";
+  }
+  if (msg.includes("网络") || lower.includes("network") || lower.includes("dns") || lower.includes("connection refused")) {
+    return "网络连接失败，请检查网络后重试";
+  }
+  if (msg.includes("引擎") || lower.includes("sidecar")) {
+    return "本地 AI 引擎未就绪，请稍后重试";
+  }
+  return msg;
+}
+
 async function submit() {
+  // 防重入：上一次发送还在进行中，直接忽略（不静默，按钮此时也是禁用态）
+  if (sending.value) return;
   const text = input.value.trim();
   const attachments = pendingAttachments.value;
-  if ((!text && !attachments.length) || !store.currentTaskId || sending.value) return;
+  if (!store.currentTaskId) {
+    store.showToast("请先选择或新建任务后再发送");
+    return;
+  }
+  if (!text && !attachments.length) {
+    store.showToast("请输入内容或添加附件后再发送");
+    return;
+  }
   const quote = quotedMessage.value;
   const composed = quote
     ? `> 引用 ${quote.roleLabel}（${quote.time}）：${quote.text}\n\n${text}`
     : text;
   input.value = "";
   quotedMessage.value = null;
+  messageMenu.value = null;
   autoGrow();
   sending.value = true;
   try {
@@ -551,13 +586,21 @@ async function submit() {
       path: a.path,
     }));
     await store.sendMessage(composed, presetId.value, payload.length ? payload : null);
+    // 发送成功：输入框、附件区、引用条与消息右键菜单等临时状态一并复位
     pendingAttachments.value = [];
+    messageMenu.value = null;
+    modelMenuOpen.value = false;
+    input.value = "";
+    quotedMessage.value = null;
+    autoGrow();
     scrollToBottom();
   } catch (e) {
+    // 失败不丢用户内容：恢复输入文本与引用，附件区保留
+    console.error("[ChatPanel] 发送消息失败：", e);
     input.value = text;
     quotedMessage.value = quote;
     autoGrow();
-    store.showToast(`发送失败：${String(e)}`);
+    store.showToast(`发送失败：${errorText(e)}`);
   } finally {
     sending.value = false;
   }
@@ -680,14 +723,31 @@ function onScreenshotShortcut() {
   void takeScreenshot();
 }
 
+// 正在删除的交付物 id：防止同一个删除动作被重复触发
+const deletingArtifactId = ref<string | null>(null);
+
 async function deleteArtifact(a: Artifact) {
   if (!task.value?.id) return;
-  if (!window.confirm(`确定删除交付物「${a.name}」吗？删除后不可恢复。`)) return;
+  // WebView2 不实现同步 window.confirm，必须用 Tauri 异步对话框（macOS 同样适用）
+  if (deletingArtifactId.value) return;
+  deletingArtifactId.value = a.id;
   try {
+    const ok = await confirmDialog(`确定删除交付物「${a.name}」吗？删除后不可恢复。`, {
+      title: "删除交付物",
+      kind: "warning",
+      okLabel: "删除",
+      cancelLabel: "取消",
+    });
+    if (!ok) return;
     await api.deleteArtifact(task.value.id, a.id);
     store.showToast("交付物已删除");
   } catch (e) {
-    store.showToast(`删除失败：${String(e)}`);
+    console.error("[ChatPanel] 删除交付物失败：", e);
+    const msg = errorText(e);
+    // 后端「交付物不存在或已删除」属于明确结果，直接原样提示
+    store.showToast(msg.includes("不存在") || msg.includes("已删除") ? msg : `删除失败：${msg}`);
+  } finally {
+    deletingArtifactId.value = null;
   }
 }
 

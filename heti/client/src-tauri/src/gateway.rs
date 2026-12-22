@@ -699,6 +699,10 @@ pub async fn pull_server_tasks(app: &AppHandle, state: &AppState) -> Result<usiz
                     "dataset" => "dataset",
                     _ => "file",
                 };
+                // 本地已删除的交付物不再从服务器重建
+                if state.is_artifact_deleted(&session_id, name) {
+                    continue;
+                }
                 state.add_artifact(
                     &session_id,
                     Artifact {
@@ -1745,6 +1749,55 @@ fn redact_local_paths(text: &str) -> String {
     out
 }
 
+/// 归一化文件路径：统一分隔符、折叠重复的分隔符、去掉尾部斜杠。
+///
+/// Windows 上系统 API 容忍 `C:\\Users\\...` 这类重复分隔符，所以这种路径能读能写，
+/// 但字符串层面与真实路径不相等。此前交付物路径被存成双反斜杠形式，导致
+/// 前缀比较（是否在 ~/.heti 内）与目录判断（是否在 workspace/attachments 内）
+/// 双双失效，进而出现"删了文件没删掉、重启又被当作交付物注册回来"。
+pub fn normalize_path(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_sep = false;
+    for ch in raw.chars() {
+        let is_sep = ch == '/' || ch == std::path::MAIN_SEPARATOR;
+        if is_sep {
+            if !prev_sep {
+                out.push(std::path::MAIN_SEPARATOR);
+            }
+            prev_sep = true;
+        } else {
+            out.push(ch);
+            prev_sep = false;
+        }
+    }
+    while out.len() > 1 && out.ends_with(std::path::MAIN_SEPARATOR) {
+        out.pop();
+    }
+    out
+}
+
+/// 判断 child 是否位于 parent 目录内（按路径分隔符边界，避免 /a/bc 命中 /a/b）
+pub fn path_within(child: &str, parent: &str) -> bool {
+    let c = normalize_path(child);
+    let p = normalize_path(parent);
+    if c == p {
+        return true;
+    }
+    let mut prefix = p;
+    if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
+        prefix.push(std::path::MAIN_SEPARATOR);
+    }
+    c.starts_with(&prefix)
+}
+
+/// 用户上传的附件（位于 workspace/attachments 下）不是交付物，扫描历史消息时需要排除。
+/// 判断基于归一化路径，正斜杠写法同样命中。
+fn is_user_attachment(path: &str) -> bool {
+    let p = normalize_path(path);
+    let sep = std::path::MAIN_SEPARATOR;
+    p.contains(&format!("{sep}workspace{sep}attachments{sep}"))
+}
+
 fn artifact_id_for_path(path: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1757,6 +1810,7 @@ fn register_artifacts_from_messages(state: &AppState, session_id: &str, messages
         .artifacts_of(session_id)
         .into_iter()
         .filter_map(|a| a.path)
+        .map(|p| normalize_path(&p))
         .collect();
     let Some(arr) = messages.as_array() else {
         return 0;
@@ -1802,9 +1856,14 @@ fn register_artifacts_from_messages(state: &AppState, session_id: &str, messages
             if txt.len() > 300_000 {
                 continue;
             }
-            for path in extract_artifact_paths(&txt) {
+            for raw in extract_artifact_paths(&txt) {
+                let path = normalize_path(&raw);
                 // 用户上传的附件不算交付物（位于 workspace/attachments 下）
-                if path.contains("/workspace/attachments/") {
+                if is_user_attachment(&path) {
+                    continue;
+                }
+                // 用户已手动删除的交付物不再重建
+                if state.is_artifact_deleted(session_id, &basename(&path)) {
                     continue;
                 }
                 if std::fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false) && seen.insert(path.clone()) {

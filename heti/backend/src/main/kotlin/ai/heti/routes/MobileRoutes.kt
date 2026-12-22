@@ -824,7 +824,24 @@ fun Route.mobileRoutes() {
             val owner = Db.one("SELECT device_id FROM task WHERE id=?", taskId) { it.getString(1) }
             if (owner == null || owner != deviceId) return@delete call.notFound("任务不存在")
             val n = Db.exec("DELETE FROM artifact_blob WHERE task_id=? AND name=?", taskId, name)
-            call.ok("message" to "已删除", "count" to n)
+            // 同步清理任务元数据里的同名交付物。任务列表/详情接口返回的 artifacts
+            // 直接取自 task.artifacts_json，只删 blob 的话客户端重启或换端拉取任务时
+            // 会按旧元数据把已删除的交付物重新写回本地。
+            val metaRemoved = Db.one("SELECT artifacts_json FROM task WHERE id=?", taskId) { it.getString(1) }
+                ?.let { raw ->
+                    val arr = artifactsOf(raw)
+                    val kept = arr.filterNot { (it as? JsonObject)?.str("name") == name }
+                    if (kept.size != arr.size) {
+                        Db.exec(
+                            "UPDATE task SET artifacts_json=?, updated_at=? WHERE id=?",
+                            JsonArray(kept).toString(), Db.now(), taskId
+                        )
+                        arr.size - kept.size
+                    } else {
+                        0
+                    }
+                } ?: 0
+            call.ok("message" to "已删除", "count" to n, "metaRemoved" to metaRemoved)
         }
 
         post("/tasks/{id}/artifacts/upload") {

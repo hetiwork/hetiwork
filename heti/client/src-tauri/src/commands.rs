@@ -885,16 +885,33 @@ pub async fn delete_artifact(
     let Some(artifact) = state.remove_artifact(&task_id, &artifact_id) else {
         return Err("交付物不存在或已删除".to_string());
     };
-    if let Some(path) = &artifact.path {
+    // 留删除墓碑：重启后从服务器任务或历史消息重建交付物时都会被跳过
+    state.mark_artifact_deleted(&task_id, &artifact.name);
+    let mut warnings: Vec<String> = Vec::new();
+    if let Some(raw) = &artifact.path {
+        // 路径统一归一化后再比较与删除：历史数据里存在被双重转义的路径，
+        // 直接 starts_with 判断会失配，导致文件始终删不掉、重启后被重新注册。
+        let path = gateway::normalize_path(raw);
         if let Ok(home) = st::heti_home() {
-            let home_str = home.to_string_lossy().to_string();
-            if path.starts_with(&home_str) {
-                let _ = std::fs::remove_file(path);
+            let home_norm = gateway::normalize_path(&home.to_string_lossy());
+            if gateway::path_within(&path, &home_norm) {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => warnings.push(format!("本地文件删除失败（{e}）：{path}")),
+                }
+            } else {
+                warnings.push(format!("文件不在 Heti 目录内，未删除：{path}"));
             }
         }
     }
     state.queue_sync(&task_id);
-    let _ = gateway::delete_artifact_blob(&state, &task_id, &artifact.name).await;
+    if let Err(e) = gateway::delete_artifact_blob(&state, &task_id, &artifact.name).await {
+        warnings.push(format!("服务器交付物清理失败：{e}"));
+    }
+    for w in &warnings {
+        let _ = app.emit("notify", serde_json::json!({ "message": w }));
+    }
     let _ = app.emit("tasks:changed", ());
     Ok(())
 }
