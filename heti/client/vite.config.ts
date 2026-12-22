@@ -13,5 +13,12 @@ export default defineConfig({
     target: "es2021",
     minify: "esbuild",
     sourcemap: false,
+    rollupOptions: {
+      // 多页入口：主界面 + 截图框选浮层（由 Rust 创建独立窗口加载）
+      input: {
+        main: "index.html",
+        screenshot: "screenshot.html",
+      },
+    },
   },
 });

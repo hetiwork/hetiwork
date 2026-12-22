@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/app";
 import * as api from "../api";
 import { renderMarkdown } from "../markdown";
@@ -29,6 +30,8 @@ const store = useAppStore();
 const input = ref("");
 const composer = ref<HTMLTextAreaElement | null>(null);
 const messageList = ref<HTMLDivElement | null>(null);
+// 截图框选结果事件订阅（组件卸载时释放）
+let unlistenScreenshot: UnlistenFn | null = null;
 const showArtifacts = ref(true);
 const scrolledUp = ref(false);
 const presetId = ref<string | null>(null);
@@ -382,12 +385,22 @@ onMounted(() => {
   }
   document.addEventListener("click", onDocClick);
   window.addEventListener("heti:screenshot", onScreenshotShortcut);
+  // 截图框选浮层确认后由 Rust 回传结果，这里补进聊天框附件
+  void listen<StagedAttachment>("screenshot:staged", (event) => {
+    pendingAttachments.value.push(toPending(event.payload));
+    store.showToast(`截图已添加为附件（快捷键 ${screenshotShortcutLabel.value}）`);
+    scrollToBottom();
+  }).then((unlisten) => {
+    unlistenScreenshot = unlisten;
+  });
   scrollToBottom();
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("click", onDocClick);
   window.removeEventListener("heti:screenshot", onScreenshotShortcut);
+  unlistenScreenshot?.();
+  unlistenScreenshot = null;
 });
 
 function onDocClick() {
@@ -556,6 +569,8 @@ async function takeScreenshot() {
   }
   try {
     const staged = await api.captureScreenshot(store.currentTaskId);
+    // Windows：框选浮层已弹出，结果由 screenshot:staged 事件回填
+    if (!staged) return;
     pendingAttachments.value.push(toPending(staged));
     store.showToast(`截图已添加为附件（快捷键 ${screenshotShortcutLabel.value}）`);
     scrollToBottom();

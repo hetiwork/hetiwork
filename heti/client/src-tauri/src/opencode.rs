@@ -45,11 +45,19 @@ fn resolve_binary() -> Result<PathBuf, String> {
         }
     }
     let home = st::heti_home()?;
-    let staged = home.join("bin").join("opencode");
-    if staged.is_file() {
-        return Ok(staged);
+    let bin_dir = home.join("bin");
+    // Windows 下可执行文件带 .exe 后缀，Unix 无后缀：两种都探测
+    let candidates = if cfg!(windows) {
+        vec![bin_dir.join("opencode.exe"), bin_dir.join("opencode")]
+    } else {
+        vec![bin_dir.join("opencode")]
+    };
+    for staged in candidates {
+        if staged.is_file() {
+            return Ok(staged);
+        }
     }
-    Err("未找到 OpenCode sidecar 可执行文件（~/.heti/bin/opencode），请先运行 scripts/stage-sidecar.sh".to_string())
+    Err("未找到 OpenCode sidecar 可执行文件（~/.heti/bin/opencode），请先运行 npm run stage:sidecar".to_string())
 }
 
 fn sanitize_provider_key(raw: &str) -> String {

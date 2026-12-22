@@ -184,6 +184,51 @@ pub fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> 
     Ok(())
 }
 
+/// 重新加载登录：等价于重新登录一次。
+/// 管理后台修改用户资料（姓名等）、模型配置、数据库配置后，点此按钮即可让客户端重新拉取最新数据。
+#[tauri::command]
+pub async fn refresh_login(app: AppHandle, state: State<'_, AppState>) -> Result<AuthSession, String> {
+    let current = state
+        .session
+        .read()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "尚未登录".to_string())?;
+    // 1. 重新校验登录态并拉取最新用户资料（昵称可能在管理后台被修改）
+    let me = gateway::user_get(&state, "/api/mobile/auth/me").await.map_err(|e| {
+        if e.contains("401") {
+            "登录状态已失效，请重新登录".to_string()
+        } else {
+            e
+        }
+    })?;
+    let field = |key: &str| -> Option<String> {
+        me.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let mut session = current;
+    if let Some(id) = field("id") {
+        session.user.id = id;
+    }
+    if let Some(phone) = field("phone") {
+        session.user.phone = phone;
+    }
+    if let Some(nickname) = field("nickname") {
+        session.user.nickname = nickname;
+    }
+    // 2. 最新会话写回内存与本地凭据
+    secrets::save_session(&session)?;
+    *state.session.write().unwrap() = Some(session.clone());
+    // 3. 重新同步集成配置（模型 / 数据库 / API），模型预设变化时重启本地 AI 引擎
+    sync_integrations_and_reload_sidecar(&app, &state).await;
+    // 4. 重新拉取本客户端任务与历史消息
+    let _ = gateway::pull_server_tasks(&app, &state).await;
+    let _ = app.emit("tasks:changed", ());
+    Ok(session)
+}
+
 // ---------------------------------------------------------------------------
 // 启动连接（boot 流程）
 // ---------------------------------------------------------------------------
@@ -828,13 +873,227 @@ pub async fn delete_artifact(
     Ok(())
 }
 
-// 截图：调用系统截图工具（macOS 可框选），结果作为附件暂存到任务工作区
+// ---------------------------------------------------------------------------
+// 截图
+//   Windows：先弹出全屏框选浮层（独立 Tauri 窗口），用户框选后只截取该区域；
+//   macOS / Linux：保持原有行为，调用系统截图工具（macOS 自带框选、Linux 见候选列表）。
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "windows")]
+use tauri::Manager;
+
+#[cfg(target_os = "windows")]
+const SCREENSHOT_OVERLAY_LABEL: &str = "screenshot";
+
+// 打开全屏框选浮层：已存在则只把它重新显示并聚焦
+#[cfg(target_os = "windows")]
+fn open_screenshot_overlay(app: &AppHandle, task_id: &str) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(SCREENSHOT_OVERLAY_LABEL) {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    // 取所有显示器物理像素的并集，覆盖整个虚拟桌面，支持跨屏框选（副屏原点可能为负）
+    let monitors = app
+        .available_monitors()
+        .map_err(|e| format!("读取显示器信息失败：{e}"))?;
+    let (mut left, mut top) = (i32::MAX, i32::MAX);
+    let (mut right, mut bottom) = (i32::MIN, i32::MIN);
+    for m in monitors.iter() {
+        let p = m.position();
+        let s = m.size();
+        left = left.min(p.x);
+        top = top.min(p.y);
+        right = right.max(p.x.saturating_add(s.width as i32));
+        bottom = bottom.max(p.y.saturating_add(s.height as i32));
+    }
+    if right <= left || bottom <= top {
+        return Err("未检测到可用显示器".to_string());
+    }
+    // 任务 id 用初始化脚本注入（打包后 URL 查询参数不可靠）
+    let init = format!(
+        "window.__HETI_SHOT_TASK_ID__ = {};",
+        serde_json::to_string(task_id).unwrap_or_else(|_| "\"\"".to_string())
+    );
+    let win = tauri::WebviewWindowBuilder::new(
+        app,
+        SCREENSHOT_OVERLAY_LABEL,
+        tauri::WebviewUrl::App("screenshot.html".into()),
+    )
+    .title("框选截图")
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(true)
+    .visible(false)
+    .initialization_script(&init)
+    .build()
+    .map_err(|e| format!("打开截图浮层失败：{e}"))?;
+    win.set_position(tauri::PhysicalPosition::new(left, top))
+        .map_err(|e| format!("设置截图浮层位置失败：{e}"))?;
+    win.set_size(tauri::PhysicalSize::new(
+        (right - left) as u32,
+        (bottom - top) as u32,
+    ))
+    .map_err(|e| format!("设置截图浮层尺寸失败：{e}"))?;
+    win.show().map_err(|e| format!("显示截图浮层失败：{e}"))?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+// 非 Windows 平台没有框选浮层（不会走到这里）
+#[cfg(not(target_os = "windows"))]
+fn open_screenshot_overlay(_app: &AppHandle, _task_id: &str) -> Result<(), String> {
+    Err("当前平台不支持框选截图".to_string())
+}
+
+// 按物理像素矩形抓屏：先 SetProcessDPIAware，避免系统虚拟化缩放导致坐标偏移
+#[cfg(target_os = "windows")]
+fn capture_screen_rect(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    out: &std::path::Path,
+) -> Result<(), String> {
+    let script = r#"
+Add-Type -AssemblyName System.Drawing
+Add-Type -Namespace Heti -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[Heti.Dpi]::SetProcessDPIAware() | Out-Null
+$w = [int]$env:HETI_SHOT_W
+$h = [int]$env:HETI_SHOT_H
+$bmp = New-Object System.Drawing.Bitmap($w, $h)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen([int]$env:HETI_SHOT_X, [int]$env:HETI_SHOT_Y, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+$bmp.Save($env:HETI_SHOT_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose()
+$bmp.Dispose()
+"#;
+    let status = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .env("HETI_SHOT_X", x.to_string())
+        .env("HETI_SHOT_Y", y.to_string())
+        .env("HETI_SHOT_W", width.to_string())
+        .env("HETI_SHOT_H", height.to_string())
+        .env("HETI_SHOT_OUT", out.to_string_lossy().to_string())
+        .status()
+        .map_err(|e| format!("无法启动截图工具：{e}"))?;
+    if !status.success() {
+        return Err("截图失败".to_string());
+    }
+    Ok(())
+}
+
+// 截图入口：Windows 弹出框选浮层（结果由 screenshot:staged 事件回传），其它平台立即返回附件
 #[tauri::command]
 pub async fn capture_screenshot(
+    app: AppHandle,
     state: State<'_, AppState>,
     task_id: String,
+) -> Result<Option<StagedAttachment>, String> {
+    if cfg!(target_os = "windows") {
+        open_screenshot_overlay(&app, &task_id)?;
+        return Ok(None);
+    }
+    capture_screenshot_native(&state, &task_id).await.map(Some)
+}
+
+// 框选结果：把 CSS 像素矩形换算成物理像素，隐藏浮层后抓屏，暂存为任务附件并通知主窗口
+#[tauri::command]
+pub async fn capture_screenshot_region(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::{Emitter as _, Manager as _};
+        let _ = &state;
+        let win = app.get_webview_window(SCREENSHOT_OVERLAY_LABEL);
+        // CSS 像素 × 缩放比例 + 浮层原点（虚拟桌面坐标，副屏为负也成立）
+        let scale = win
+            .as_ref()
+            .and_then(|w| w.scale_factor().ok())
+            .unwrap_or(1.0);
+        let origin = win
+            .as_ref()
+            .and_then(|w| w.outer_position().ok())
+            .unwrap_or(tauri::PhysicalPosition::new(0, 0));
+        let px = origin.x + (x * scale).round() as i32;
+        let py = origin.y + (y * scale).round() as i32;
+        let pw = (width * scale).round().max(1.0) as u32;
+        let ph = (height * scale).round().max(1.0) as u32;
+        // 先隐藏浮层并等待一帧，确保遮罩不会被截进画面
+        if let Some(w) = win.as_ref() {
+            let _ = w.hide();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(240)).await;
+
+        let dir = st::heti_home()?.join("screenshots");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建截图目录失败：{e}"))?;
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = dir.join(format!("screenshot-{stamp}.png"));
+        let captured = capture_screen_rect(px, py, pw, ph, &path);
+        if let Some(w) = win.as_ref() {
+            let _ = w.close();
+        }
+        captured?;
+
+        let bytes = std::fs::read(&path).map_err(|e| format!("读取截图失败：{e}"))?;
+        let _ = std::fs::remove_file(&path);
+        if bytes.is_empty() {
+            return Err("已取消截图".to_string());
+        }
+        let staged = stage_attachment(
+            &task_id,
+            &format!("screenshot-{stamp}.png"),
+            "image/png",
+            bytes,
+        )?;
+        let _ = app.emit_to("main", "screenshot:staged", staged);
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (&app, &state, task_id, x, y, width, height);
+        Err("当前平台不支持框选截图".to_string())
+    }
+}
+
+// 取消框选（Esc / 右键）：关闭浮层，不产生任何附件
+#[tauri::command]
+pub async fn cancel_screenshot_overlay(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::Manager as _;
+        if let Some(win) = app.get_webview_window(SCREENSHOT_OVERLAY_LABEL) {
+            let _ = win.close();
+        }
+    }
+    let _ = &app;
+    Ok(())
+}
+
+// macOS / Linux：调用系统截图工具直接取图（保持原有行为）
+async fn capture_screenshot_native(
+    state: &AppState,
+    task_id: &str,
 ) -> Result<StagedAttachment, String> {
-    let _ = &state;
+    let _ = state;
     let dir = st::heti_home()?.join("screenshots");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建截图目录失败：{e}"))?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
@@ -850,20 +1109,6 @@ pub async fn capture_screenshot(
             .map_err(|e| format!("无法启动截图工具：{e}"))?;
         if !status.success() && !path.exists() {
             return Err("已取消截图".to_string());
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let escaped = path.to_string_lossy().replace('\'', "''");
-        let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing;              $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;              $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;              $g=[System.Drawing.Graphics]::FromImage($bmp);              $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);              $bmp.Save('{escaped}',[System.Drawing.Imaging.ImageFormat]::Png);              $g.Dispose(); $bmp.Dispose()"
-        );
-        let status = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .status()
-            .map_err(|e| format!("无法启动截图工具：{e}"))?;
-        if !status.success() && !path.exists() {
-            return Err("截图失败".to_string());
         }
     }
     #[cfg(target_os = "linux")]
@@ -894,7 +1139,7 @@ pub async fn capture_screenshot(
         let _ = std::fs::remove_file(&path);
         return Err("已取消截图".to_string());
     }
-    let staged = stage_attachment(&task_id, &format!("screenshot-{stamp}.png"), "image/png", bytes)?;
+    let staged = stage_attachment(task_id, &format!("screenshot-{stamp}.png"), "image/png", bytes)?;
     let _ = std::fs::remove_file(&path);
     Ok(staged)
 }

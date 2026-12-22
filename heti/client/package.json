@@ -8,9 +8,9 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "stage:sidecar": "bash scripts/stage-sidecar.sh",
-    "tauri:dev": "bash scripts/stage-sidecar.sh && tauri dev",
-    "tauri:build": "bash scripts/stage-sidecar.sh && tauri build"
+    "stage:sidecar": "node scripts/stage-sidecar.mjs",
+    "tauri:dev": "npm run stage:sidecar && tauri dev",
+    "tauri:build": "npm run stage:sidecar && tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.4.0",
