@@ -555,13 +555,20 @@ const SERVER_TASK_PAGE_SIZE: usize = 100;
 const SERVER_TASK_MAX_PAGES: usize = 10;
 
 async fn fetch_server_tasks(state: &AppState) -> Result<Vec<Value>, String> {
+    // 任务按客户端隔离：只拉取当前客户端（settings.device_id）名下的任务；
+    // 同一账号在其他客户端/小程序端的任务不在本客户端展示（小程序端不传 deviceId，可集中查看全部）
+    let device_id = state.settings.read().unwrap().device_id.trim().to_string();
     let mut all: Vec<Value> = Vec::new();
     for page in 1..=SERVER_TASK_MAX_PAGES {
-        let root = user_get(
-            state,
-            &format!("/api/mobile/tasks?size={SERVER_TASK_PAGE_SIZE}&page={page}"),
-        )
-        .await?;
+        let path = if device_id.is_empty() {
+            format!("/api/mobile/tasks?size={SERVER_TASK_PAGE_SIZE}&page={page}")
+        } else {
+            format!(
+                "/api/mobile/tasks?size={SERVER_TASK_PAGE_SIZE}&page={page}&deviceId={}",
+                urlencode(&device_id)
+            )
+        };
+        let root = user_get(state, &path).await?;
         let items = root
             .get("items")
             .and_then(|v| v.as_array())

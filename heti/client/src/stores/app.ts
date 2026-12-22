@@ -175,6 +175,18 @@ export const useAppStore = defineStore("app", {
       this.tasks = await api.listTasks();
     },
 
+    // 重新加载登录：管理后台改了用户资料（姓名等）/模型配置/数据库配置后，等同于重新登录一次
+    async reloadLogin() {
+      this.session = await api.refreshLogin();
+      // 与 connect() 一致：同步服务器集成配置后重新加载设置，保证界面与后台一致
+      this.settings = await api.getSettings();
+      this.applyTheme();
+      this.tasks = await api.listTasks();
+      if (this.currentTaskId) {
+        this.messages = await api.getMessages(this.currentTaskId);
+      }
+    },
+
     async selectTask(taskId: string | null) {
       this.currentTaskId = taskId;
       this.messages = taskId ? await api.getMessages(taskId) : [];

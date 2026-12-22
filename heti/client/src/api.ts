@@ -74,6 +74,11 @@ export async function logout(): Promise<void> {
   return invoke("logout");
 }
 
+// 重新加载登录：管理后台改了用户资料/模型/数据库配置后，等同于重新登录一次
+export async function refreshLogin(): Promise<AuthSession> {
+  return invoke<AuthSession>("refresh_login");
+}
+
 export async function connectAll(): Promise<void> {
   return invoke("connect_all");
 }
@@ -146,8 +151,10 @@ export async function deleteArtifact(taskId: string, artifactId: string): Promis
   return invoke("delete_artifact", { taskId, artifactId });
 }
 
-export async function captureScreenshot(taskId: string): Promise<StagedAttachment> {
-  return invoke<StagedAttachment>("capture_screenshot", { taskId });
+// 截图：Windows 先弹出框选浮层，返回 null（结果由 screenshot:staged 事件回传）；
+// macOS / Linux 直接返回截好的附件
+export async function captureScreenshot(taskId: string): Promise<StagedAttachment | null> {
+  return invoke<StagedAttachment | null>("capture_screenshot", { taskId });
 }
 
 export async function setScreenshotShortcut(shortcut: string): Promise<void> {

@@ -30,6 +30,7 @@ const recurrenceMode = ref<"none" | "daily" | "weekly">("none");
 const recurrenceTime = ref("09:00");
 const weeklyDays = ref<Set<number>>(new Set());
 const refreshing = ref(false);
+const reloading = ref(false);
 const taskListEl = ref<HTMLDivElement | null>(null);
 let refreshTimer: number | undefined;
 
@@ -38,6 +39,37 @@ const pinnedIds = ref<Set<string>>(new Set());
 const displayName = computed(
   () => store.session?.user.nickname || store.session?.user.phone || "核体用户"
 );
+
+// 客户端编号：与管理后台设备列表的 deviceId 一致，用于区分同一账号登录的不同客户端
+const deviceCode = computed(() => store.settings?.deviceId || "");
+// 单行头部空间有限：只显示短码（DEV- 后 6 位），完整值放在 title 悬停提示中
+const deviceShort = computed(() => {
+  const full = deviceCode.value.trim();
+  if (!full) return "";
+  const tail = full.replace(/^DEV-/i, "");
+  return `DEV-${(tail.length > 6 ? tail.slice(-6) : tail).toUpperCase()}`;
+});
+
+// 重新加载登录（等同重新登录一次），用于同步管理后台已修改的用户资料与配置
+async function reloadLogin() {
+  if (reloading.value) return;
+  reloading.value = true;
+  userMenuOpen.value = false;
+  try {
+    await store.reloadLogin();
+    store.showToast("已重新加载登录信息");
+  } catch (e) {
+    const message = String(e ?? "");
+    if (message.includes("失效") || message.includes("401")) {
+      await store.logout();
+      store.showToast("登录状态已失效，请重新登录");
+    } else {
+      store.showToast(`重新加载失败：${message}`);
+    }
+  } finally {
+    reloading.value = false;
+  }
+}
 
 function loadPinned() {
   try {
@@ -333,15 +365,37 @@ async function createTask() {
     </div>
 
     <template v-else>
-      <!-- 头部：Logo + 用户名 + 在线状态 + …菜单 + 折叠按钮 -->
+      <!-- 头部单行：Logo + 用户名 + 客户端编号 + 在线圆点 + 刷新 + …菜单 + 折叠按钮 -->
       <div class="side-header">
         <AppLogo :size="34" />
         <div class="side-user">
-          <div class="side-name">{{ displayName }}</div>
-          <div class="side-status" :class="store.gatewayOnline ? 'on' : 'off'">
-            <span class="dot"></span>{{ store.gatewayOnline ? "在线" : "离线" }}
-          </div>
+          <span class="side-name" :title="displayName">{{ displayName }}</span>
+          <span
+            v-if="deviceCode"
+            class="side-device"
+            :title="`客户端编号：${deviceCode}（与管理后台设备编号一致）`"
+            >{{ deviceShort }}</span
+          >
         </div>
+        <span
+          class="side-status-dot"
+          :class="store.gatewayOnline ? 'on' : 'off'"
+          :title="store.gatewayOnline ? '在线' : '离线'"
+        ></span>
+        <button
+          class="icon-btn reload-btn"
+          :class="{ spinning: reloading }"
+          title="重新加载登录（同步后台已修改的用户资料与配置）"
+          :disabled="reloading"
+          @click.stop="reloadLogin"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path
+              d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 7c1.66 0 3.14.69 4.22 1.78L13 12h7V5l-2.35 1.35z"
+              fill="currentColor"
+            />
+          </svg>
+        </button>
         <button class="icon-btn" title="更多" @click.stop="userMenuOpen = !userMenuOpen">⋯</button>
         <button class="icon-btn" title="折叠侧栏" @click="emit('toggle')">«</button>
         <div v-if="userMenuOpen" class="user-menu" @click.stop>
@@ -490,64 +544,96 @@ async function createTask() {
   width: 56px;
 }
 
-/* 头部 */
+/* 头部：单行（Logo + 用户名 + 客户端编号 + 在线圆点 + 刷新 + ⋯ + 折叠） */
 .side-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 12px 0;
+  gap: 6px;
   height: 58px;
+  padding: 0 12px;
   position: relative;
   flex-shrink: 0;
 }
+/* 用户名与客户端编号同一行：用户名优先截断，编号不压缩 */
 .side-user {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   flex: 1;
   min-width: 0;
 }
 .side-name {
-  font-size: 14px;
+  min-width: 0;
+  font-size: 13px;
   font-weight: 500;
   line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.side-status {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
+/* 客户端编号短码：与管理后台设备编号一致，用于区分同账号登录的不同客户端 */
+.side-device {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--card);
   color: var(--text-sub);
-  line-height: 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  cursor: default;
 }
-.side-status .dot {
-  width: 7px;
-  height: 7px;
+/* 在线状态：仅保留小圆点，说明放在 title 提示里 */
+.side-status-dot {
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
+  flex-shrink: 0;
   background: var(--text-sub);
+  opacity: 0.7;
 }
-.side-status.on .dot {
+.side-status-dot.on {
   background: var(--brand);
-}
-.side-status.on {
-  color: var(--brand);
+  opacity: 1;
 }
 .icon-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   color: var(--text-sub);
-  font-size: 15px;
+  font-size: 14px;
   flex-shrink: 0;
 }
 .icon-btn:hover {
   background: var(--hover);
   color: var(--text);
 }
+/* 刷新按钮：重新加载登录信息（同步后台已修改的用户资料与配置） */
+.reload-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+}
+.reload-btn:hover {
+  color: var(--brand);
+}
+.reload-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.reload-btn.spinning svg {
+  animation: spin 0.9s linear infinite;
+}
 .user-menu {
   position: absolute;
   right: 12px;
-  top: 50px;
+  top: 52px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 10px;
