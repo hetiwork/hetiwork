@@ -27,6 +27,8 @@ pub struct AppState {
     pub imported_messages: Mutex<HashMap<String, Vec<ImportedMessage>>>,
     /// OpenCode session id -> 本地已删除的消息 ID
     pub hidden_messages: Mutex<HashMap<String, HashSet<String>>>,
+    /// OpenCode session id -> 本地已删除的交付物文件名（小写），防止重启后被同步/消息扫描重建
+    pub deleted_artifacts: Mutex<HashMap<String, HashSet<String>>>,
     /// 本地已删除的服务器任务 ID
     pub hidden_backends: Mutex<HashSet<String>>,
     /// 网关 taskId -> OpenCode session id
@@ -52,6 +54,7 @@ impl AppState {
             artifacts: Mutex::new(st::load_artifacts()),
             imported_messages: Mutex::new(st::load_imported_messages()),
             hidden_messages: Mutex::new(st::load_hidden_messages()),
+            deleted_artifacts: Mutex::new(st::load_deleted_artifacts()),
             hidden_backends: Mutex::new(st::load_hidden_tasks()),
             backend_to_session: Mutex::new(st::load_task_map()),
             sync_tx: OnceLock::new(),
@@ -304,6 +307,30 @@ impl AppState {
             .get(session_id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// 记录一条交付物删除墓碑：此后从服务器拉取与历史消息扫描都不得重建同名交付物
+    pub fn mark_artifact_deleted(&self, session_id: &str, name: &str) {
+        let key = name.trim().to_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        let mut store = self.deleted_artifacts.lock().unwrap();
+        store.entry(session_id.to_string()).or_default().insert(key);
+        st::save_deleted_artifacts(&store);
+    }
+
+    pub fn is_artifact_deleted(&self, session_id: &str, name: &str) -> bool {
+        let key = name.trim().to_lowercase();
+        if key.is_empty() {
+            return false;
+        }
+        self.deleted_artifacts
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|s| s.contains(&key))
+            .unwrap_or(false)
     }
 
     pub fn queue_sync(&self, session_id: &str) {

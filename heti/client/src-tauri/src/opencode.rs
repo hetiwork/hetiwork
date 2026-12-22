@@ -679,12 +679,18 @@ fn handle_event(app: &AppHandle, state: &AppState, data: &str) {
                         .and_then(|v| v.as_str())
                         .unwrap_or_default()
                         .to_string(),
-                    path: artifact.get("path").and_then(|v| v.as_str()).map(String::from),
+                    path: artifact
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .map(crate::gateway::normalize_path),
                     created_at: artifact.get("createdAt").and_then(|v| v.as_i64()).unwrap_or_else(now_ms),
                 };
                 if !art.id.is_empty() {
-                    state.add_artifact(&session_id, art);
-                    let _ = app.emit("tasks:changed", ());
+                    // 事件可能在 sidecar 重启后被重放，已被用户删除的交付物不再登记
+                    if !state.is_artifact_deleted(&session_id, &art.name) {
+                        state.add_artifact(&session_id, art);
+                        let _ = app.emit("tasks:changed", ());
+                    }
                 }
             }
         }
