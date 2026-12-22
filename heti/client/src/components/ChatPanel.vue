@@ -43,6 +43,22 @@ const previewData = ref<ArtifactPreviewData | null>(null);
 const previewPath = ref<string | null>(null);
 const previewLoading = ref(false);
 
+interface QuotedMessage {
+  messageId: string;
+  roleLabel: string;
+  time: string;
+  text: string;
+}
+
+interface MessageMenuState {
+  x: number;
+  y: number;
+  message: ChatMessage;
+}
+
+const quotedMessage = ref<QuotedMessage | null>(null);
+const messageMenu = ref<MessageMenuState | null>(null);
+
 const task = computed<TaskMeta | null>(() => store.currentTask);
 const running = computed(
   () => task.value?.status === "Running" || task.value?.status === "WaitingApproval"
@@ -270,6 +286,65 @@ function messageArtifacts(m: ChatMessage): Artifact[] {
   return arts.filter((a) => a.createdAt >= start && a.createdAt < end);
 }
 
+function messagePlainText(m: ChatMessage): string {
+  const raw = m.parts
+    .filter((p) => p.synthetic !== true && String(p.type ?? "") === "text")
+    .map((p) => String(p.text ?? ""))
+    .join("\n");
+  const clean = brandify(stripArtifactPaths(raw))
+    .replace(/【引用[:：][^】]*】/g, "")
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[^\n]*\n?/g, "").replace(/```/g, ""))
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_`~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean) return clean.length > 180 ? `${clean.slice(0, 180)}…` : clean;
+  const artifacts = messageArtifacts(m);
+  if (artifacts.length) return `交付物：${artifacts.map((a) => a.name).join("、")}`;
+  return "（无文本内容）";
+}
+
+const MESSAGE_MENU_WIDTH = 176;
+const MESSAGE_MENU_HEIGHT = 96;
+
+function openMessageMenu(e: MouseEvent, m: ChatMessage) {
+  modelMenuOpen.value = false;
+  const maxX = Math.max(8, window.innerWidth - MESSAGE_MENU_WIDTH - 10);
+  const maxY = Math.max(8, window.innerHeight - MESSAGE_MENU_HEIGHT - 10);
+  messageMenu.value = {
+    x: Math.min(Math.max(8, e.clientX), maxX),
+    y: Math.min(Math.max(8, e.clientY), maxY),
+    message: m,
+  };
+}
+
+function quoteMessage(m: ChatMessage) {
+  quotedMessage.value = {
+    messageId: m.id,
+    roleLabel: m.role === "assistant" ? "核体" : "我",
+    time: formatMsgTime(m.createdAt),
+    text: messagePlainText(m),
+  };
+  messageMenu.value = null;
+  nextTick(() => {
+    composer.value?.focus();
+    autoGrow();
+  });
+}
+
+async function deleteMessage(m: ChatMessage) {
+  messageMenu.value = null;
+  if (!store.currentTaskId) return;
+  if (quotedMessage.value?.messageId === m.id) quotedMessage.value = null;
+  try {
+    await store.deleteMessage(store.currentTaskId, m.id);
+    store.showToast("消息已删除");
+  } catch (e) {
+    store.showToast(`删除失败：${String(e)}`);
+  }
+}
+
 const artifactThumbs = reactive<Record<string, string>>({});
 
 watch(
@@ -341,6 +416,7 @@ function scrollToBottom() {
 function onScroll() {
   const el = messageList.value;
   if (!el) return;
+  messageMenu.value = null;
   scrolledUp.value = el.scrollHeight - el.scrollTop - el.clientHeight > 120;
   if (el.scrollTop < 60) loadOlderMessages();
 }
@@ -364,6 +440,8 @@ watch(
   () => store.currentTaskId,
   () => {
     visibleCount.value = MESSAGE_PAGE_SIZE;
+    quotedMessage.value = null;
+    messageMenu.value = null;
     scrollToBottom();
   }
 );
@@ -384,6 +462,7 @@ onMounted(() => {
         : presets.value[0].id;
   }
   document.addEventListener("click", onDocClick);
+  document.addEventListener("keydown", onDocKeydown);
   window.addEventListener("heti:screenshot", onScreenshotShortcut);
   // 截图框选浮层确认后由 Rust 回传结果，这里补进聊天框附件
   void listen<StagedAttachment>("screenshot:staged", (event) => {
@@ -398,6 +477,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener("click", onDocClick);
+  document.removeEventListener("keydown", onDocKeydown);
   window.removeEventListener("heti:screenshot", onScreenshotShortcut);
   unlistenScreenshot?.();
   unlistenScreenshot = null;
@@ -405,6 +485,14 @@ onBeforeUnmount(() => {
 
 function onDocClick() {
   modelMenuOpen.value = false;
+  messageMenu.value = null;
+}
+
+function onDocKeydown(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    modelMenuOpen.value = false;
+    messageMenu.value = null;
+  }
 }
 
 function choosePreset(id: string) {
@@ -447,7 +535,12 @@ async function submit() {
   const text = input.value.trim();
   const attachments = pendingAttachments.value;
   if ((!text && !attachments.length) || !store.currentTaskId || sending.value) return;
+  const quote = quotedMessage.value;
+  const composed = quote
+    ? `> 引用 ${quote.roleLabel}（${quote.time}）：${quote.text}\n\n${text}`
+    : text;
   input.value = "";
+  quotedMessage.value = null;
   autoGrow();
   sending.value = true;
   try {
@@ -457,10 +550,13 @@ async function submit() {
       data: a.data,
       path: a.path,
     }));
-    await store.sendMessage(text, presetId.value, payload.length ? payload : null);
+    await store.sendMessage(composed, presetId.value, payload.length ? payload : null);
     pendingAttachments.value = [];
     scrollToBottom();
   } catch (e) {
+    input.value = text;
+    quotedMessage.value = quote;
+    autoGrow();
     store.showToast(`发送失败：${String(e)}`);
   } finally {
     sending.value = false;
@@ -680,7 +776,7 @@ function closePreview() {
         <div v-if="hasMoreMessages" class="load-more-hint">
           {{ loadingOlder ? "加载更早消息…" : "上滑加载更早消息" }}
         </div>
-        <div v-for="m in displayedMessages" :key="m.id" class="msg-row" :class="m.role">
+        <div v-for="m in displayedMessages" :key="m.id" class="msg-row" :class="m.role" @contextmenu.prevent="openMessageMenu($event, m)">
           <AppLogo v-if="m.role === 'assistant'" :size="28" class="msg-avatar-icon" />
           <div v-if="m.role === 'assistant'" class="msg-content assistant">
             <template v-for="(part, pi) in textParts(m)" :key="'t' + pi">
@@ -781,6 +877,14 @@ function closePreview() {
       </transition>
 
       <div class="composer">
+        <div v-if="quotedMessage" class="quote-compose">
+          <span class="quote-compose-bar"></span>
+          <div class="quote-compose-body">
+            <div class="quote-compose-head">引用 {{ quotedMessage.roleLabel }} · {{ quotedMessage.time }}</div>
+            <div class="quote-compose-text">{{ quotedMessage.text }}</div>
+          </div>
+          <button class="quote-compose-remove" title="取消引用" @click="quotedMessage = null">×</button>
+        </div>
         <div v-if="pendingAttachments.length" class="attach-preview">
           <div v-for="(a, ai) in pendingAttachments" :key="a.path + ai" class="attach-item">
             <img v-if="a.previewUrl" class="attach-thumb" :src="a.previewUrl" :alt="a.name" />
@@ -829,6 +933,27 @@ function closePreview() {
 
     <div v-else class="chat-empty">
       <div class="empty-text">选择左侧任务，或点击 ＋ 新建任务</div>
+    </div>
+
+    <div
+      v-if="messageMenu"
+      class="msg-menu"
+      :style="{ left: `${messageMenu.x}px`, top: `${messageMenu.y}px` }"
+      @click.stop
+      @contextmenu.prevent
+    >
+      <button class="msg-menu-item" @click="quoteMessage(messageMenu.message)">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path d="M9 7H5v5h3c0 2-1 3-3 4v2c4-1 6-4 6-8V7H9zm10 0h-4v5h3c0 2-1 3-3 4v2c4-1 6-4 6-8V7h-2z" fill="currentColor" />
+        </svg>
+        <span>引用到输入框</span>
+      </button>
+      <button class="msg-menu-item danger" @click="deleteMessage(messageMenu.message)">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path d="M4 7h16M9 7V5h6v2m-8 0 1 13h8l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>删除消息</span>
+      </button>
     </div>
 
     <ArtifactPreview
@@ -1090,19 +1215,33 @@ html[data-theme="dark"] .bubble.user {
 /* Markdown 内容 */
 .md :deep(.md-p) {
   margin: 2px 0;
+  line-height: 1.75;
 }
 .md :deep(.md-h) {
-  margin: 10px 0 6px;
+  margin: 12px 0 6px;
   font-weight: 600;
+  line-height: 1.4;
+}
+.md :deep(h3.md-h) {
+  font-size: 16px;
+}
+.md :deep(h4.md-h) {
+  font-size: 14.5px;
 }
 .md :deep(.md-ul),
 .md :deep(.md-ol) {
   margin: 4px 0 4px 20px;
   display: block;
 }
+.md :deep(.md-ul li),
+.md :deep(.md-ol li) {
+  line-height: 1.75;
+}
 .md :deep(.md-quote) {
-  border-left: 3px solid var(--border-strong);
-  padding-left: 10px;
+  border-left: 3px solid var(--brand);
+  background: var(--brand-soft);
+  padding: 6px 10px;
+  border-radius: 0 6px 6px 0;
   color: var(--text-sub);
   margin: 6px 0;
 }
@@ -1170,6 +1309,8 @@ html[data-theme="dark"] .md :deep(.md-code) {
 .md :deep(.md-table-wrap) {
   overflow-x: auto;
   margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
 .md :deep(.md-table) {
   border-collapse: collapse;
@@ -1179,13 +1320,17 @@ html[data-theme="dark"] .md :deep(.md-code) {
 .md :deep(.md-table th),
 .md :deep(.md-table td) {
   border: 1px solid var(--border-strong);
-  padding: 6px 10px;
+  padding: 7px 10px;
   text-align: left;
   user-select: text;
 }
 .md :deep(.md-table th) {
-  background: var(--hover);
+  background: var(--brand-soft);
+  color: var(--brand);
   font-weight: 600;
+}
+.md :deep(.md-table tbody tr:nth-child(even)) {
+  background: var(--hover);
 }
 
 /* 工具调用卡片 */
@@ -1296,6 +1441,87 @@ html[data-theme="dark"] .md :deep(.md-code) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.quote-compose {
+  display: flex;
+  align-items: stretch;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid rgba(7, 193, 96, 0.18);
+  border-radius: 9px;
+  background: var(--brand-soft);
+}
+.quote-compose-bar {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--brand);
+  flex-shrink: 0;
+}
+.quote-compose-body {
+  flex: 1;
+  min-width: 0;
+}
+.quote-compose-head {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--brand);
+}
+.quote-compose-text {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quote-compose-remove {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.quote-compose-remove:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--text);
+}
+.msg-menu {
+  position: fixed;
+  z-index: 320;
+  min-width: 168px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+}
+.msg-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.msg-menu-item:hover {
+  background: var(--hover);
+}
+.msg-menu-item.danger {
+  color: var(--danger);
+}
+.msg-menu-item svg {
+  flex-shrink: 0;
 }
 .composer-row {
   display: flex;
