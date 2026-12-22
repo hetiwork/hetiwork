@@ -187,6 +187,13 @@ export const useAppStore = defineStore("app", {
       return task;
     },
 
+    async deleteMessage(taskId: string, messageId: string) {
+      await api.deleteMessage(taskId, messageId);
+      if (this.currentTaskId === taskId) {
+        this.messages = this.messages.filter((m) => m.id !== messageId);
+      }
+    },
+
     async sendMessage(
       text: string,
       presetId: string | null,

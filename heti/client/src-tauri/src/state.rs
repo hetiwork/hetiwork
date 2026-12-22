@@ -25,6 +25,8 @@ pub struct AppState {
     pub artifacts: Mutex<st::ArtifactStore>,
     /// OpenCode session id -> 从服务器同步的历史消息
     pub imported_messages: Mutex<HashMap<String, Vec<ImportedMessage>>>,
+    /// OpenCode session id -> 本地已删除的消息 ID
+    pub hidden_messages: Mutex<HashMap<String, HashSet<String>>>,
     /// 本地已删除的服务器任务 ID
     pub hidden_backends: Mutex<HashSet<String>>,
     /// 网关 taskId -> OpenCode session id
@@ -49,6 +51,7 @@ impl AppState {
             status_map: Mutex::new(st::load_status()),
             artifacts: Mutex::new(st::load_artifacts()),
             imported_messages: Mutex::new(st::load_imported_messages()),
+            hidden_messages: Mutex::new(st::load_hidden_messages()),
             hidden_backends: Mutex::new(st::load_hidden_tasks()),
             backend_to_session: Mutex::new(st::load_task_map()),
             sync_tx: OnceLock::new(),
@@ -146,6 +149,45 @@ impl AppState {
         }
     }
 
+    pub fn remove_imported_message(&self, session_id: &str, message_id: &str) {
+        let mut store = self.imported_messages.lock().unwrap();
+        if let Some(list) = store.get_mut(session_id) {
+            let before = list.len();
+            list.retain(|m| m.id != message_id);
+            if list.len() != before {
+                if list.is_empty() {
+                    store.remove(session_id);
+                }
+                st::save_imported_messages(&store);
+            }
+        }
+    }
+
+    pub fn hide_message(&self, session_id: &str, message_id: &str) {
+        let mut store = self.hidden_messages.lock().unwrap();
+        store
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(message_id.to_string());
+        st::save_hidden_messages(&store);
+    }
+
+    pub fn hidden_messages_of(&self, session_id: &str) -> HashSet<String> {
+        self.hidden_messages
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn remove_hidden_messages(&self, session_id: &str) {
+        let mut store = self.hidden_messages.lock().unwrap();
+        if store.remove(session_id).is_some() {
+            st::save_hidden_messages(&store);
+        }
+    }
+
     /// 清理单个本地会话的全部跟踪数据（会话已被删除或服务器已不存在）
     pub fn forget_session(&self, session_id: &str) {
         {
@@ -159,6 +201,7 @@ impl AppState {
             st::save_artifacts(&store);
         }
         self.remove_imported(session_id);
+        self.remove_hidden_messages(session_id);
         self.permission_cards.write().unwrap().remove(session_id);
         self.remove_mapping_by_session(session_id);
     }
@@ -179,6 +222,11 @@ impl AppState {
             let mut store = self.imported_messages.lock().unwrap();
             store.clear();
             st::save_imported_messages(&store);
+        }
+        {
+            let mut store = self.hidden_messages.lock().unwrap();
+            store.clear();
+            st::save_hidden_messages(&store);
         }
         {
             let mut set = self.hidden_backends.lock().unwrap();
