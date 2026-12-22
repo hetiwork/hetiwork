@@ -277,6 +277,9 @@ pub async fn ensure_started(app: &AppHandle, state: &AppState) -> Result<(), Str
         .env("XDG_CACHE_HOME", data_home.join("cache"));
     let path_env = std::env::var("PATH").unwrap_or_default();
     cmd.env("PATH", format!("/usr/local/bin:/usr/bin:/bin:{}", path_env));
+    // Windows：GUI 进程派生控制台程序会弹出 CMD 黑框，且用户关闭该窗口会连带杀掉 sidecar，
+    // 这里以无控制台方式启动（macOS / Linux 不受影响）
+    crate::process_ext::hide_console(&mut cmd);
 
     let mut child = cmd.spawn().map_err(|e| format!("启动 OpenCode sidecar 失败: {e}"))?;
     if let Some(stdout) = child.stdout.take() {

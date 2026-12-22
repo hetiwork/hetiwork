@@ -1015,20 +1015,23 @@ $bmp.Save($env:HETI_SHOT_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
 $g.Dispose()
 $bmp.Dispose()
 "#;
-    let status = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .env("HETI_SHOT_X", x.to_string())
-        .env("HETI_SHOT_Y", y.to_string())
-        .env("HETI_SHOT_W", width.to_string())
-        .env("HETI_SHOT_H", height.to_string())
-        .env("HETI_SHOT_OUT", out.to_string_lossy().to_string())
+    let mut ps = std::process::Command::new("powershell");
+    ps.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ])
+    .env("HETI_SHOT_X", x.to_string())
+    .env("HETI_SHOT_Y", y.to_string())
+    .env("HETI_SHOT_W", width.to_string())
+    .env("HETI_SHOT_H", height.to_string())
+    .env("HETI_SHOT_OUT", out.to_string_lossy().to_string());
+    // 静默执行：避免抓屏时闪出 PowerShell 控制台窗口
+    crate::process_ext::hide_console(&mut ps);
+    let status = ps
         .status()
         .map_err(|e| format!("无法启动截图工具：{e}"))?;
     if !status.success() {
@@ -1580,9 +1583,11 @@ pub async fn install_app_update(
     let opened = if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg(&path).spawn()
     } else if cfg!(target_os = "windows") {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .spawn()
+        let mut open_cmd = std::process::Command::new("cmd");
+        open_cmd.args(["/C", "start", "", &path.to_string_lossy()]);
+        // 静默执行：避免启动安装包时闪出 CMD 窗口
+        crate::process_ext::hide_console(&mut open_cmd);
+        open_cmd.spawn()
     } else {
         std::process::Command::new("xdg-open").arg(&path).spawn()
     };

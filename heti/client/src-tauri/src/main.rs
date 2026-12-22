@@ -7,6 +7,7 @@ mod commands;
 mod gateway;
 mod models;
 mod opencode;
+mod process_ext;
 mod secrets;
 mod settings;
 mod state;
