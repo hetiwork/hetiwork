@@ -116,6 +116,10 @@ export async function getMessages(taskId: string): Promise<ChatMessage[]> {
   return invoke<ChatMessage[]>("get_messages", { taskId });
 }
 
+export async function deleteMessage(taskId: string, messageId: string): Promise<void> {
+  return invoke("delete_message", { taskId, messageId });
+}
+
 export async function uploadAttachment(taskId: string, filePath: string): Promise<StagedAttachment> {
   return invoke<StagedAttachment>("upload_attachment", { taskId, filePath });
 }

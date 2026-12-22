@@ -70,6 +70,7 @@ fn main() {
             commands::rename_task,
             commands::delete_task,
             commands::get_messages,
+            commands::delete_message,
             commands::upload_attachment,
             commands::upload_attachment_base64,
             commands::preview_artifact,
