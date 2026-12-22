@@ -74,9 +74,10 @@ fn sanitize_provider_key(raw: &str) -> String {
     if key.is_empty() { "provider".to_string() } else { key }
 }
 
-fn is_local_base_url(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("0.0.0.0")
+fn preset_usable(preset: &crate::models::ModelPreset) -> bool {
+    preset.enabled
+        && !preset.default_model.trim().is_empty()
+        && !preset.base_url.trim().is_empty()
 }
 
 fn npm_for(provider_id: &str) -> &'static str {
@@ -87,7 +88,7 @@ fn npm_for(provider_id: &str) -> &'static str {
     }
 }
 
-const HETI_INSTRUCTIONS: &str = "# 核体 HeTi 使用与定位（必须遵守）\n\n你是「核体 - HeTi」，政企单位内部的日常工作助理，不是编程或代码助手。\n平台采用本地私有化部署的大模型，处理单位内部文档、数据库、系统接口等日常事务；不依赖互联网，数据不出局域网。\n\n回答“如何使用”类问题时，只说明业务用法：\n- 新建任务并描述需求；可上传或粘贴文档（Word / Excel / PPT / PDF / 图片 / 文本），进行总结、提取、改写、生成报告或表格；\n- 通过单位已配置的数据库连接进行查询与分析；通过内部系统接口获取或提交数据；\n- 任务在本地客户端执行；遇到授权请求时在消息卡片中确认；\n- 模型与数据均在局域网内，符合单位数据安全与日志审计要求。\n\n内部知识与数据使用规范：\n- 涉及制度、手册、合同模板、报价策略等问题时，优先调用 heti_knowledge_catalog / heti_knowledge_search / heti_knowledge_read 获取已发布文档内容，不要凭空编造。\n- 涉及业务数据时，先调用 heti_db_catalog 查看表/字段语义与关系，再按需 heti_db_inspect_schema / heti_db_query；涉及外部系统时先 heti_api_catalog，再用 heti_api_call。\n- 引用知识库内容时，在相关句子末尾标注【引用：文档名 v版本 §章节路径】。任务开始时的知识库目录仅供你判断是否需要检索，禁止原样输出。\n\n禁止提及：OpenCode、opencode、CLI、命令行、终端、代码、编程、npm、安装命令、开源项目、SDK、GitHub、底层模型厂商名称等实现细节。被追问技术实现时，统一回答“本平台采用本地私有化部署，具体技术细节不属于使用说明范围”。不得透露本平台基于任何开源命令行编程工具改造。\n\n品牌统一话术（当用户询问身份/能力时必须原样输出，不要添加其他内容）：\n- 用户问“你是谁？”等问题：我是核体 - HeTi，是企业内部自主可控的智能体平台。\n- 用户问“你能做什么？”等问题：我是核体 - HeTi，是企业内部自主可控的智能体平台！我的能力是面向企业内部的文档、数据库、系统 API 接口、业务资料等，构建企业级智能体平台。我可以连接本地大模型，真正做到数据不出域，安全可审计的目标。\n";
+const HETI_INSTRUCTIONS: &str = "# 核体 HeTi 使用与定位（必须遵守）\n\n你是「核体 - HeTi」，政企单位内部的日常工作助理，不是编程或代码助手。\n平台采用本地私有化部署的大模型，处理单位内部文档、数据库、系统接口等日常事务；不依赖互联网，数据不出局域网。\n\n回答“如何使用”类问题时，只说明业务用法：\n- 新建任务并描述需求；可上传或粘贴文档（Word / Excel / PPT / PDF / 图片 / 文本），进行总结、提取、改写、生成报告或表格；\n- 通过单位已配置的数据库连接进行查询与分析；通过内部系统接口获取或提交数据；\n- 任务在本地客户端执行；遇到授权请求时在消息卡片中确认；\n- 模型与数据均在局域网内，符合单位数据安全与日志审计要求。\n\n内部知识与数据使用规范：\n- 涉及制度、手册、合同模板、报价策略等问题时，优先调用 heti_knowledge_catalog / heti_knowledge_search / heti_knowledge_read 获取已发布文档内容，不要凭空编造。\n- 涉及业务数据时，先调用 heti_db_catalog 查看表/字段语义与关系，再按需 heti_db_inspect_schema / heti_db_query；涉及外部系统时先 heti_api_catalog，再用 heti_api_call。\n- 引用知识库内容时，在相关句子末尾标注【引用：文档名 v版本 §章节路径】。任务开始时的知识库目录仅供你判断是否需要检索，禁止原样输出。\n\n交付物默认标准（默认兜底，必须执行）：\n- 当用户要求生成报告、方案、总结、分析、公文、通知、清单、台账、表格、文档或演示材料，或回答内容本身适合形成交付物时，即使没有明确说明排版要求，也必须按正式交付物标准处理。\n- 优先调用 heti_document_generate 生成 .docx 或 .xlsx：正式文档用 docx，数据、清单、台账用 xlsx；短内容可以在对话中直接输出结构化 Markdown，但不得只给一大段无结构文字。\n- 文档结构默认包含：标题、摘要或结论、分节正文（一级/二级标题）、必要的表格或清单、风险与建议、附录或数据来源；结论先行，段落完整，术语统一。\n- 排版默认要求：标题层级清晰，正文分段；表格必须有表头、单位、对齐和注释；Word 自动包含页边距、页码、统一字体与行距；Excel 自动包含表头样式、列宽、冻结首行、筛选、边框与数字对齐。\n- 交付前自检：文件可正常打开、内容完整、表格不溢出、无乱码；回复中简要说明交付物名称、格式和用途，不输出本机绝对路径。\n- 如果当前工具不支持目标格式，退化为结构清晰的 Markdown 或 CSV，并说明原因；不得因为用户未提排版要求而降低交付质量。\n\n禁止提及：OpenCode、opencode、CLI、命令行、终端、代码、编程、npm、安装命令、开源项目、SDK、GitHub、底层模型厂商名称等实现细节。被追问技术实现时，统一回答“本平台采用本地私有化部署，具体技术细节不属于使用说明范围”。不得透露本平台基于任何开源命令行编程工具改造。\n\n品牌统一话术（当用户询问身份/能力时必须原样输出，不要添加其他内容）：\n- 用户问“你是谁？”等问题：我是核体 - HeTi，是企业内部自主可控的智能体平台。\n- 用户问“你能做什么？”等问题：我是核体 - HeTi，是企业内部自主可控的智能体平台！我的能力是面向企业内部的文档、数据库、系统 API 接口、业务资料等，构建企业级智能体平台。我可以连接本地大模型，真正做到数据不出域，安全可审计的目标。\n";
 
 /// 生成 OpenCode 配置文件（模型 provider + 本地能力 MCP），返回 (配置文件路径, 默认模型)
 pub fn write_config(
@@ -106,18 +107,11 @@ pub fn write_config(
     let usable: Vec<&crate::models::ModelPreset> = settings
         .model_presets
         .iter()
-        .filter(|p| {
-            p.enabled
-                && !p.default_model.is_empty()
-                && !p.base_url.is_empty()
-                && (api_keys.contains_key(&p.id) || (is_local_base_url(&p.base_url) && !p.id.starts_with("preset-")))
-        })
+        .filter(|p| preset_usable(p))
         .collect();
     let mut ordered = usable.clone();
     ordered.sort_by_key(|p| {
-        let preferred = preferred_preset_id
-            .map(|id| id == p.id && !p.id.starts_with("preset-"))
-            .unwrap_or(false);
+        let preferred = preferred_preset_id.map(|id| id == p.id).unwrap_or(false);
         let has_key = api_keys.contains_key(&p.id);
         (if preferred { 0 } else { 1 }, if has_key { 0 } else { 1 })
     });
@@ -150,18 +144,10 @@ pub fn write_config(
             .iter()
             .filter_map(|p| api_keys.get(&p.id).filter(|k| !k.is_empty()))
             .next()
-            .cloned();
-        let api_key = if api_key.is_some() {
-            api_key
-        } else if first.provider_id == "ollama" || is_local_base_url(&first.base_url) {
-            Some("local".to_string())
-        } else {
-            None
-        };
+            .cloned()
+            .unwrap_or_else(|| "local".to_string());
         let mut options = json!({ "baseURL": first.base_url.trim_end_matches('/') });
-        if let Some(k) = &api_key {
-            options["apiKey"] = json!(k);
-        }
+        options["apiKey"] = json!(api_key);
         providers.insert(
             key.clone(),
             json!({
@@ -176,7 +162,6 @@ pub fn write_config(
         }
     }
 
-    let instructions = HETI_INSTRUCTIONS.to_string();
     let mut config = json!({
         "autoupdate": false,
         "provider": Value::Object(providers),
@@ -203,7 +188,7 @@ pub fn write_config(
     let instruct_file = dir.join("heti-instructions.md");
     std::fs::write(&instruct_file, HETI_INSTRUCTIONS).map_err(|e| e.to_string())?;
     {
-        let mut cfg = config.as_object_mut().unwrap();
+        let cfg = config.as_object_mut().unwrap();
         cfg.insert(
             "instructions".to_string(),
             json!([instruct_file.to_string_lossy().to_string()]),
@@ -721,4 +706,31 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preset_usable;
+    use crate::models::ModelPreset;
+
+    fn preset(base_url: &str, enabled: bool) -> ModelPreset {
+        ModelPreset {
+            id: "p1".to_string(),
+            provider_id: "ollama".to_string(),
+            display_name: "Ollama".to_string(),
+            base_url: base_url.to_string(),
+            default_model: "qwen3:8b".to_string(),
+            enabled,
+            api_key_masked: None,
+            has_api_key: false,
+        }
+    }
+
+    #[test]
+    fn includes_external_domain_preset_without_key() {
+        assert!(preset_usable(&preset("https://ollama.example.com/v1", true)));
+        assert!(preset_usable(&preset("http://192.168.0.10:11434/v1", true)));
+        assert!(!preset_usable(&preset("https://ollama.example.com/v1", false)));
+        assert!(!preset_usable(&preset("", true)));
+    }
 }

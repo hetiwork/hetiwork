@@ -181,7 +181,7 @@ fn tools_json() -> Value {
         tool("heti_image_ocr", "对图片执行 OCR 文字识别（中文简体 + 英文）。", json!({
             "path": { "type": "string" }
         }), &["path"]),
-        tool("heti_document_generate", "生成 Word(.docx)/Excel(.xlsx) 文档；lines 中以 # 开头为标题、- 开头为列表、| 分隔为表格行，其余为正文。", json!({
+        tool("heti_document_generate", "生成经过专业排版的 Word(.docx)/Excel(.xlsx) 交付文档（默认包含标题层级、正文段落、表格样式、页边距、页码或表头样式）；lines 中以 # 开头为标题、- 开头为列表、| 分隔为表格行，其余为正文。用户要求报告/方案/公文/分析/清单/表格等交付物时优先使用。", json!({
             "title": { "type": "string" }, "format": { "type": "string" },
             "lines": { "type": "array", "items": { "type": "string" } }
         }), &["title", "format", "lines"]),

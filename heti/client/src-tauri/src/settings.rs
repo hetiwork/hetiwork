@@ -158,3 +158,20 @@ pub fn save_hidden_tasks(set: &HashSet<String>) {
         }
     }
 }
+
+// 本地已删除的聊天消息（session id -> message ids），避免同步/重启后重新出现
+pub fn load_hidden_messages() -> HashMap<String, HashSet<String>> {
+    let Ok(home) = heti_home() else { return HashMap::new() };
+    std::fs::read_to_string(home.join("hidden-messages.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_hidden_messages(store: &HashMap<String, HashSet<String>>) {
+    if let Ok(home) = heti_home() {
+        if let Ok(text) = serde_json::to_string(store) {
+            let _ = std::fs::write(home.join("hidden-messages.json"), text);
+        }
+    }
+}

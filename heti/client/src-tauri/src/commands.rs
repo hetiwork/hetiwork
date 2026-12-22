@@ -538,6 +538,8 @@ pub async fn delete_task(app: AppHandle, state: State<'_, AppState>, task_id: St
     oc_request(&state, reqwest::Method::DELETE, &format!("/session/{}", task_id), None).await?;
     state.status_map.lock().unwrap().remove(&task_id);
     state.remove_mapping_by_session(&task_id);
+    state.remove_imported(&task_id);
+    state.remove_hidden_messages(&task_id);
     {
         let mut store = state.artifacts.lock().unwrap();
         store.remove(&task_id);
@@ -620,7 +622,31 @@ pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result
         }
         messages.sort_by_key(|m| m.created_at);
     }
+    let hidden = state.hidden_messages_of(&task_id);
+    if !hidden.is_empty() {
+        messages.retain(|m| !hidden.contains(&m.id));
+    }
     Ok(messages)
+}
+
+#[tauri::command]
+pub async fn delete_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+    message_id: String,
+) -> Result<(), String> {
+    require_sidecar(&state)?;
+    state.hide_message(&task_id, &message_id);
+    state.remove_imported_message(&task_id, &message_id);
+    let path = format!(
+        "/session/{}/message/{}",
+        gateway::path_escape(&task_id),
+        gateway::path_escape(&message_id)
+    );
+    let _ = oc_request(&state, reqwest::Method::DELETE, &path, None).await;
+    let _ = app.emit("chat:changed", json!({ "taskId": task_id }));
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
