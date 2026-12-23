@@ -205,6 +205,9 @@ pub struct ChatMessage {
     pub parts: Vec<serde_json::Value>,
     pub created_at: i64,
     pub model: Option<String>,
+    /// 模型调用失败时 OpenCode 写在 assistant 消息 info.error 上的错误文本，用于会话内直接呈现
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// 从服务器拉取的历史消息（本地存储，与 sidecar 消息合并展示）

@@ -80,6 +80,82 @@ fn preset_usable(preset: &crate::models::ModelPreset) -> bool {
         && !preset.base_url.trim().is_empty()
 }
 
+/// 是否本地推理端点（本地模型无需 apiKey）
+fn is_local_endpoint(preset: &crate::models::ModelPreset) -> bool {
+    let base = preset.base_url.to_lowercase();
+    preset.provider_id.eq_ignore_ascii_case("ollama")
+        || base.contains("127.0.0.1")
+        || base.contains("localhost")
+        || base.contains("0.0.0.0")
+}
+
+/// 是否内网端点：内网模型可能不需要 apiKey，不因缺密钥而拦截发送
+/// （真需要密钥时 opencode 会报错，错误现在会呈现在会话里）
+fn is_intranet_endpoint(preset: &crate::models::ModelPreset) -> bool {
+    let base = preset.base_url.trim().to_lowercase();
+    let host = base
+        .split("://")
+        .last()
+        .unwrap_or(&base)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("");
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.starts_with("127.")
+        || host.starts_with("169.254.")
+    {
+        return true;
+    }
+    if let Some(rest) = host.strip_prefix("172.") {
+        if let Some(second) = rest.split('.').next() {
+            if let Ok(n) = second.parse::<u8>() {
+                return (16..=31).contains(&n);
+            }
+        }
+    }
+    false
+}
+
+/// 发起对话前的模型可用性检查：返回需要提示给用户的文案，None 表示可以发送。
+///
+/// 背景：密钥未能写入本机安全存储时，旧实现把占位符 apiKey 交给 opencode，
+/// 云端返回 401 而客户端不呈现该错误，用户看到的就是“发送后没有任何返回”。
+pub fn model_ready_hint(state: &AppState, preset_id: Option<&str>) -> Option<String> {
+    let settings = state.settings.read().unwrap().clone();
+    let usable: Vec<&crate::models::ModelPreset> =
+        settings.model_presets.iter().filter(|p| preset_usable(p)).collect();
+    if usable.is_empty() {
+        return Some("尚未配置可用的模型，请先完成登录同步（或联系管理员配置模型）后再发送消息".to_string());
+    }
+    let wanted = preset_id
+        .map(String::from)
+        .or_else(|| settings.default_preset_id.clone());
+    let chosen = wanted
+        .as_deref()
+        .and_then(|id| usable.iter().find(|p| p.id == id).copied())
+        .or_else(|| usable.first().copied())?;
+    if is_local_endpoint(chosen) || is_intranet_endpoint(chosen) {
+        return None;
+    }
+    let has_key = secrets::get(&format!("{}{}", secrets::USER_MODEL_PREFIX, chosen.id))
+        .map(|k| !k.trim().is_empty())
+        .unwrap_or(false);
+    if has_key {
+        return None;
+    }
+    let name = if chosen.display_name.trim().is_empty() {
+        chosen.id.as_str()
+    } else {
+        chosen.display_name.as_str()
+    };
+    Some(format!(
+        "模型「{}」的密钥缺失，无法发起对话：请在系统设置中重新填写或重新登录同步后再试",
+        name
+    ))
+}
+
 fn npm_for(provider_id: &str) -> &'static str {
     match provider_id.to_lowercase().as_str() {
         "anthropic" => "@ai-sdk/anthropic",
@@ -705,6 +781,17 @@ fn handle_event(app: &AppHandle, state: &AppState, data: &str) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("AI 引擎发生未知错误");
             let _ = app.emit("notify", json!({ "message": message }));
+            // 错误同时落到会话：assistant 消息的 info.error 由 get_messages 呈现，
+            // 这里补一次 chat:changed，确保前端重新拉取并显示，而不是只在角落弹一条提示
+            let session_id = props
+                .get("sessionID")
+                .or_else(|| props.get("info").and_then(|i| i.get("sessionID")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !session_id.is_empty() {
+                let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
+            }
         }
         _ => {}
     }

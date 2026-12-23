@@ -895,7 +895,11 @@ function closePreview() {
             <div v-if="citationsOf(m).length" class="citations">
               <span v-for="c in citationsOf(m)" :key="c" class="citation-chip">📄 引用：{{ c }}</span>
             </div>
-            <div v-if="!m.parts.length" class="typing">…</div>
+            <div v-if="m.error" class="msg-error">
+              <div class="msg-error-title">模型调用失败</div>
+              <div class="msg-error-text">{{ brandify(m.error) }}</div>
+            </div>
+            <div v-if="!m.parts.length && !m.error" class="typing">…</div>
             <div class="msg-meta-row">
               <span>{{ formatMsgTime(m.createdAt) }}</span>
               <span v-if="m.model"> · {{ modelShort(m.model) }}</span>
@@ -1871,5 +1875,26 @@ html[data-theme="dark"] .md :deep(.md-code) {
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 2px 10px;
+}
+.msg-error {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-left: 3px solid #d9534f;
+  border-radius: 8px;
+}
+.msg-error-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d9534f;
+  margin-bottom: 4px;
+}
+.msg-error-text {
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-sub);
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 </style>
