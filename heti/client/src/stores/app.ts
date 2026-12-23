@@ -19,6 +19,8 @@ interface AppState {
   tasks: TaskMeta[];
   currentTaskId: string | null;
   messages: ChatMessage[];
+  // 正在发送中的任务 id 集合：按任务隔离，A 任务执行中不影响 B 任务发送
+  sendingTasks: Record<string, boolean>;
   permission: PermissionRequest | null;
   gatewayOnline: boolean;
   boot: BootProgress | null;
@@ -33,6 +35,7 @@ export const useAppStore = defineStore("app", {
     tasks: [],
     currentTaskId: null,
     messages: [],
+    sendingTasks: {},
     permission: null,
     gatewayOnline: false,
     boot: null,
@@ -206,13 +209,35 @@ export const useAppStore = defineStore("app", {
       }
     },
 
+    // 发送中状态按任务记录：只影响该任务自己的按钮，切换任务不会被别的任务拖住
+    isSendingTask(taskId: string | null): boolean {
+      return !!taskId && !!this.sendingTasks[taskId];
+    },
+
+    setSendingTask(taskId: string, value: boolean) {
+      if (value) {
+        this.sendingTasks = { ...this.sendingTasks, [taskId]: true };
+      } else {
+        const next = { ...this.sendingTasks };
+        delete next[taskId];
+        this.sendingTasks = next;
+      }
+    },
+
     async sendMessage(
+      taskId: string,
       text: string,
       presetId: string | null,
       attachments: AttachmentPayload[] | null
     ) {
-      if (!this.currentTaskId) return;
-      await api.sendMessage(this.currentTaskId, text, presetId, attachments);
+      // 同一任务仍防重复提交；不同任务互不阻塞
+      if (!taskId || this.isSendingTask(taskId)) return;
+      this.setSendingTask(taskId, true);
+      try {
+        await api.sendMessage(taskId, text, presetId, attachments);
+      } finally {
+        this.setSendingTask(taskId, false);
+      }
     },
 
     async renameTask(taskId: string, title: string) {

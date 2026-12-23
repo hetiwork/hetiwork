@@ -424,22 +424,39 @@ pub async fn oc_request(
     path: &str,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    oc_request_status(state, method, path, body)
+        .await
+        .map_err(|(_, message)| message)
+}
+
+/// 同 `oc_request`，失败时把 HTTP 状态码一并返回（用于判断旧版引擎是否支持某端点）
+pub async fn oc_request_status(
+    state: &AppState,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, (Option<u16>, String)> {
     let (base, password) = {
         let guard = state.sidecar.read().unwrap();
-        let handle = guard.as_ref().ok_or("OpenCode sidecar 尚未启动")?;
+        let handle = guard
+            .as_ref()
+            .ok_or((None, "OpenCode sidecar 尚未启动".to_string()))?;
         (handle.base_url(), handle.password.clone())
     };
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| (None, e.to_string()))?;
     let mut req = client
         .request(method, format!("{}{}", base, path))
         .basic_auth("opencode", Some(&password));
     if let Some(b) = body {
         req = req.json(&b);
     }
-    let resp = req.send().await.map_err(|e| format!("请求 OpenCode 失败: {e}"))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| (None, format!("请求 OpenCode 失败: {e}")))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -453,12 +470,32 @@ pub async fn oc_request(
             .unwrap_or_else(|| {
                 if text.is_empty() { status.to_string() } else { text.chars().take(300).collect() }
             });
-        return Err(message);
+        return Err((Some(status.as_u16()), message));
     }
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_str(&text).map_err(|e| format!("解析 OpenCode 响应失败: {e}"))
+    serde_json::from_str(&text).map_err(|e| (None, format!("解析 OpenCode 响应失败: {e}")))
+}
+
+/// 提交一条 prompt：优先走异步端点 `/session/{id}/prompt_async`（opencode 1.19+ 提供，
+/// 立即返回「已受理」，不再阻塞到模型回答结束），旧版引擎没有该路由时回退同步端点
+/// `/session/{id}/message`。模型的输出仍通过 `GET /event` 事件流回传。
+pub async fn submit_prompt(state: &AppState, session_id: &str, body: Value) -> Result<(), String> {
+    let async_path = format!("/session/{session_id}/prompt_async");
+    match oc_request_status(state, reqwest::Method::POST, &async_path, Some(body.clone())).await {
+        Ok(_) => Ok(()),
+        // 404/405/501：旧版引擎不支持该路由，回退同步端点保持兼容
+        Err((Some(404), _)) | Err((Some(405), _)) | Err((Some(501), _)) => oc_request(
+            state,
+            reqwest::Method::POST,
+            &format!("/session/{session_id}/message"),
+            Some(body),
+        )
+        .await
+        .map(|_| ()),
+        Err((_, message)) => Err(message),
+    }
 }
 
 pub fn model_ref_for(state: &AppState, preset_id: Option<&str>) -> Option<Value> {

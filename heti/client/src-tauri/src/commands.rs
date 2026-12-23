@@ -376,7 +376,8 @@ pub async fn create_task(
         if let Some(m) = model {
             body["model"] = m;
         }
-        let _ = oc_request(&state, reqwest::Method::POST, &format!("/session/{}/message", task.id), Some(body)).await?;
+        // 异步提交首条 prompt：立即返回，避免任务正在执行时把界面卡在“发送中”
+        opencode::submit_prompt(&state, &task.id, body).await?;
     }
     state.queue_sync(&task.id);
     let _ = app.emit("tasks:changed", ());
@@ -499,7 +500,8 @@ pub async fn send_message(
     if let Some(m) = model {
         body["model"] = m;
     }
-    oc_request(&state, reqwest::Method::POST, &format!("/session/{}/message", task_id), Some(body)).await?;
+    // 异步提交（/prompt_async）：立即返回，仅表示已受理；模型输出由事件流回传
+    opencode::submit_prompt(&state, &task_id, body).await?;
     state.set_status(&task_id, "Running");
     state.queue_sync(&task_id);
     Ok(())
@@ -1202,21 +1204,29 @@ async fn capture_screenshot_native(
     }
     #[cfg(target_os = "linux")]
     {
-        let path_str = path.to_string_lossy().to_string();
-        let candidates: Vec<(&str, Vec<&str>)> = vec![
-            ("gnome-screenshot", vec!["-f", &path_str]),
-            ("spectacle", vec!["-b", "-n", "-o", &path_str]),
-            ("scrot", vec![&path_str]),
-        ];
-        let mut ok = false;
-        for (cmd, args) in candidates {
-            if std::process::Command::new(cmd).args(args).status().map(|s| s.success()).unwrap_or(false) {
-                ok = true;
-                break;
+        // Wayland（GNOME/KDE 等）已普遍不再预装截图命令行工具：优先走 xdg-desktop-portal
+        // 的 Screenshot 接口，由用户在系统浮层里框选区域
+        let mut notes: Vec<String> = Vec::new();
+        if is_wayland_session() {
+            // zbus 阻塞 API 会阻塞当前线程：交给 blocking 线程池执行，不占用 async runtime
+            let portal_path = path.clone();
+            let portal = tokio::task::spawn_blocking(move || portal_capture_region(&portal_path))
+                .await;
+            match portal {
+                Ok(Ok(())) => {}
+                Ok(Err(RegionShot::Cancelled)) => return Err("已取消截图".to_string()),
+                Ok(Err(RegionShot::Unavailable(reason))) => notes.push(reason),
+                Err(e) => notes.push(format!("截图任务执行失败：{e}")),
             }
         }
-        if !ok && !path.exists() {
-            return Err("未找到可用的截图工具（gnome-screenshot / spectacle / scrot）".to_string());
+        if !path.exists() {
+            if let Err(reason) = cli_capture_region(&path) {
+                notes.push(reason);
+                return Err(format!(
+                    "当前环境没有可用的截图工具，无法框选截图（{}）。请安装 gnome-screenshot / spectacle / scrot / maim / grim+slurp 之一，或确认 xdg-desktop-portal 与 xdg-desktop-portal-gnome 已安装并正常运行",
+                    notes.join("；")
+                ));
+            }
         }
     }
 
@@ -1231,6 +1241,271 @@ async fn capture_screenshot_native(
     let staged = stage_attachment(task_id, &format!("screenshot-{stamp}.png"), "image/png", bytes)?;
     let _ = std::fs::remove_file(&path);
     Ok(staged)
+}
+
+// ---------------------------------------------------------------------------
+// Linux 框选截图：优先 xdg-desktop-portal（Screenshot 接口，Wayland 下唯一可靠途径），
+// 再依次尝试 gnome-screenshot / spectacle / scrot / maim / grim+slurp / ImageMagick import
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "linux")]
+enum RegionShot {
+    Cancelled,
+    Unavailable(String),
+}
+
+// 门户 Request.Response 信号解析结果（监听线程 → 主线程）
+#[cfg(target_os = "linux")]
+struct PortalResponse {
+    path: String,
+    code: u32,
+    uri: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+fn is_wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE")
+            .map(|v| v.eq_ignore_ascii_case("wayland"))
+            .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn command_exists(name: &str) -> bool {
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {name} >/dev/null 2>&1"))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+// file:// URI → 本地路径（含 %XX 百分号解码）
+#[cfg(target_os = "linux")]
+fn file_uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = path.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            match u8::from_str_radix(hex, 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 3;
+                }
+                Err(_) => {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(std::path::PathBuf::from(String::from_utf8_lossy(&out).to_string()))
+}
+
+// 经桌面门户截图。注意：门户的 Request.Response 是**定向信号**，只会回到发起调用的
+// 那一条 D-Bus 连接，独立进程（gdbus monitor / dbus-monitor）永远收不到。因此必须
+// 在同一个连接上「先订阅、后调用」：
+//   1) Connection::session() 建立连接，按门户规则预测 request 路径
+//      （sender 段＝唯一名去冒号、点换下划线；token 段＝自生成的 handle_token）
+//   2) 用 MatchRule 在该连接上注册 interface=org.freedesktop.portal.Request、member=Response
+//   3) 调 Screenshot("", {interactive: true, handle_token}) 让用户框选
+//   4) 从信号体 (u32 code, a{sv} results) 取 uri；code=1 表示用户取消，2 表示其它失败
+#[cfg(target_os = "linux")]
+fn portal_capture_region(out: &std::path::Path) -> Result<(), RegionShot> {
+    let conn = zbus::blocking::Connection::session().map_err(|e| {
+        RegionShot::Unavailable(format!("连接会话 D-Bus 失败（截图门户不可用）：{e}"))
+    })?;
+    // 无论结果如何都关闭连接：消息流随之结束，监听线程退出并注销匹配规则
+    let result = portal_capture_with(&conn, out);
+    let _ = conn.close();
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn portal_capture_with(
+    conn: &zbus::blocking::Connection,
+    out: &std::path::Path,
+) -> Result<(), RegionShot> {
+    use std::collections::HashMap;
+    use zbus::blocking::MessageIterator;
+    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+    const PORTAL_DEST: &str = "org.freedesktop.portal.Desktop";
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+
+    // 门户按调用方唯一连接名生成 request 路径：:1.42 → 1_42
+    let unique = conn
+        .unique_name()
+        .map(|n| n.as_str().to_string())
+        .ok_or_else(|| RegionShot::Unavailable("未能获取会话总线唯一连接名".to_string()))?;
+    let sender = unique.trim_start_matches(':').replace('.', "_");
+    let token = format!(
+        "heti{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0)
+    );
+    let predicted = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+
+    // 先订阅再调用：两条语句都走同一个 Connection，响应一定能收到
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.portal.Request")
+        .and_then(|b| b.member("Response"))
+        .map_err(|e| RegionShot::Unavailable(format!("构造门户响应匹配规则失败：{e}")))?
+        .build();
+    let iterator = MessageIterator::for_match_rule(rule, conn, Some(64))
+        .map_err(|e| RegionShot::Unavailable(format!("订阅门户响应信号失败：{e}")))?;
+
+    let (tx, rx) = std::sync::mpsc::channel::<PortalResponse>();
+    std::thread::spawn(move || {
+        for msg in iterator {
+            let Ok(msg) = msg else { break };
+            let path = msg
+                .header()
+                .path()
+                .map(|p| p.to_string())
+                .unwrap_or_default();
+            // 信号体：(u32 response, a{sv} results)
+            let (code, uri) =
+                match msg.body().deserialize::<(u32, HashMap<String, OwnedValue>)>() {
+                    Ok((code, mut results)) => {
+                        let uri = results
+                            .remove("uri")
+                            .and_then(|v| String::try_from(v).ok());
+                        (code, uri)
+                    }
+                    Err(_) => (2u32, None),
+                };
+            if tx.send(PortalResponse { path, code, uri }).is_err() {
+                break;
+            }
+        }
+    });
+
+    // interactive=true：由用户在系统截屏浮层里框选区域；handle_token 决定 request 路径
+    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
+    options.insert("interactive", Value::from(true));
+    options.insert("handle_token", Value::from(token.clone()));
+    let reply = conn
+        .call_method(
+            Some(PORTAL_DEST),
+            PORTAL_PATH,
+            Some("org.freedesktop.portal.Screenshot"),
+            "Screenshot",
+            &("", options),
+        )
+        .map_err(|e| RegionShot::Unavailable(format!("调用系统截图门户失败：{e}")))?;
+    // 门户返回的请求对象路径：正常情况下与预测一致，不一致时按实际路径匹配
+    let actual = reply
+        .body()
+        .deserialize::<OwnedObjectPath>()
+        .map(|p| p.to_string())
+        .unwrap_or_else(|_| predicted.clone());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(RegionShot::Unavailable("等待框选超时（60 秒）".to_string()));
+        }
+        let resp = match rx.recv_timeout(deadline - now) {
+            Ok(resp) => resp,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                return Err(RegionShot::Unavailable("等待框选超时（60 秒）".to_string()))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(RegionShot::Unavailable(
+                    "系统截图门户的响应监听已中断".to_string(),
+                ))
+            }
+        };
+        // 只接受本次请求的响应，避免其它请求的 Response 干扰
+        if resp.path != predicted && resp.path != actual {
+            continue;
+        }
+        if resp.code == 1 {
+            return Err(RegionShot::Cancelled);
+        }
+        if resp.code != 0 {
+            return Err(RegionShot::Unavailable(
+                "系统截图门户拒绝了本次截图".to_string(),
+            ));
+        }
+        let Some(uri) = resp.uri else {
+            return Err(RegionShot::Unavailable(
+                "系统截图门户返回成功，但没有给出图片路径".to_string(),
+            ));
+        };
+        let src = file_uri_to_path(&uri)
+            .ok_or_else(|| RegionShot::Unavailable(format!("无法解析截图路径：{uri}")))?;
+        std::fs::copy(&src, out).map_err(|e| RegionShot::Unavailable(format!("保存截图失败：{e}")))?;
+        return Ok(());
+    }
+}
+
+// 命令行工具兜底：按可用性与优先级逐个尝试区域模式，第一个能启动的工具即使用
+#[cfg(target_os = "linux")]
+fn cli_capture_region(out: &std::path::Path) -> Result<(), String> {
+    let out_str = out.to_string_lossy().to_string();
+    let mut candidates: Vec<(String, Vec<String>)> = Vec::new();
+    if command_exists("gnome-screenshot") {
+        candidates.push((
+            "gnome-screenshot".to_string(),
+            vec!["-a".to_string(), "-f".to_string(), out_str.clone()],
+        ));
+    }
+    if command_exists("spectacle") {
+        candidates.push((
+            "spectacle".to_string(),
+            vec![
+                "-r".to_string(),
+                "-b".to_string(),
+                "-n".to_string(),
+                "-o".to_string(),
+                out_str.clone(),
+            ],
+        ));
+    }
+    if command_exists("scrot") {
+        candidates.push(("scrot".to_string(), vec!["-s".to_string(), out_str.clone()]));
+    }
+    if command_exists("maim") {
+        candidates.push(("maim".to_string(), vec!["-s".to_string(), out_str.clone()]));
+    }
+    if command_exists("grim") && command_exists("slurp") {
+        // grim 需要 slurp 提供框选几何：grim -g "$(slurp)" <out>
+        let quoted = out_str.replace('\'', "'\\''");
+        candidates.push((
+            "sh".to_string(),
+            vec!["-c".to_string(), format!("grim -g \"$(slurp)\" '{quoted}'")],
+        ));
+    }
+    if command_exists("import") {
+        // ImageMagick：无 -window 时由用户拖拽框选
+        candidates.push(("import".to_string(), vec![out_str.clone()]));
+    }
+    if candidates.is_empty() {
+        return Err(
+            "未找到 gnome-screenshot / spectacle / scrot / maim / grim+slurp / import".to_string(),
+        );
+    }
+    for (cmd, args) in candidates {
+        if std::process::Command::new(&cmd).args(&args).status().is_ok() {
+            // 已拉起交互式框选：成功与否交给上层按输出文件判断（取消时无文件）
+            return Ok(());
+        }
+    }
+    Err("截图工具均无法启动".to_string())
 }
 
 // 交付物另存为（下载）：目标路径由前端保存对话框选择
