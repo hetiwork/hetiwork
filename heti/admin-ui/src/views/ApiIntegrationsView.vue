@@ -11,7 +11,18 @@
     <div class="page-card list-fill">
       <div class="toolbar">
         <div class="toolbar-left">
-          <el-input v-model="keyword" placeholder="搜索名称 / 地址" clearable style="width: 260px" :prefix-icon="Search" />
+          <el-input v-model="keyword" placeholder="搜索名称 / 地址" clearable style="width: 240px" :prefix-icon="Search" />
+          <el-select
+            v-model="orgFilter"
+            clearable
+            filterable
+            placeholder="按所属组织筛选"
+            style="width: 200px"
+            @change="load"
+          >
+            <el-option label="公共资源" value="none" />
+            <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
+          </el-select>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" @click="load" :loading="loading">刷新</el-button>
@@ -31,6 +42,7 @@
             </el-tag>
           </div>
           <div class="entity-tags">
+            <el-tag size="small" effect="plain" :type="row.orgId ? 'success' : 'info'">所属组织：{{ orgDisplayName(row.orgName) }}</el-tag>
             <el-tag size="small" effect="plain" type="info">认证方式：{{ authTypeLabel(row.authType) }}</el-tag>
             <el-tag size="small" effect="plain" type="info">端点 {{ endpointCount(row.endpoints) }} 个</el-tag>
           </div>
@@ -42,8 +54,13 @@
           </div>
           <div class="entity-actions">
             <el-button link type="success" :icon="Connection" @click="openTest(row)">在线测试</el-button>
-            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+            <template v-if="canMaintain(row)">
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+            </template>
+            <el-tooltip v-else content="公共资源与非管辖组织资源仅可查看（维护需超级管理员或对应组织管理员）" placement="top">
+              <span class="muted readonly-hint">只读</span>
+            </el-tooltip>
           </div>
         </div>
       </div>
@@ -59,6 +76,21 @@
         </el-form-item>
         <el-form-item label="Base URL" prop="baseUrl">
           <el-input v-model="form.baseUrl" placeholder="https://api.example.com" />
+        </el-form-item>
+        <el-form-item label="所属组织" prop="orgId">
+          <el-tree-select
+            v-model="form.orgId"
+            :data="orgTree"
+            :props="ORG_TREE_PROPS"
+            node-key="id"
+            check-strictly
+            clearable
+            placeholder="不选择表示公共资源（客户端全站可用）"
+            style="width: 100%"
+          />
+          <div class="field-hint">
+            {{ auth.isSuper ? '公共资源全站可用；选择组织后仅该组织及其下级组织的用户可使用该连接器' : '普通管理员必须选择自己管辖的组织节点，公共资源仅超级管理员可维护' }}
+          </div>
         </el-form-item>
         <el-form-item label="认证方式" prop="authType">
           <el-select v-model="form.authType" style="width: 100%">
@@ -221,13 +253,37 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search, Connection } from '@element-plus/icons-vue'
-import { apiConnectorsApi } from '@/api'
-import type { ApiConnector } from '@/api/types'
+import { apiConnectorsApi, orgsApi } from '@/api'
+import type { ApiConnector, OrgNode } from '@/api/types'
+import { ORG_TREE_PROPS, flattenOrgOptions, orgDisplayName, orgScopeSet } from '@/utils/org'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 const loading = ref(false)
 const saving = ref(false)
 const rows = ref<ApiConnector[]>([])
 const keyword = ref('')
+/** 所属组织筛选：'none' 表示仅公共资源 */
+const orgFilter = ref<string>('')
+const orgTree = ref<OrgNode[]>([])
+const orgOptions = computed(() => flattenOrgOptions(orgTree.value))
+/** 当前管理员可管辖的组织集合（含全部下级） */
+const scopeOrgIds = computed(() => orgScopeSet(orgTree.value, auth.orgIds))
+
+/** 是否可维护该资源：超管不限；普通管理员仅限自己管辖组织下的资源（公共资源仅超管可维护） */
+function canMaintain(row: ApiConnector): boolean {
+  if (auth.isSuper) return true
+  return !!row.orgId && scopeOrgIds.value.has(row.orgId)
+}
+
+async function loadOrgs() {
+  try {
+    orgTree.value = await orgsApi.tree()
+  } catch {
+    orgTree.value = []
+  }
+}
 
 const filteredRows = computed(() => {
   const k = keyword.value.trim().toLowerCase()
@@ -255,7 +311,7 @@ function endpointCount(endpoints: string | undefined): number {
 async function load() {
   loading.value = true
   try {
-    rows.value = await apiConnectorsApi.list()
+    rows.value = await apiConnectorsApi.list({ orgId: orgFilter.value || undefined })
   } finally {
     loading.value = false
   }
@@ -271,6 +327,7 @@ const form = reactive<ApiConnector>({
   authConfig: '',
   endpoints: '[]',
   enabled: true,
+  orgId: null,
 })
 
 interface AuthFieldsShape {
@@ -467,6 +524,7 @@ function openCreate() {
   form.endpoints = '[]'
   endpointRows.value = []
   form.enabled = true
+  form.orgId = null
   resetAuthFields()
   dialogVisible.value = true
 }
@@ -480,6 +538,7 @@ function openEdit(row: ApiConnector) {
   form.endpoints = row.endpoints || '[]'
   endpointRows.value = parseEndpointsToForm(row.endpoints)
   form.enabled = row.enabled !== false
+  form.orgId = row.orgId || null
   Object.assign(authFields, parseAuthFields(form.authType, row.authConfig))
   dialogVisible.value = true
 }
@@ -487,6 +546,10 @@ function openEdit(row: ApiConnector) {
 async function save() {
   if (!formRef.value) return
   await formRef.value.validate()
+  if (!auth.isSuper && !form.orgId) {
+    ElMessage.warning('请选择所属组织（公共资源仅超级管理员可维护）')
+    return
+  }
   let endpoints = '[]'
   try {
     endpoints = JSON.stringify(buildEndpointsPayload())
@@ -503,6 +566,7 @@ async function save() {
       authType: form.authType,
       endpoints,
       enabled: form.enabled,
+      orgId: form.orgId || '',
     }
     const composed = composeAuthConfig(form.authType, authFields)
     if (composed) payload.authConfig = composed
@@ -533,7 +597,7 @@ async function confirmDelete(row: ApiConnector) {
   load()
 }
 
-onMounted(load)
+onMounted(() => { loadOrgs(); load() })
 
 const testVisible = ref(false)
 const testLoading = ref(false)
@@ -622,6 +686,7 @@ async function runTest() {
 
 <style scoped>
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.readonly-hint { font-size: 12px; }
 .field-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
 .mono-input :deep(textarea) { font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
 

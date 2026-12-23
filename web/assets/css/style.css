@@ -706,6 +706,15 @@ button:focus-visible {
   gap: 22px;
 }
 
+.perm-block {
+  margin-top: 30px;
+}
+
+.perm-title {
+  margin-bottom: 16px;
+  font-size: 18px;
+}
+
 .shot-card {
   display: flex;
   flex-direction: column;
