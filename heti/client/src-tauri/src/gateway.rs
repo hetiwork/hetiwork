@@ -289,6 +289,9 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
 
     let mut settings = state.settings.write().unwrap();
     let mut synced_presets: Vec<String> = Vec::new();
+    // 密钥写入本机安全存储失败必须让用户可见：否则表现为“模型密钥丢失 / 对话无响应”
+    let mut secret_failures: Vec<String> = Vec::new();
+    let mut secret_failure_reason: Option<String> = None;
     if let Some(models) = root.get("models").and_then(|v| v.as_array()) {
         for item in models {
             let Some(id) = item.get("id").and_then(|v| v.as_str()) else { continue };
@@ -305,7 +308,15 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
                 continue;
             }
             if !api_key.is_empty() {
-                let _ = secrets::put(&format!("{}{}", secrets::USER_MODEL_PREFIX, id), api_key);
+                if let Err(e) =
+                    secrets::put(&format!("{}{}", secrets::USER_MODEL_PREFIX, id), api_key)
+                {
+                    secret_failure_reason = Some(e);
+                    secret_failures.push(format!(
+                        "模型密钥（{}）",
+                        item.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(id)
+                    ));
+                }
             }
             let preset = ModelPreset {
                 id: id.to_string(),
@@ -346,7 +357,13 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
             let Some(id) = item.get("id").and_then(|v| v.as_str()) else { continue };
             let password = item.get("password").and_then(|v| v.as_str()).unwrap_or("");
             if !password.is_empty() {
-                let _ = secrets::put(&format!("{}{}", secrets::USER_DB_PREFIX, id), password);
+                if let Err(e) = secrets::put(&format!("{}{}", secrets::USER_DB_PREFIX, id), password) {
+                    secret_failure_reason = Some(e);
+                    secret_failures.push(format!(
+                        "数据库密码（{}）",
+                        item.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(id)
+                    ));
+                }
             }
             let db_type = item.get("dbType").and_then(|v| v.as_str()).unwrap_or("mysql").to_lowercase();
             let default_port: u16 = match db_type.as_str() {
@@ -387,7 +404,15 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
             let Some(id) = item.get("id").and_then(|v| v.as_str()) else { continue };
             let auth_config = item.get("authConfig").and_then(|v| v.as_str()).unwrap_or("");
             if !auth_config.is_empty() {
-                let _ = secrets::put(&format!("{}{}", secrets::USER_API_PREFIX, id), auth_config);
+                if let Err(e) =
+                    secrets::put(&format!("{}{}", secrets::USER_API_PREFIX, id), auth_config)
+                {
+                    secret_failure_reason = Some(e);
+                    secret_failures.push(format!(
+                        "接口认证配置（{}）",
+                        item.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(id)
+                    ));
+                }
             }
             let endpoints = parse_endpoints(item.get("endpoints").and_then(|v| v.as_str()).unwrap_or(""));
             settings.api_connectors.push(ApiConnector {
@@ -408,7 +433,26 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
 
     st::save_settings(&settings)?;
     drop(settings);
-    let _ = app;
+    // 密钥保存失败不能静默丢弃：直接告知用户哪些密钥没存下来、原因是什么
+    if !secret_failures.is_empty() {
+        secret_failures.sort();
+        secret_failures.dedup();
+        let list = secret_failures.iter().take(3).cloned().collect::<Vec<String>>().join("、");
+        let more = if secret_failures.len() > 3 {
+            format!(" 等 {} 项", secret_failures.len())
+        } else {
+            String::new()
+        };
+        let reason = secret_failure_reason.unwrap_or_else(|| "未知原因".to_string());
+        let _ = app.emit(
+            "notify",
+            json!({
+                "message": format!(
+                    "{list}{more} 未能保存到本机安全存储（{reason}），相关功能会因缺少密钥而无法使用：请重新登录同步，或检查本机凭据存储权限"
+                )
+            }),
+        );
+    }
     Ok(())
 }
 

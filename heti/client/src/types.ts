@@ -124,6 +124,7 @@ export interface ChatMessage {
   parts: Record<string, unknown>[];
   createdAt: number;
   model: string | null;
+  error?: string | null;
 }
 
 export interface PermissionRequest {

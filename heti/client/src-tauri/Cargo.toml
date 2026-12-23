@@ -34,6 +34,14 @@ rust_xlsxwriter = "0.64"
 image = "0.25"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "any", "sqlite", "mysql", "postgres"] }
 
+[features]
+# Linux 上可选的系统密钥环后端（gnome-keyring / KWallet，经 Secret Service DBus 接口）。
+# 默认关闭：Linux 默认使用 ~/.heti/secrets.json（0600）存储密钥，任何桌面环境都可工作。
+# 需要接入系统密钥环时，安装 libdbus-1-dev 后以 `cargo build --features linux-keyring` 构建，
+# 密钥环不可用会自动回退到文件存储。
+# 该特性只影响 Linux 依赖，Windows / macOS 始终使用系统原生凭据存储。
+linux-keyring = ["keyring/sync-secret-service", "keyring/crypto-rust"]
+
 [profile.release]
 codegen-units = 1
 lto = true

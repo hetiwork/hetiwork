@@ -333,6 +333,12 @@ pub async fn create_task(
     recurrence: Option<String>,
 ) -> Result<TaskMeta, String> {
     require_sidecar(&state)?;
+    // 发送前校验模型密钥：缺失时明确提示，避免用占位符请求后会话“无任何返回”
+    if !prompt.trim().is_empty() && recurrence.is_none() {
+        if let Some(hint) = opencode::model_ready_hint(&state, preset_id.as_deref()) {
+            return Err(hint);
+        }
+    }
     let body = json!({ "title": title });
     let session = oc_request(&state, reqwest::Method::POST, "/session", Some(body)).await?;
     let task = session_to_task(&state, &session);
@@ -390,6 +396,10 @@ pub async fn send_message(
     attachments: Option<Vec<AttachmentPayload>>,
 ) -> Result<(), String> {
     require_sidecar(&state)?;
+    // 发送前校验模型密钥：缺失时明确提示，避免用占位符请求后会话“无任何返回”
+    if let Some(hint) = opencode::model_ready_hint(&state, preset_id.as_deref()) {
+        return Err(hint);
+    }
     // 从服务器同步来的历史任务：续聊时把历史记录带入上下文（本地会话此前为空）
     let imported = state.imported_of(&task_id);
     if !imported.is_empty() {
@@ -558,6 +568,37 @@ pub async fn delete_task(app: AppHandle, state: State<'_, AppState>, task_id: St
     Ok(())
 }
 
+/// 从 OpenCode assistant 消息的 info.error 中提取可展示的错误文本
+/// （可能是字符串，也可能是 `{ message / detail / reason }` 或 `{ name, data }` 结构）
+fn message_error_text(info: &Value) -> Option<String> {
+    fn pick(v: &Value) -> Option<String> {
+        if let Some(s) = v.as_str() {
+            let s = s.trim();
+            return if s.is_empty() { None } else { Some(s.to_string()) };
+        }
+        let obj = v.as_object()?;
+        for key in ["message", "detail", "reason"] {
+            if let Some(t) = obj.get(key).and_then(|x| x.as_str()) {
+                if !t.trim().is_empty() {
+                    return Some(t.trim().to_string());
+                }
+            }
+        }
+        if let Some(nested) = obj.get("data").and_then(pick) {
+            return Some(nested);
+        }
+        obj.get("name")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| format!("模型调用失败（{s}）"))
+    }
+    let err = info.get("error")?;
+    if err.is_null() {
+        return None;
+    }
+    pick(err).or_else(|| Some("模型调用失败，请稍后重试".to_string()))
+}
+
 #[tauri::command]
 pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result<Vec<ChatMessage>, String> {
     require_sidecar(&state)?;
@@ -596,6 +637,7 @@ pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result
                     .filter(|v| *v > 0)
                     .unwrap_or_else(opencode::now_ms),
                 model: info.get("modelID").and_then(|v| v.as_str()).map(String::from),
+                error: message_error_text(info),
             })
         })
         .collect();
@@ -618,6 +660,7 @@ pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result
                 parts: vec![json!({ "type": "text", "text": im.content })],
                 created_at: im.created_at,
                 model: None,
+                error: None,
             });
         }
         messages.sort_by_key(|m| m.created_at);
