@@ -55,7 +55,7 @@
         <a href="#contact">联系我们</a>
       </nav>
       <div class="header-actions">
-        <a class="btn btn-ghost btn-sm header-gitee" href="https://hetiagent.gitee.com" target="_blank" rel="noopener">Gitee</a>
+        <a class="btn btn-ghost btn-sm header-gitee" href="https://heti.gitee.com" target="_blank" rel="noopener">Gitee</a>
         <a class="btn btn-primary btn-sm" href="https://heti.work/admin" target="_blank" rel="noopener">在线体验</a>
         <button class="nav-toggle" id="navToggle" type="button" aria-label="打开导航" aria-expanded="false" aria-controls="mainNav">
           <span></span><span></span><span></span>
@@ -205,16 +205,20 @@
         <div class="section-head reveal">
           <span class="eyebrow">管理后台</span>
           <h2>13 个模块，覆盖智能体运营全链路</h2>
-          <p>组织架构已整合用户管理，管理员管理支持组织范围与模块授权，文档、API 与数据库资源按组织隔离；从任务、模型、集成到审计与版本发布，统一在一个后台完成治理。点击截图可查看大图。</p>
+          <p>管理员登录后按组织范围与模块授权进入后台；组织架构已整合用户管理，文档、API 与数据库资源按组织隔离；从任务、模型、集成到审计与版本发布，统一在一个后台完成治理。点击截图可查看大图。</p>
         </div>
         <div class="admin-grid">
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/01-dashboard.png" data-title="平台概览">
             <span class="shot-media"><img src="assets/screens/admin/01-dashboard.png" alt="管理后台平台概览" loading="lazy"></span>
             <span class="shot-body"><strong>平台概览</strong><span>运行指标、任务趋势与状态分布一屏掌握</span></span>
           </button>
-          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/03-orgs.png" data-title="组织架构">
-            <span class="shot-media"><img src="assets/screens/admin/03-orgs.png" alt="管理后台组织架构" loading="lazy"></span>
+          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/02-orgs.png" data-title="组织架构">
+            <span class="shot-media"><img src="assets/screens/admin/02-orgs.png" alt="管理后台组织架构" loading="lazy"></span>
             <span class="shot-body"><strong>组织架构（含用户管理）</strong><span>部门树 + 节点成员：账号、组织归属与状态管理</span></span>
+          </button>
+          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/03-admins.png" data-title="管理员管理">
+            <span class="shot-media"><img src="assets/screens/admin/03-admins.png" alt="管理后台管理员管理" loading="lazy"></span>
+            <span class="shot-body"><strong>管理员管理</strong><span>管理员账号、组织范围与 13 个模块授权</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/04-devices.png" data-title="智能体客户端">
             <span class="shot-media"><img src="assets/screens/admin/04-devices.png" alt="管理后台智能体客户端" loading="lazy"></span>
@@ -244,17 +248,21 @@
             <span class="shot-media"><img src="assets/screens/admin/10-db.png" alt="管理后台数据库集成" loading="lazy"></span>
             <span class="shot-body"><strong>数据库集成</strong><span>连接模板、只读策略与 SQL 预览</span></span>
           </button>
-          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/11-audit.png" data-title="用户审计">
-            <span class="shot-media"><img src="assets/screens/admin/11-audit.png" alt="管理后台用户审计" loading="lazy"></span>
-            <span class="shot-body"><strong>用户审计</strong><span>全链路事件、Token 用量与耗时统计</span></span>
-          </button>
-          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/12-releases.png" data-title="版本升级">
-            <span class="shot-media"><img src="assets/screens/admin/12-releases.png" alt="管理后台版本升级" loading="lazy"></span>
+          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/11-releases.png" data-title="版本升级">
+            <span class="shot-media"><img src="assets/screens/admin/11-releases.png" alt="管理后台版本升级" loading="lazy"></span>
             <span class="shot-body"><strong>版本升级</strong><span>macOS / Windows / Ubuntu / 麒麟版本发布</span></span>
+          </button>
+          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/12-audit.png" data-title="用户审计">
+            <span class="shot-media"><img src="assets/screens/admin/12-audit.png" alt="管理后台用户审计" loading="lazy"></span>
+            <span class="shot-body"><strong>用户审计</strong><span>全链路事件、Token 用量与耗时统计</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/13-settings.png" data-title="系统设置">
             <span class="shot-media"><img src="assets/screens/admin/13-settings.png" alt="管理后台系统设置" loading="lazy"></span>
             <span class="shot-body"><strong>系统设置</strong><span>站点、网关、短信与微信生态配置</span></span>
+          </button>
+          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/14-login.png" data-title="管理员登录">
+            <span class="shot-media"><img src="assets/screens/admin/14-login.png" alt="管理后台管理员登录" loading="lazy"></span>
+            <span class="shot-body"><strong>管理员登录</strong><span>账号密码登录，按组织与模块授权渲染菜单</span></span>
           </button>
         </div>
         <div class="perm-block reveal">
@@ -318,7 +326,7 @@
             <li><svg class="icon"><use href="#i-check"/></svg>聊天消息右键引用到输入框、删除消息</li>
             <li><svg class="icon"><use href="#i-check"/></svg>Word / Excel 交付物默认专业排版</li>
             <li><svg class="icon"><use href="#i-check"/></svg>循环任务、权限确认与模型切换</li>
-            <li><svg class="icon"><use href="#i-check"/></svg>微信扫码登录，首次绑定手机号后与小程序/服务号打通</li>
+            <li><svg class="icon"><use href="#i-check"/></svg>手机号验证码 / 密码 / 微信扫码登录，首次扫码绑定手机号后与小程序/服务号打通</li>
             <li><svg class="icon"><use href="#i-check"/></svg>macOS · Windows · Ubuntu · 麒麟 Linux</li>
           </ul>
           <a class="btn btn-primary" href="#download"><svg class="icon"><use href="#i-download"/></svg>选择客户端平台</a>
@@ -491,8 +499,8 @@ npm run tauri:dev</code></pre>
             <h2>MIT 开源，面向企业免费</h2>
             <p>核体以 MIT 协议开源，支持修改、分发与商业使用。基于 OpenCode（MIT License）构建，以未修改的 sidecar 形式集成其服务端产物。</p>
             <div class="open-actions">
-              <a class="btn btn-light" href="https://hetiagent.gitee.com" target="_blank" rel="noopener">Gitee 仓库</a>
-              <a class="btn btn-light-outline" href="https://hetiagent.github.com" target="_blank" rel="noopener">GitHub 仓库</a>
+              <a class="btn btn-light" href="https://heti.gitee.com" target="_blank" rel="noopener">Gitee 仓库</a>
+              <a class="btn btn-light-outline" href="https://heti.github.com" target="_blank" rel="noopener">GitHub 仓库</a>
             </div>
             <span class="open-note">分发安装包时请随附 LICENSE 与 THIRD_PARTY_NOTICES.md</span>
           </article>
@@ -566,7 +574,7 @@ npm run tauri:dev</code></pre>
               <li><svg class="icon"><use href="#i-mail"/></svg><span>联系邮箱</span><a href="mailto:heti@heti.work">heti@heti.work</a></li>
               <li><svg class="icon"><use href="#i-call"/></svg><span>电话 / 微信</span><strong>13018907093</strong></li>
               <li><svg class="icon"><use href="#i-wechat"/></svg><span>服务号 / 小程序</span><strong>核体</strong></li>
-              <li><svg class="icon"><use href="#i-layers"/></svg><span>开源仓库</span><a href="https://hetiagent.gitee.com" target="_blank" rel="noopener">Gitee</a><a href="https://hetiagent.github.com" target="_blank" rel="noopener">GitHub</a></li>
+              <li><svg class="icon"><use href="#i-layers"/></svg><span>开源仓库</span><a href="https://heti.gitee.com" target="_blank" rel="noopener">Gitee</a><a href="https://heti.github.com" target="_blank" rel="noopener">GitHub</a></li>
             </ul>
           </div>
           <div class="experience-card reveal">
@@ -575,7 +583,7 @@ npm run tauri:dev</code></pre>
             <p>体验环境已准备演示数据，可查看管理后台、任务、文档、模型与审计等完整功能。</p>
             <a class="experience-url" href="https://heti.work/admin" target="_blank" rel="noopener">https://heti.work/admin<svg class="icon"><use href="#i-arrow"/></svg></a>
             <div class="credential">
-              <span>管理员账号</span><code>hetiagent</code>
+              <span>管理员账号</span><code>heti</code>
               <span>密码</span><code>12345678</code>
             </div>
             <a class="btn btn-light" href="https://heti.work/admin" target="_blank" rel="noopener">打开体验环境</a>
@@ -598,11 +606,11 @@ npm run tauri:dev</code></pre>
         <a href="#client">客户端</a>
         <a href="#architecture">技术架构</a>
         <a href="https://heti.work" target="_blank" rel="noopener">官网</a>
-        <a href="https://hetiagent.gitee.com" target="_blank" rel="noopener">Gitee</a>
+        <a href="https://heti.gitee.com" target="_blank" rel="noopener">Gitee</a>
       </nav>
     </div>
     <div class="container footer-bottom">
-      <span>© 2026 杭州核界科技有限公司 · 平台 v1.1.0 · MIT License</span>
+      <span>© 2026 杭州核界科技有限公司 · 平台 v1.0.0 · MIT License</span>
       <span>基于 OpenCode（MIT License）构建 · 微信服务号 / 小程序「核体」</span>
     </div>
   </footer>
