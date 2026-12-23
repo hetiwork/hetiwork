@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { getToken } from '@/api/http'
+import { getStoredUser, getToken } from '@/api/http'
+import type { AdminUser } from '@/api/types'
+import { landingPath, moduleAllowed } from './menu'
 
 const router = createRouter({
   history: createWebHistory('/admin/'),
@@ -15,19 +17,21 @@ const router = createRouter({
       component: () => import('@/layouts/AdminLayout.vue'),
       children: [
         { path: '', redirect: '/dashboard' },
-        { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '平台概览', icon: 'DataBoard' } },
-        { path: 'users', name: 'Users', component: () => import('@/views/UsersView.vue'), meta: { fill: true, title: '用户管理', icon: 'User' } },
-        { path: 'audit', name: 'Audit', component: () => import('@/views/AuditView.vue'), meta: { fill: true, title: '用户审计', icon: 'DataAnalysis' } },
-        { path: 'orgs', name: 'Orgs', component: () => import('@/views/OrgsView.vue'), meta: { fill: true, title: '组织架构', icon: 'OfficeBuilding' } },
-        { path: 'devices', name: 'Devices', component: () => import('@/views/DevicesView.vue'), meta: { fill: true, title: '智能体客户端', icon: 'Monitor' } },
-        { path: 'tasks', name: 'Tasks', component: () => import('@/views/TasksView.vue'), meta: { fill: true, title: '任务管理', icon: 'List' } },
-        { path: 'notifications', name: 'Notifications', component: () => import('@/views/NotificationsView.vue'), meta: { fill: true, title: '通知管理', icon: 'Bell' } },
-        { path: 'documents', name: 'Documents', component: () => import('@/views/DocumentsView.vue'), meta: { fill: true, title: '文档中心', icon: 'FolderOpened' } },
-        { path: 'models', name: 'Models', component: () => import('@/views/ModelsView.vue'), meta: { fill: true, title: '模型预设', icon: 'Cpu' } },
-        { path: 'api-integrations', name: 'ApiIntegrations', component: () => import('@/views/ApiIntegrationsView.vue'), meta: { fill: true, title: 'API 集成', icon: 'Connection' } },
-        { path: 'db-integrations', name: 'DbIntegrations', component: () => import('@/views/DbIntegrationsView.vue'), meta: { fill: true, title: '数据库集成', icon: 'Coin' } },
-        { path: 'app-releases', name: 'AppReleases', component: () => import('@/views/AppReleasesView.vue'), meta: { fill: true, title: '版本升级', icon: 'UploadFilled' } },
-        { path: 'settings', name: 'Settings', component: () => import('@/views/SettingsView.vue'), meta: { title: '系统设置', icon: 'Setting' } },
+        { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '平台概览', icon: 'DataBoard', module: 'dashboard' } },
+        { path: 'orgs', name: 'Orgs', component: () => import('@/views/OrgsView.vue'), meta: { fill: true, title: '组织架构', icon: 'OfficeBuilding', module: 'orgs' } },
+        { path: 'admins', name: 'Admins', component: () => import('@/views/AdminsView.vue'), meta: { fill: true, title: '管理员管理', icon: 'Avatar', module: 'admins' } },
+        { path: 'devices', name: 'Devices', component: () => import('@/views/DevicesView.vue'), meta: { fill: true, title: '智能体客户端', icon: 'Monitor', module: 'devices' } },
+        { path: 'tasks', name: 'Tasks', component: () => import('@/views/TasksView.vue'), meta: { fill: true, title: '任务管理', icon: 'List', module: 'tasks' } },
+        { path: 'notifications', name: 'Notifications', component: () => import('@/views/NotificationsView.vue'), meta: { fill: true, title: '通知管理', icon: 'Bell', module: 'notifications' } },
+        { path: 'documents', name: 'Documents', component: () => import('@/views/DocumentsView.vue'), meta: { fill: true, title: '文档中心', icon: 'FolderOpened', module: 'documents' } },
+        { path: 'models', name: 'Models', component: () => import('@/views/ModelsView.vue'), meta: { fill: true, title: '模型预设', icon: 'Cpu', module: 'models' } },
+        { path: 'api-integrations', name: 'ApiIntegrations', component: () => import('@/views/ApiIntegrationsView.vue'), meta: { fill: true, title: 'API 集成', icon: 'Connection', module: 'api' } },
+        { path: 'db-integrations', name: 'DbIntegrations', component: () => import('@/views/DbIntegrationsView.vue'), meta: { fill: true, title: '数据库集成', icon: 'Coin', module: 'db' } },
+        { path: 'app-releases', name: 'AppReleases', component: () => import('@/views/AppReleasesView.vue'), meta: { fill: true, title: '版本升级', icon: 'UploadFilled', module: 'releases' } },
+        { path: 'audit', name: 'Audit', component: () => import('@/views/AuditView.vue'), meta: { fill: true, title: '用户审计', icon: 'DataAnalysis', module: 'audit' } },
+        { path: 'settings', name: 'Settings', component: () => import('@/views/SettingsView.vue'), meta: { title: '系统设置', icon: 'Setting', module: 'settings' } },
+        // 用户管理已合并进组织架构页，保留旧路径避免书签 404
+        { path: 'users', redirect: '/orgs' },
       ],
     },
     {
@@ -44,6 +48,15 @@ router.beforeEach((to) => {
   }
   if (to.path === '/login' && token) {
     return { path: '/dashboard' }
+  }
+  if (!to.meta.public && token) {
+    const user = getStoredUser<AdminUser>()
+    const module = typeof to.meta.module === 'string' ? to.meta.module : null
+    if (!moduleAllowed(user, module)) {
+      const target = landingPath(user)
+      // 目标与当前一致时放行，交由页面内的 403 提示兜底，避免重定向死循环
+      return target === to.path ? true : { path: target }
+    }
   }
   return true
 })

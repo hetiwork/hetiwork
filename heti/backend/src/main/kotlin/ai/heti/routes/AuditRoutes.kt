@@ -23,7 +23,7 @@ fun Route.adminAuditRoutes() {
 
         // 筛选项：用户、智能体客户端、事件类别
         get("/meta") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("audit") ?: return@get
             val users = Db.list(
                 "SELECT u.id,u.phone,u.nickname,o.name FROM app_user u LEFT JOIN org_node o ON o.id=u.org_id ORDER BY u.created_at DESC"
             ) {
@@ -49,7 +49,7 @@ fun Route.adminAuditRoutes() {
 
         // 时间范围总览
         get("/overview") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("audit") ?: return@get
             val (from, to) = rangeOf(call)
             val where = " WHERE created_at BETWEEN ? AND ?"
             fun categoryCount(c: String) = Db.count("SELECT COUNT(*) FROM audit_event$where AND category=?", from, to, c)
@@ -96,7 +96,7 @@ fun Route.adminAuditRoutes() {
 
         // 时间范围审计明细
         get("/details") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("audit") ?: return@get
             val (from, to) = rangeOf(call)
             val page = call.qInt("page", 1).coerceAtLeast(1)
             val size = call.qInt("size", 20).coerceIn(1, 100)
@@ -141,7 +141,7 @@ fun Route.adminAuditRoutes() {
 
         // 按用户统计（时间范围内）
         get("/users") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("audit") ?: return@get
             val (from, to) = rangeOf(call)
             val page = call.qInt("page", 1).coerceAtLeast(1)
             val size = call.qInt("size", 12).coerceIn(1, 100)
@@ -214,7 +214,7 @@ fun Route.adminAuditRoutes() {
 
         // 单个用户审计详情（按任务归集）
         get("/users/{id}") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("audit") ?: return@get
             val uid = call.parameters["id"] ?: return@get call.badRequest("缺少用户 ID")
             val (from, to) = rangeOf(call)
             val user = Db.one(

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>核体 HeTi · 企业内部自主可控的智能体平台</title>
-  <meta name="description" content="核体 HeTi 是面向企业的开源智能体平台：桌面客户端本地执行任务，管理后台统一治理，小程序与服务号随时触达。支持私有化部署、本地大模型、文档库、业务数据库与 API 集成。">
+  <meta name="description" content="核体 HeTi 是面向企业的开源智能体平台：桌面客户端本地执行任务，管理后台统一治理，小程序与服务号随时触达。支持私有化部署、组织级权限治理、本地大模型、文档库、业务数据库与 API 集成。">
   <meta name="theme-color" content="#07C160">
   <meta property="og:title" content="核体 HeTi · 企业内部自主可控的智能体平台">
   <meta property="og:description" content="本地优先的企业智能体工作台：桌面客户端、管理后台、微信小程序与服务号通知一体化。">
@@ -56,7 +56,7 @@
       </nav>
       <div class="header-actions">
         <a class="btn btn-ghost btn-sm header-gitee" href="https://hetiagent.gitee.com" target="_blank" rel="noopener">Gitee</a>
-        <a class="btn btn-primary btn-sm" href="https://open.hetiagent.com/" target="_blank" rel="noopener">在线体验</a>
+        <a class="btn btn-primary btn-sm" href="https://heti.work/admin" target="_blank" rel="noopener">在线体验</a>
         <button class="nav-toggle" id="navToggle" type="button" aria-label="打开导航" aria-expanded="false" aria-controls="mainNav">
           <span></span><span></span><span></span>
         </button>
@@ -77,7 +77,7 @@
           <h1>企业内部<br><span class="accent">自主可控</span>的<br>智能体平台</h1>
           <p class="hero-lead">核体 HeTi 把智能体真正带进企业日常：任务在员工电脑本地执行，数据留在企业；桌面、管理后台、小程序与服务号连成一体，让协作与治理同时发生。</p>
           <div class="hero-actions">
-            <a class="btn btn-primary btn-lg" href="https://open.hetiagent.com/" target="_blank" rel="noopener">立即体验<svg class="icon"><use href="#i-arrow"/></svg></a>
+            <a class="btn btn-primary btn-lg" href="https://heti.work/admin" target="_blank" rel="noopener">立即体验<svg class="icon"><use href="#i-arrow"/></svg></a>
             <a class="btn btn-outline btn-lg" href="#download"><svg class="icon"><use href="#i-download"/></svg>下载客户端</a>
           </div>
           <ul class="hero-points">
@@ -174,7 +174,7 @@
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-doc"/></svg></span>
             <h3>企业知识文档</h3>
-            <p>文档自动转 Markdown、按标题切片、生成摘要，发布后供智能体检索。</p>
+            <p>文档自动转 Markdown、按标题切片、生成摘要，按组织节点隔离，发布后供智能体检索。</p>
           </article>
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-model"/></svg></span>
@@ -184,7 +184,7 @@
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-api"/></svg></span>
             <h3>API 与数据库集成</h3>
-            <p>连接企业业务系统与数据库，支持认证配置、只读查询与写前确认。</p>
+            <p>连接企业业务系统与数据库，按组织授权，支持认证配置、只读查询与写前确认。</p>
           </article>
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
@@ -205,20 +205,16 @@
         <div class="section-head reveal">
           <span class="eyebrow">管理后台</span>
           <h2>13 个模块，覆盖智能体运营全链路</h2>
-          <p>从组织与用户，到任务、文档、模型、集成、审计与版本发布，统一在一个后台完成治理。点击截图可查看大图。</p>
+          <p>组织架构已整合用户管理，管理员管理支持组织范围与模块授权，文档、API 与数据库资源按组织隔离；从任务、模型、集成到审计与版本发布，统一在一个后台完成治理。点击截图可查看大图。</p>
         </div>
         <div class="admin-grid">
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/01-dashboard.png" data-title="平台概览">
             <span class="shot-media"><img src="assets/screens/admin/01-dashboard.png" alt="管理后台平台概览" loading="lazy"></span>
             <span class="shot-body"><strong>平台概览</strong><span>运行指标、任务趋势与状态分布一屏掌握</span></span>
           </button>
-          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/02-users.png" data-title="用户管理">
-            <span class="shot-media"><img src="assets/screens/admin/02-users.png" alt="管理后台用户管理" loading="lazy"></span>
-            <span class="shot-body"><strong>用户管理</strong><span>成员账号、组织归属与账号状态管理</span></span>
-          </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/03-orgs.png" data-title="组织架构">
             <span class="shot-media"><img src="assets/screens/admin/03-orgs.png" alt="管理后台组织架构" loading="lazy"></span>
-            <span class="shot-body"><strong>组织架构</strong><span>部门树、成员列表、关键词与状态筛选</span></span>
+            <span class="shot-body"><strong>组织架构（含用户管理）</strong><span>部门树 + 节点成员：账号、组织归属与状态管理</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/04-devices.png" data-title="智能体客户端">
             <span class="shot-media"><img src="assets/screens/admin/04-devices.png" alt="管理后台智能体客户端" loading="lazy"></span>
@@ -260,6 +256,31 @@
             <span class="shot-media"><img src="assets/screens/admin/13-settings.png" alt="管理后台系统设置" loading="lazy"></span>
             <span class="shot-body"><strong>系统设置</strong><span>站点、网关、短信与微信生态配置</span></span>
           </button>
+        </div>
+        <div class="perm-block reveal">
+          <h3 class="perm-title">管理员分层授权与组织隔离</h3>
+          <div class="cards-4">
+            <article class="value-card">
+              <span class="value-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
+              <h3>超级管理员</h3>
+              <p>不受组织与模块限制，可见全部数据，并可维护全站公共资源。</p>
+            </article>
+            <article class="value-card">
+              <span class="value-icon"><svg class="icon"><use href="#i-layers"/></svg></span>
+              <h3>组织范围授权</h3>
+              <p>按组织节点分配管理范围，自动覆盖全部下级节点，上级管下级。</p>
+            </article>
+            <article class="value-card">
+              <span class="value-icon"><svg class="icon"><use href="#i-server"/></svg></span>
+              <h3>模块权限</h3>
+              <p>13 个后台模块逐个授权，未授权模块不出菜单、接口同步拦截。</p>
+            </article>
+            <article class="value-card">
+              <span class="value-icon"><svg class="icon"><use href="#i-doc"/></svg></span>
+              <h3>资源组织隔离</h3>
+              <p>文档、API 与数据库按组织归属，客户端与小程序只向下取用。</p>
+            </article>
+          </div>
         </div>
       </div>
     </section>
@@ -318,7 +339,7 @@
             <li><svg class="icon"><use href="#i-check"/></svg>设备、通知、账户与安全设置</li>
             <li><svg class="icon"><use href="#i-check"/></svg>服务号模板消息一键直达任务</li>
           </ul>
-          <a class="btn btn-outline" href="https://open.hetiagent.com/" target="_blank" rel="noopener">前往体验环境<svg class="icon"><use href="#i-arrow"/></svg></a>
+          <a class="btn btn-outline" href="https://heti.work/admin" target="_blank" rel="noopener">前往体验环境<svg class="icon"><use href="#i-arrow"/></svg></a>
         </div>
         <div class="split-visual phone-wrap reveal">
           <div class="phone">
@@ -424,7 +445,7 @@ npm run tauri:dev</code></pre>
         </div>
         <div class="quick-note reveal">
           <svg class="icon"><use href="#i-check"/></svg>
-          <span>管理后台 <code>http://127.0.0.1:18080/admin/</code> · 本地默认管理员 <code>admin / admin123</code> · Mock 短信验证码 <code>123456</code> · 小程序导入 <code>heti/miniapp</code> 并修改 <code>config.js</code> 的 <code>baseUrl</code> · 客户端安装包使用 <code>npm run tauri:build</code></span>
+          <span>线上管理后台 <code>https://heti.work/admin</code> · 本地管理后台 <code>http://127.0.0.1:18080/admin/</code> · 本地默认管理员 <code>admin / admin123</code> · Mock 短信验证码 <code>123456</code> · 小程序导入 <code>heti/miniapp</code> 并修改 <code>config.js</code> 的 <code>baseUrl</code> · 客户端安装包使用 <code>npm run tauri:build</code></span>
         </div>
       </div>
     </section>
@@ -495,35 +516,35 @@ npm run tauri:dev</code></pre>
         <div class="section-head reveal">
           <span class="eyebrow">客户端下载</span>
           <h2>选择你的平台</h2>
-          <p>前往核体官网获取最新安装包；版本与更新说明也可在管理后台「版本升级」中维护。</p>
+          <p>前往核体官网获取最新安装包（桌面客户端 v2.0.0）；版本与更新说明也可在管理后台「版本升级」中维护。</p>
         </div>
         <div class="download-grid">
-          <a class="download-card reveal" href="https://www.hetiagent.com" target="_blank" rel="noopener">
+          <a class="download-card reveal" href="https://heti.work" target="_blank" rel="noopener">
             <span class="platform-icon"><svg class="icon"><use href="#i-monitor"/></svg></span>
             <h3>macOS</h3>
             <p>Apple Silicon / Intel</p>
             <span class="download-meta">.dmg 安装包<svg class="icon"><use href="#i-arrow"/></svg></span>
           </a>
-          <a class="download-card reveal" href="https://www.hetiagent.com" target="_blank" rel="noopener">
+          <a class="download-card reveal" href="https://heti.work" target="_blank" rel="noopener">
             <span class="platform-icon"><svg class="icon"><use href="#i-monitor"/></svg></span>
             <h3>Windows</h3>
             <p>x64 / arm64</p>
             <span class="download-meta">.exe / .msi<svg class="icon"><use href="#i-arrow"/></svg></span>
           </a>
-          <a class="download-card reveal" href="https://www.hetiagent.com" target="_blank" rel="noopener">
+          <a class="download-card reveal" href="https://heti.work" target="_blank" rel="noopener">
             <span class="platform-icon"><svg class="icon"><use href="#i-server"/></svg></span>
             <h3>Ubuntu</h3>
             <p>x64 / arm64</p>
             <span class="download-meta">.deb / .rpm / AppImage<svg class="icon"><use href="#i-arrow"/></svg></span>
           </a>
-          <a class="download-card reveal" href="https://www.hetiagent.com" target="_blank" rel="noopener">
+          <a class="download-card reveal" href="https://heti.work" target="_blank" rel="noopener">
             <span class="platform-icon"><svg class="icon"><use href="#i-server"/></svg></span>
             <h3>麒麟 Linux</h3>
             <p>x64 / arm64</p>
             <span class="download-meta">.deb / .rpm<svg class="icon"><use href="#i-arrow"/></svg></span>
           </a>
         </div>
-        <p class="download-note reveal">客户端下载入口以 <a href="https://www.hetiagent.com" target="_blank" rel="noopener">www.hetiagent.com</a> 发布为准；企业私网环境可通过管理后台「版本升级」配置内部下载地址。</p>
+        <p class="download-note reveal">客户端下载入口以 <a href="https://heti.work" target="_blank" rel="noopener">heti.work</a> 发布为准；企业私网环境可通过管理后台「版本升级」配置内部下载地址。</p>
       </div>
     </section>
 
@@ -541,8 +562,8 @@ npm run tauri:dev</code></pre>
               <div><strong>杭州核界科技有限公司</strong><span>核体 - HeTi · 企业内部自主可控的智能体平台</span></div>
             </div>
             <ul class="contact-list">
-              <li><svg class="icon"><use href="#i-globe"/></svg><span>公司网站</span><a href="https://www.hetiagent.com" target="_blank" rel="noopener">www.hetiagent.com</a></li>
-              <li><svg class="icon"><use href="#i-mail"/></svg><span>联系邮箱</span><a href="mailto:heti@hetiagent.com">heti@hetiagent.com</a></li>
+              <li><svg class="icon"><use href="#i-globe"/></svg><span>公司网站</span><a href="https://heti.work" target="_blank" rel="noopener">heti.work</a></li>
+              <li><svg class="icon"><use href="#i-mail"/></svg><span>联系邮箱</span><a href="mailto:heti@heti.work">heti@heti.work</a></li>
               <li><svg class="icon"><use href="#i-call"/></svg><span>电话 / 微信</span><strong>13018907093</strong></li>
               <li><svg class="icon"><use href="#i-wechat"/></svg><span>服务号 / 小程序</span><strong>核体</strong></li>
               <li><svg class="icon"><use href="#i-layers"/></svg><span>开源仓库</span><a href="https://hetiagent.gitee.com" target="_blank" rel="noopener">Gitee</a><a href="https://hetiagent.github.com" target="_blank" rel="noopener">GitHub</a></li>
@@ -552,12 +573,12 @@ npm run tauri:dev</code></pre>
             <span class="eyebrow eyebrow-light">在线体验</span>
             <h3>直接打开，立即试用</h3>
             <p>体验环境已准备演示数据，可查看管理后台、任务、文档、模型与审计等完整功能。</p>
-            <a class="experience-url" href="https://open.hetiagent.com/" target="_blank" rel="noopener">https://open.hetiagent.com/<svg class="icon"><use href="#i-arrow"/></svg></a>
+            <a class="experience-url" href="https://heti.work/admin" target="_blank" rel="noopener">https://heti.work/admin<svg class="icon"><use href="#i-arrow"/></svg></a>
             <div class="credential">
               <span>管理员账号</span><code>hetiagent</code>
               <span>密码</span><code>12345678</code>
             </div>
-            <a class="btn btn-light" href="https://open.hetiagent.com/" target="_blank" rel="noopener">打开体验环境</a>
+            <a class="btn btn-light" href="https://heti.work/admin" target="_blank" rel="noopener">打开体验环境</a>
             <small>演示环境仅用于产品体验，请勿录入敏感数据。</small>
           </div>
         </div>
@@ -576,12 +597,12 @@ npm run tauri:dev</code></pre>
         <a href="#admin">管理后台</a>
         <a href="#client">客户端</a>
         <a href="#architecture">技术架构</a>
-        <a href="https://www.hetiagent.com" target="_blank" rel="noopener">官网</a>
+        <a href="https://heti.work" target="_blank" rel="noopener">官网</a>
         <a href="https://hetiagent.gitee.com" target="_blank" rel="noopener">Gitee</a>
       </nav>
     </div>
     <div class="container footer-bottom">
-      <span>© 2026 杭州核界科技有限公司 · MIT License</span>
+      <span>© 2026 杭州核界科技有限公司 · 平台 v1.1.0 · MIT License</span>
       <span>基于 OpenCode（MIT License）构建 · 微信服务号 / 小程序「核体」</span>
     </div>
   </footer>

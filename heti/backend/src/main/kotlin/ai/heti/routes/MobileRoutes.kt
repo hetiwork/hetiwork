@@ -4,8 +4,10 @@ import ai.heti.Cfg
 import ai.heti.db.Db
 import ai.heti.security.Crypto
 import ai.heti.security.Security
+import ai.heti.security.orgScopeClause
 import ai.heti.security.requireDevice
 import ai.heti.security.requireUser
+import ai.heti.security.userResourceOrgIds
 import ai.heti.service.ArtifactStore
 import ai.heti.service.AuditLog
 import ai.heti.service.GatewayHub
@@ -384,11 +386,14 @@ fun Route.mobileRoutes() {
 
         // ---------------------------------------------------------- 知识库（只读）
         get("/knowledge/catalog") {
-            call.requireUser() ?: return@get
+            val uid = call.requireUser() ?: return@get
+            // 组织隔离：用户可见「自身组织节点 + 全部后代节点」及公共资源（只向下不向上）
+            val (orgClause, orgArgs) = orgScopeClause("d.org_id", userResourceOrgIds(uid))
             val rows = Db.list(
                 "SELECT d.id,d.title,d.category,d.summary,d.tags,d.current_version" +
                     " FROM doc d JOIN doc_version v ON v.doc_id=d.id AND v.version=d.current_version AND v.status='published'" +
-                    " WHERE d.status='published' ORDER BY d.category ASC, d.title ASC"
+                    " WHERE d.status='published' AND $orgClause ORDER BY d.category ASC, d.title ASC",
+                *orgArgs.toTypedArray()
             ) {
                 obj(
                     "id" to it.getString(1), "title" to it.getString(2), "category" to (it.getString(3) ?: "未分类"),
@@ -402,7 +407,7 @@ fun Route.mobileRoutes() {
         }
 
         get("/knowledge/search") {
-            call.requireUser() ?: return@get
+            val uid = call.requireUser() ?: return@get
             val q = call.q("q").trim()
             if (q.isEmpty()) return@get call.badRequest("缺少查询词 q")
             val limit = call.qInt("limit", 6).coerceIn(1, 10)
@@ -410,8 +415,10 @@ fun Route.mobileRoutes() {
             val tagList = call.q("tags").split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }
             val tagSql = if (tagList.isEmpty()) "" else
                 " AND (" + tagList.joinToString(" OR ") { "d.tags ILIKE ?" } + ")"
+            val (orgClause, orgArgs) = orgScopeClause("d.org_id", userResourceOrgIds(uid))
             val args = mutableListOf<Any?>(like, like, like, like)
             tagList.forEach { args.add("%$it%") }
+            args.addAll(orgArgs)
             args.add(like)
             args.add(like)
             args.add(limit)
@@ -421,7 +428,7 @@ fun Route.mobileRoutes() {
                     " JOIN doc_version v ON v.id=s.version_id" +
                     " WHERE d.status='published' AND v.status='published'" +
                     " AND (s.content ILIKE ? OR s.heading_path ILIKE ? OR d.title ILIKE ? OR d.summary ILIKE ?)" +
-                    tagSql +
+                    tagSql + " AND $orgClause" +
                     " ORDER BY (CASE WHEN d.title ILIKE ? THEN 0 ELSE 1 END)," +
                     " (CASE WHEN d.summary ILIKE ? THEN 0 ELSE 1 END), length(s.content) ASC LIMIT ?",
                 *args.toTypedArray()
@@ -444,12 +451,13 @@ fun Route.mobileRoutes() {
         get("/knowledge/sections/{id}") {
             val uid = call.requireUser() ?: return@get
             val id = call.parameters["id"] ?: return@get call.badRequest("缺少章节 ID")
+            val (orgClause, orgArgs) = orgScopeClause("d.org_id", userResourceOrgIds(uid))
             val row = Db.one(
                 "SELECT s.id,d.id,d.title,d.category,v.version,v.id,s.heading_path,s.content,s.summary" +
                     " FROM doc_section s JOIN doc d ON d.id=s.doc_id" +
                     " JOIN doc_version v ON v.id=s.version_id" +
-                    " WHERE s.id=? AND d.status='published' AND v.status='published'",
-                id
+                    " WHERE s.id=? AND d.status='published' AND v.status='published' AND $orgClause",
+                id, *orgArgs.toTypedArray()
             ) {
                 obj(
                     "sectionId" to it.getString(1), "docId" to it.getString(2), "title" to it.getString(3),
@@ -682,6 +690,10 @@ fun Route.mobileRoutes() {
         // 客户端同步：后台配置的模型/API/数据库连接（含密钥）下发给已登录用户
         get("/integrations") {
             val uid = call.requireUser() ?: return@get
+            // 组织隔离：集成资源按「用户组织节点 + 全部后代节点」可见，另含公共资源
+            val userOrgIds = userResourceOrgIds(uid)
+            val (apiClause, apiArgs) = orgScopeClause("org_id", userOrgIds)
+            val (dbClause, dbArgs) = orgScopeClause("org_id", userOrgIds)
             val models = Db.list(
                 "SELECT id,provider,name,base_url,default_model,api_key_enc FROM model_preset WHERE enabled=TRUE ORDER BY created_at ASC"
             ) {
@@ -692,7 +704,9 @@ fun Route.mobileRoutes() {
                 )
             }
             val connectors = Db.list(
-                "SELECT id,name,base_url,auth_type,auth_config_enc,endpoints FROM api_connector WHERE enabled=TRUE ORDER BY created_at DESC"
+                "SELECT id,name,base_url,auth_type,auth_config_enc,endpoints FROM api_connector" +
+                    " WHERE enabled=TRUE AND $apiClause ORDER BY created_at DESC",
+                *apiArgs.toTypedArray()
             ) {
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2), "baseUrl" to it.getString(3),
@@ -701,7 +715,9 @@ fun Route.mobileRoutes() {
                 )
             }
             val databases = Db.list(
-                "SELECT id,name,db_type,host,port,database_name,username,password_enc,read_only,note,description,semantic_json FROM db_template WHERE enabled=TRUE ORDER BY created_at DESC"
+                "SELECT id,name,db_type,host,port,database_name,username,password_enc,read_only,note,description,semantic_json" +
+                    " FROM db_template WHERE enabled=TRUE AND $dbClause ORDER BY created_at DESC",
+                *dbArgs.toTypedArray()
             ) {
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2), "dbType" to it.getString(3),

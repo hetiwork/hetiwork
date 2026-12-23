@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">组织架构</h1>
-        <p class="page-desc">维护组织树（新增 / 删除 / 修改），并管理用户的所属组织</p>
+        <p class="page-desc">维护组织树（新增 / 删除 / 修改）；点击左侧组织节点即可查看并管理该节点下的用户，支持包含下级组织</p>
       </div>
     </div>
 
@@ -13,46 +13,47 @@
           <div class="card-header">
             <div>
               <div class="card-title-plain">组织树</div>
-              <div class="card-sub">点击组织查看成员</div>
+              <div class="card-sub">点击组织节点查看该节点用户</div>
             </div>
             <div class="header-actions">
               <el-button size="small" type="primary" :icon="Plus" @click="openCreate(null)">新增根组织</el-button>
-              <el-button size="small" :icon="Refresh" :loading="treeLoading" @click="loadTree">刷新</el-button>
+              <el-button size="small" :icon="Refresh" :loading="treeLoading" @click="reloadAll">刷新</el-button>
             </div>
           </div>
           <div class="tree-scroll">
-          <el-tree
-            :data="tree"
-            node-key="id"
-            default-expand-all
-            :expand-on-click-node="false"
-            highlight-current
-            :current-node-key="selectedId || undefined"
-            :props="{ children: 'children', label: 'name' }"
-            @node-click="onSelect"
-          >
-            <template #default="{ data }">
-              <div class="org-node">
-                <span class="org-name">{{ data.name }}</span>
-                <span class="org-count">{{ countUsers(data) }} 人</span>
-                <span class="org-actions" @click.stop>
-                  <el-dropdown trigger="click" placement="bottom-end" @command="onOrgCommand($event, data)">
-                    <button type="button" class="org-more-btn" aria-label="更多操作">⋯</button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item command="add">新增子级</el-dropdown-item>
-                        <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                        <el-dropdown-item command="delete" divided>
-                          <span class="org-delete-text">删除</span>
-                        </el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                </span>
-              </div>
-            </template>
-          </el-tree>
-          <el-empty v-if="!treeLoading && tree.length === 0" description="暂无组织" :image-size="60" />
+            <el-tree
+              :data="tree"
+              node-key="id"
+              default-expand-all
+              :expand-on-click-node="false"
+              highlight-current
+              :current-node-key="selectedId || undefined"
+              :props="{ children: 'children', label: 'name' }"
+              @node-click="onSelect"
+            >
+              <template #default="{ data }">
+                <div class="org-node">
+                  <span class="org-name">{{ data.name }}</span>
+                  <span class="org-count">{{ data.userCount ?? 0 }} 人</span>
+                  <span class="org-count admin">管理员 {{ data.adminCount ?? 0 }}</span>
+                  <span class="org-actions" @click.stop>
+                    <el-dropdown trigger="click" placement="bottom-end" @command="onOrgCommand($event, data)">
+                      <button type="button" class="org-more-btn" aria-label="更多操作">⋯</button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="add">新增子级</el-dropdown-item>
+                          <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                          <el-dropdown-item command="delete" divided>
+                            <span class="org-delete-text">删除</span>
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </span>
+                </div>
+              </template>
+            </el-tree>
+            <el-empty v-if="!treeLoading && tree.length === 0" description="暂无组织" :image-size="60" />
           </div>
         </div>
       </el-col>
@@ -61,93 +62,125 @@
         <div class="page-card">
           <div class="card-header member-header">
             <div>
-              <div class="card-title-plain">{{ selectedNode ? selectedNode.name + ' · 成员' : '全部成员' }}</div>
-              <div class="card-sub">共 {{ filteredUsers.length }} 人，可直接调整成员所属组织</div>
+              <div class="card-title-plain">{{ selectedNode ? selectedNode.name + ' · 用户' : '全部用户' }}</div>
+              <div class="card-sub">
+                <template v-if="selectedNode">
+                  本节点直属 {{ selectedNode.userCount ?? 0 }} 人 · 管理该节点管理员 {{ selectedNode.adminCount ?? 0 }} 人 ·
+                  {{ includeChildren ? '含下级组织' : '仅本节点' }}共 {{ total }} 人
+                </template>
+                <template v-else>当前账号可见范围内的全部用户，共 {{ total }} 人</template>
+              </div>
             </div>
             <div class="member-filters">
+              <el-switch
+                v-model="includeChildren"
+                active-text="包含下级组织"
+                :disabled="!selectedId"
+                @change="handleSearch"
+              />
               <el-input
-                v-model="memberKeyword"
+                v-model="filters.keyword"
                 placeholder="姓名 / 手机号"
                 clearable
-                style="width: 190px"
+                style="width: 180px"
                 :prefix-icon="Search"
-                @clear="applyMemberFilters"
-                @keyup.enter="applyMemberFilters"
+                @clear="handleSearch"
+                @keyup.enter="handleSearch"
               />
-              <el-select
-                v-model="memberStatus"
-                placeholder="全部状态"
-                clearable
-                style="width: 120px"
-                @change="applyMemberFilters"
-              >
+              <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 120px" @change="handleSearch">
                 <el-option label="启用" value="active" />
                 <el-option label="停用" value="disabled" />
               </el-select>
-              <el-button type="primary" :icon="Search" @click="applyMemberFilters">查询</el-button>
-              <el-button :icon="Refresh" @click="resetMemberFilters">重置</el-button>
+              <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
+              <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
             </div>
           </div>
 
           <div class="member-toolbar">
-            <span class="member-toolbar-tip">按选中组织展示成员，支持姓名、手机号与状态筛选</span>
+            <span class="member-toolbar-tip">用户、组织成员与「组织架构」口径一致，可直接调整成员所属组织与账号状态</span>
             <div class="member-toolbar-right">
               <el-pagination
-                v-model:current-page="memberPage"
-                v-model:page-size="memberPageSize"
-                :total="filteredUsers.length"
-                :page-sizes="[12, 24, 48]"
-                :pager-count="5"
+                v-model:current-page="page"
+                v-model:page-size="pageSize"
+                :total="total"
+                :page-sizes="[10, 20, 50]"
                 layout="total, sizes, prev, pager, next"
                 background
                 size="small"
-                @size-change="memberPage = 1"
+                @current-change="loadUsers"
+                @size-change="handleSizeChange"
               />
               <el-button size="small" :icon="Refresh" :loading="userLoading" @click="loadUsers">刷新</el-button>
             </div>
           </div>
 
           <div class="member-scroll">
-            <div class="member-list">
-              <div class="member-list-head">
-                <span class="col-user">成员</span>
-                <span class="col-org">所属组织</span>
-                <span class="col-status">状态</span>
-                <span class="col-meta">客户端 / 任务</span>
-              </div>
-              <div v-for="u in pagedMembers" :key="u.id" class="member-row">
-                <div class="member-user">
-                  <span class="member-avatar">{{ avatarText(u) }}</span>
-                  <div class="member-user-main">
-                    <div class="member-name">{{ u.name || u.nickname || '未设置姓名' }}</div>
-                    <div class="member-phone mono">{{ u.phone }}</div>
+            <el-table v-loading="userLoading" :data="rows" size="small" border style="width: 100%">
+              <el-table-column label="用户" min-width="190">
+                <template #default="{ row }">
+                  <div class="member-user">
+                    <span class="member-avatar">{{ avatarText(row) }}</span>
+                    <div class="member-user-main">
+                      <div class="member-name">{{ row.name || row.nickname || '未设置姓名' }}</div>
+                      <div class="member-phone mono">{{ row.phone || '-' }}</div>
+                    </div>
                   </div>
-                </div>
-                <div class="member-org">
+                </template>
+              </el-table-column>
+              <el-table-column label="昵称" min-width="110" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.nickname || '-' }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="96">
+                <template #default="{ row }">
+                  <StatusTag :status="row.status || 'active'" />
+                </template>
+              </el-table-column>
+              <el-table-column label="客户端" width="88" align="center">
+                <template #default="{ row }">{{ row.deviceCount ?? 0 }}</template>
+              </el-table-column>
+              <el-table-column label="任务" width="80" align="center">
+                <template #default="{ row }">{{ row.taskCount ?? 0 }}</template>
+              </el-table-column>
+              <el-table-column label="所属组织" min-width="170">
+                <template #default="{ row }">
                   <el-select
-                    v-model="u.orgId"
+                    :model-value="row.orgId || ''"
                     size="small"
                     clearable
                     placeholder="未分配组织"
                     style="width: 100%"
-                    @change="(val: string) => updateUserOrg(u, val)"
+                    @change="(val: string) => updateUserOrg(row, val)"
                   >
                     <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
                   </el-select>
-                </div>
-                <div class="member-status"><StatusTag :status="u.status || 'active'" /></div>
-                <div class="member-meta">
-                  <span><b>{{ u.deviceCount ?? 0 }}</b> 客户端</span>
-                  <span><b>{{ u.taskCount ?? 0 }}</b> 任务</span>
-                </div>
-              </div>
-            </div>
-            <el-empty v-if="!userLoading && filteredUsers.length === 0" description="没有匹配的成员" :image-size="60" />
+                </template>
+              </el-table-column>
+              <el-table-column label="注册时间" width="150">
+                <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+              </el-table-column>
+              <el-table-column label="最后登录" width="150">
+                <template #default="{ row }">{{ formatDateTime(row.lastLoginAt) }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="130" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openEditUser(row)">编辑</el-button>
+                  <el-button
+                    link
+                    :type="row.status === 'disabled' ? 'success' : 'warning'"
+                    @click="toggleUserStatus(row)"
+                  >
+                    {{ row.status === 'disabled' ? '启用' : '停用' }}
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-if="!userLoading && rows.length === 0" description="没有匹配的成员" :image-size="60" />
           </div>
         </div>
       </el-col>
     </el-row>
 
+    <!-- 组织新增 / 编辑 -->
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="460px" :close-on-click-modal="false">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px" size="small">
         <el-form-item label="组织名称" prop="name">
@@ -167,36 +200,62 @@
         <el-button size="small" type="primary" :loading="saving" @click="saveOrg">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 用户编辑 -->
+    <el-dialog v-model="userDialogVisible" title="编辑用户" width="460px" :close-on-click-modal="false">
+      <el-form ref="userFormRef" :model="userForm" :rules="userRules" label-width="80px">
+        <el-form-item label="手机号">
+          <el-input :model-value="userForm.phone" disabled />
+        </el-form-item>
+        <el-form-item label="姓名" prop="name">
+          <el-input v-model="userForm.name" maxlength="30" show-word-limit placeholder="请输入姓名" />
+        </el-form-item>
+        <el-form-item label="所属组织" prop="orgId">
+          <el-select v-model="userForm.orgId" clearable placeholder="未分配组织" style="width: 100%">
+            <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="状态" prop="status">
+          <el-radio-group v-model="userForm.status">
+            <el-radio value="active">启用</el-radio>
+            <el-radio value="disabled">停用</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="userDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="userSaving" @click="saveUser">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, onMounted, watch } from 'vue'
+import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { orgsApi, usersApi } from '@/api'
 import type { OrgNode, UserItem } from '@/api/types'
+import { formatDateTime } from '@/utils/format'
+import { flattenOrgOptions } from '@/utils/org'
 import StatusTag from '@/components/StatusTag.vue'
 
 const tree = ref<OrgNode[]>([])
 const treeLoading = ref(false)
-const users = ref<UserItem[]>([])
+const rows = ref<UserItem[]>([])
 const userLoading = ref(false)
 const selectedId = ref<string | null>(null)
-const memberKeyword = ref('')
-const memberStatus = ref('')
-const appliedKeyword = ref('')
-const appliedStatus = ref('')
+const includeChildren = ref(true)
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(20)
 
-function flatten(nodes: OrgNode[], depth = 0): { id: string; label: string }[] {
-  const out: { id: string; label: string }[] = []
-  nodes.forEach((n) => {
-    out.push({ id: n.id, label: '　'.repeat(depth) + n.name })
-    if (n.children?.length) out.push(...flatten(n.children, depth + 1))
-  })
-  return out
-}
-const orgOptions = computed(() => flatten(tree.value))
+const filters = reactive({
+  keyword: '',
+  status: '' as '' | 'active' | 'disabled',
+})
+
+const orgOptions = computed(() => flattenOrgOptions(tree.value))
 
 function findNode(nodes: OrgNode[], id: string): OrgNode | null {
   for (const n of nodes) {
@@ -216,43 +275,6 @@ function descendantIds(node: OrgNode): string[] {
   return ids
 }
 
-function countUsers(node: OrgNode): number {
-  const own = users.value.filter((u) => u.orgId === node.id).length
-  const children = (node.children || []).reduce((sum, child) => sum + countUsers(child), 0)
-  return own + children
-}
-
-const filteredUsers = computed(() => {
-  let list = users.value
-  const node = selectedNode.value
-  if (node) {
-    const ids = new Set(descendantIds(node))
-    list = list.filter((u) => u.orgId && ids.has(u.orgId))
-  }
-  const keyword = appliedKeyword.value.trim().toLowerCase()
-  if (keyword) {
-    list = list.filter((u) => {
-      const name = (u.name || u.nickname || '').toLowerCase()
-      return name.includes(keyword) || (u.phone || '').includes(keyword)
-    })
-  }
-  if (appliedStatus.value) {
-    list = list.filter((u) => (u.status || 'active') === appliedStatus.value)
-  }
-  return list
-})
-
-const memberPage = ref(1)
-const memberPageSize = ref(24)
-const pagedMembers = computed(() => {
-  const start = (memberPage.value - 1) * memberPageSize.value
-  return filteredUsers.value.slice(start, start + memberPageSize.value)
-})
-watch(filteredUsers, () => {
-  const maxPage = Math.max(1, Math.ceil(filteredUsers.value.length / memberPageSize.value))
-  if (memberPage.value > maxPage) memberPage.value = maxPage
-})
-
 async function loadTree() {
   treeLoading.value = true
   try {
@@ -266,30 +288,46 @@ async function loadTree() {
 async function loadUsers() {
   userLoading.value = true
   try {
-    const res = await usersApi.list({ page: 1, size: 200 })
-    users.value = (res.items || []).map((u) => ({ ...u, orgId: u.orgId || '' }))
+    const res = await usersApi.list({
+      page: page.value,
+      size: pageSize.value,
+      keyword: filters.keyword.trim() || undefined,
+      status: filters.status || undefined,
+      orgId: selectedId.value || undefined,
+      includeChildren: selectedId.value ? includeChildren.value : undefined,
+    })
+    rows.value = res.items
+    total.value = res.total
   } finally {
     userLoading.value = false
   }
 }
 
+async function reloadAll() {
+  await Promise.all([loadTree(), loadUsers()])
+}
+
 function onSelect(data: OrgNode) {
   selectedId.value = selectedId.value === data.id ? null : data.id
-  memberPage.value = 1
+  page.value = 1
+  loadUsers()
 }
 
-function applyMemberFilters() {
-  appliedKeyword.value = memberKeyword.value.trim()
-  appliedStatus.value = memberStatus.value
-  memberPage.value = 1
+function handleSearch() {
+  page.value = 1
+  loadUsers()
 }
 
-function resetMemberFilters() {
-  memberKeyword.value = ''
-  memberStatus.value = ''
-  appliedKeyword.value = ''
-  appliedStatus.value = ''
-  memberPage.value = 1
+function handleSizeChange() {
+  page.value = 1
+  loadUsers()
+}
+
+function resetFilters() {
+  filters.keyword = ''
+  filters.status = ''
+  includeChildren.value = true
+  handleSearch()
 }
 
 function avatarText(u: UserItem): string {
@@ -308,9 +346,59 @@ async function updateUserOrg(row: UserItem, val: string) {
   try {
     await usersApi.update(row.id, { orgId: val || '' })
     ElMessage.success(`已将「${row.name || row.nickname || row.phone}」调整到${val ? '新组织' : '未分配组织'}`)
-    await Promise.all([loadUsers(), loadTree()])
+    await reloadAll()
   } catch {
     await loadUsers()
+  }
+}
+
+async function toggleUserStatus(row: UserItem) {
+  const next = row.status === 'disabled' ? 'active' : 'disabled'
+  await usersApi.update(row.id, { status: next, nickname: row.nickname })
+  ElMessage.success(next === 'disabled' ? '已停用' : '已启用')
+  await reloadAll()
+}
+
+// 用户编辑
+const userDialogVisible = ref(false)
+const userSaving = ref(false)
+const userFormRef = ref<FormInstance>()
+const userForm = reactive({
+  id: '',
+  phone: '',
+  name: '',
+  orgId: '',
+  status: 'active' as 'active' | 'disabled',
+})
+const userRules: FormRules = {
+  name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
+  status: [{ required: true, message: '请选择状态', trigger: 'change' }],
+}
+
+function openEditUser(row: UserItem) {
+  userForm.id = row.id
+  userForm.phone = row.phone || ''
+  userForm.name = row.name || row.nickname || ''
+  userForm.orgId = row.orgId || ''
+  userForm.status = (row.status as 'active' | 'disabled') || 'active'
+  userDialogVisible.value = true
+}
+
+async function saveUser() {
+  if (!userFormRef.value) return
+  await userFormRef.value.validate()
+  userSaving.value = true
+  try {
+    await usersApi.update(userForm.id, {
+      name: userForm.name.trim(),
+      status: userForm.status,
+      orgId: userForm.orgId || '',
+    })
+    ElMessage.success('保存成功')
+    userDialogVisible.value = false
+    await reloadAll()
+  } finally {
+    userSaving.value = false
   }
 }
 
@@ -333,7 +421,7 @@ const parentOptions = computed(() => {
     const self = findNode(tree.value, editingId.value)
     if (self) descendantIds(self).forEach((id) => exclude.add(id))
   }
-  return flatten(tree.value)
+  return orgOptions.value
     .filter((o) => !exclude.has(o.id))
     .map((o) => ({ id: o.id, label: o.label.replace(/^　+/, '') }))
 })
@@ -382,7 +470,7 @@ async function removeOrg(node: OrgNode) {
   await orgsApi.remove(node.id)
   ElMessage.success('组织已删除')
   if (selectedId.value === node.id) selectedId.value = null
-  await Promise.all([loadTree(), loadUsers()])
+  await reloadAll()
 }
 
 onMounted(() => { loadTree(); loadUsers() })
@@ -396,34 +484,17 @@ onMounted(() => { loadTree(); loadUsers() })
 .member-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 10px; flex-shrink: 0; flex-wrap: wrap; }
 .member-toolbar-tip { font-size: 12px; color: var(--text-secondary); }
 .member-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.member-list { border: 1px solid var(--border-default); border-radius: 10px; overflow: hidden; background: var(--bg-card); }
-.member-list-head, .member-row {
-  display: grid;
-  grid-template-columns: minmax(190px, 1.35fr) minmax(170px, 1.1fr) 88px 130px;
-  gap: 12px;
-  align-items: center;
-}
-.member-list-head {
-  padding: 10px 14px;
-  background: #fafbfa;
-  border-bottom: 1px solid var(--border-default);
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.member-row { padding: 10px 14px; border-bottom: 1px solid #f0f1f0; }
-.member-row:last-child { border-bottom: 0; }
-.member-row:hover { background: rgba(7, 193, 96, 0.035); }
 .member-user { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .member-avatar {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: rgba(7, 193, 96, 0.12);
   color: var(--brand-primary, #07C160);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -437,21 +508,8 @@ onMounted(() => { loadTree(); loadUsers() })
   text-overflow: ellipsis;
 }
 .member-phone { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
-.member-org { min-width: 0; }
-.member-status { justify-self: start; }
-.member-meta { display: flex; gap: 14px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; }
-.member-meta b { color: var(--text-primary); font-weight: 600; }
 @media (max-width: 1200px) {
   .member-filters { width: 100%; justify-content: flex-start; margin-top: 4px; }
-  .member-list-head, .member-row {
-    grid-template-columns: minmax(170px, 1.2fr) minmax(150px, 1fr) 80px 110px;
-    gap: 10px;
-  }
-}
-@media (max-width: 760px) {
-  .member-list-head { display: none; }
-  .member-row { grid-template-columns: 1fr; gap: 10px; padding: 12px; }
-  .member-meta { justify-content: flex-start; }
 }
 @media (max-width: 992px) {
   .org-row { overflow: visible; }
@@ -478,6 +536,7 @@ onMounted(() => { loadTree(); loadUsers() })
 }
 .org-name { color: #191919; font-weight: 500; white-space: nowrap; }
 .org-count { color: #999; font-size: 11px; }
+.org-count.admin { color: #b08d4a; }
 .org-actions { margin-left: auto; display: inline-flex; align-items: center; opacity: 0.85; }
 .org-more-btn {
   border: none;

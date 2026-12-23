@@ -31,7 +31,20 @@
           <div class="card-title-plain">数据库连接模板</div>
           <div class="card-sub">模板仅保存连接元信息，密码不在列表中回显</div>
         </div>
-        <el-button :icon="Refresh" @click="loadTemplates" :loading="loading">刷新</el-button>
+        <div class="header-actions">
+          <el-select
+            v-model="orgFilter"
+            clearable
+            filterable
+            placeholder="按所属组织筛选"
+            style="width: 200px"
+            @change="loadTemplates"
+          >
+            <el-option label="公共资源" value="none" />
+            <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
+          </el-select>
+          <el-button :icon="Refresh" @click="loadTemplates" :loading="loading">刷新</el-button>
+        </div>
       </div>
 
       <div class="list-scroll">
@@ -45,6 +58,7 @@
             <el-tag size="small" effect="plain">{{ dbTypeLabel(row.dbType) }}</el-tag>
           </div>
           <div class="entity-tags">
+            <el-tag size="small" effect="plain" :type="row.orgId ? 'success' : 'info'">所属组织：{{ orgDisplayName(row.orgName) }}</el-tag>
             <el-tag :type="row.readOnly ? 'success' : 'warning'" size="small" effect="light">
               {{ row.readOnly ? '只读' : '可写' }}
             </el-tag>
@@ -74,10 +88,15 @@
           </div>
           <div class="entity-actions">
             <el-button link type="success" :icon="View" @click="openPreview(row)">在线预览</el-button>
-            <el-button link type="success" :icon="Promotion" @click="openPush(row)">推送模板</el-button>
-            <el-button link type="warning" @click="openSemantic(row)">语义目录</el-button>
-            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+            <template v-if="canMaintain(row)">
+              <el-button link type="success" :icon="Promotion" @click="openPush(row)">推送模板</el-button>
+              <el-button link type="warning" @click="openSemantic(row)">语义目录</el-button>
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+            </template>
+            <el-tooltip v-else content="公共资源与非管辖组织资源仅可查看（维护需超级管理员或对应组织管理员）" placement="top">
+              <span class="muted readonly-hint">只读</span>
+            </el-tooltip>
           </div>
         </div>
       </div>
@@ -99,6 +118,21 @@
             <el-option label="Oracle" value="oracle" />
             <el-option label="SQLite" value="sqlite" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="所属组织" prop="orgId">
+          <el-tree-select
+            v-model="form.orgId"
+            :data="orgTree"
+            :props="ORG_TREE_PROPS"
+            node-key="id"
+            check-strictly
+            clearable
+            placeholder="不选择表示公共资源（客户端全站可用）"
+            style="width: 100%"
+          />
+          <div class="field-hint">
+            {{ auth.isSuper ? '公共资源全站可用；选择组织后仅该组织及其下级组织的用户可使用该模板' : '普通管理员必须选择自己管辖的组织节点，公共资源仅超级管理员可维护' }}
+          </div>
         </el-form-item>
         <el-row :gutter="12">
           <el-col :span="14">
@@ -214,14 +248,38 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Promotion, View } from '@element-plus/icons-vue'
-import { dbTemplatesApi } from '@/api'
-import type { DbTemplate } from '@/api/types'
+import { dbTemplatesApi, orgsApi } from '@/api'
+import type { DbTemplate, OrgNode } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
+import { ORG_TREE_PROPS, flattenOrgOptions, orgDisplayName, orgScopeSet } from '@/utils/org'
+import { useAuthStore } from '@/stores/auth'
 import StatusTag from '@/components/StatusTag.vue'
+
+const auth = useAuthStore()
 
 const loading = ref(false)
 const saving = ref(false)
 const rows = ref<DbTemplate[]>([])
+/** 所属组织筛选：'none' 表示仅公共资源 */
+const orgFilter = ref<string>('')
+const orgTree = ref<OrgNode[]>([])
+const orgOptions = computed(() => flattenOrgOptions(orgTree.value))
+/** 当前管理员可管辖的组织集合（含全部下级） */
+const scopeOrgIds = computed(() => orgScopeSet(orgTree.value, auth.orgIds))
+
+/** 是否可维护该资源：超管不限；普通管理员仅限自己管辖组织下的资源（公共资源仅超管可维护） */
+function canMaintain(row: DbTemplate): boolean {
+  if (auth.isSuper) return true
+  return !!row.orgId && scopeOrgIds.value.has(row.orgId)
+}
+
+async function loadOrgs() {
+  try {
+    orgTree.value = await orgsApi.tree()
+  } catch {
+    orgTree.value = []
+  }
+}
 
 function dbTypeLabel(v: string) {
   const map: Record<string, string> = {
@@ -245,7 +303,7 @@ function formatConn(row: DbTemplate) {
 async function loadTemplates() {
   loading.value = true
   try {
-    rows.value = await dbTemplatesApi.list()
+    rows.value = await dbTemplatesApi.list({ orgId: orgFilter.value || undefined })
   } finally {
     loading.value = false
   }
@@ -268,6 +326,7 @@ const form = reactive<DbTemplate>({
   note: '',
   description: '',
   semanticJson: '',
+  orgId: null,
 })
 
 const defaultPort: Record<string, number> = {
@@ -333,6 +392,7 @@ function openCreate() {
   form.note = ''
   form.description = ''
   form.semanticJson = ''
+  form.orgId = null
   dialogVisible.value = true
 }
 
@@ -350,12 +410,17 @@ function openEdit(row: DbTemplate) {
   form.note = row.note || ''
   form.description = row.description || ''
   form.semanticJson = row.semanticJson || ''
+  form.orgId = row.orgId || null
   dialogVisible.value = true
 }
 
 async function save() {
   if (!formRef.value) return
   await formRef.value.validate()
+  if (!auth.isSuper && !form.orgId) {
+    ElMessage.warning('请选择所属组织（公共资源仅超级管理员可维护）')
+    return
+  }
   saving.value = true
   try {
     const payload: DbTemplate = {
@@ -369,6 +434,7 @@ async function save() {
       enabled: form.enabled,
       note: form.note?.trim() || '',
       description: form.description?.trim() || '',
+      orgId: form.orgId || '',
     }
     // only send password when user typed one
     if (form.password && form.password.trim()) {
@@ -401,6 +467,7 @@ async function confirmDelete(row: DbTemplate) {
 }
 
 onMounted(() => {
+  loadOrgs()
   loadTemplates()
 })
 
@@ -529,6 +596,7 @@ async function saveSemantic() {
 </script>
 
 <style scoped>
+.readonly-hint { font-size: 12px; }
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .card-title-plain { font-size: 15px; font-weight: 600; color: var(--text-primary); }
