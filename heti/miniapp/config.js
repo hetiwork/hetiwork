@@ -7,7 +7,7 @@
  * 小程序不得直连电脑 OpenCode，只能通过本网关 API。
  */
 const config = {
-  baseUrl: 'http://192.168.1.101:18080/',
+  baseUrl: 'http://192.168.0.14:18080/',
   appName: '核体 - HeTi',
   version: '1.0.0',
   // 轮询任务消息的间隔（毫秒）
