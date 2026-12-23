@@ -27,7 +27,14 @@ interface PendingAttachment {
 }
 
 const store = useAppStore();
-const input = ref("");
+// 草稿按任务分开存放：切换任务各自保留，不会把上一任务的内容带进新任务
+const drafts = reactive<Record<string, string>>({});
+const input = computed({
+  get: () => drafts[store.currentTaskId ?? ""] ?? "",
+  set: (value: string) => {
+    drafts[store.currentTaskId ?? ""] = value;
+  },
+});
 const composer = ref<HTMLTextAreaElement | null>(null);
 const messageList = ref<HTMLDivElement | null>(null);
 // 截图框选结果事件订阅（组件卸载时释放）
@@ -35,10 +42,24 @@ let unlistenScreenshot: UnlistenFn | null = null;
 const showArtifacts = ref(true);
 const scrolledUp = ref(false);
 const presetId = ref<string | null>(null);
-const sending = ref(false);
+// 发送中状态按任务隔离（存于 store）：其他任务正在执行时，本任务仍可正常输入与发送
+const sending = computed(() => store.isSendingTask(store.currentTaskId));
 const stopping = ref(false);
 const modelMenuOpen = ref(false);
-const pendingAttachments = ref<PendingAttachment[]>([]);
+// 待发附件也按任务分开：附件是分别暂存到各任务目录下的，跨任务携带会串内容
+const EMPTY_ATTACHMENTS: PendingAttachment[] = [];
+const attachmentsByTask = reactive<Record<string, PendingAttachment[]>>({});
+function attachmentBucket(taskId: string | null): PendingAttachment[] {
+  const key = taskId ?? "";
+  if (!attachmentsByTask[key]) attachmentsByTask[key] = [];
+  return attachmentsByTask[key];
+}
+const pendingAttachments = computed<PendingAttachment[]>({
+  get: () => attachmentsByTask[store.currentTaskId ?? ""] ?? EMPTY_ATTACHMENTS,
+  set: (list: PendingAttachment[]) => {
+    attachmentsByTask[store.currentTaskId ?? ""] = list;
+  },
+});
 const previewData = ref<ArtifactPreviewData | null>(null);
 const previewPath = ref<string | null>(null);
 const previewLoading = ref(false);
@@ -442,6 +463,8 @@ watch(
     visibleCount.value = MESSAGE_PAGE_SIZE;
     quotedMessage.value = null;
     messageMenu.value = null;
+    modelMenuOpen.value = false;
+    nextTick(() => autoGrow());
     scrollToBottom();
   }
 );
@@ -466,7 +489,7 @@ onMounted(() => {
   window.addEventListener("heti:screenshot", onScreenshotShortcut);
   // 截图框选浮层确认后由 Rust 回传结果，这里补进聊天框附件
   void listen<StagedAttachment>("screenshot:staged", (event) => {
-    pendingAttachments.value.push(toPending(event.payload));
+    attachmentBucket(store.currentTaskId).push(toPending(event.payload));
     store.showToast(`截图已添加为附件（快捷键 ${screenshotShortcutLabel.value}）`);
     scrollToBottom();
   }).then((unlisten) => {
@@ -557,14 +580,16 @@ function errorText(e: unknown): string {
 }
 
 async function submit() {
-  // 防重入：上一次发送还在进行中，直接忽略（不静默，按钮此时也是禁用态）
-  if (sending.value) return;
-  const text = input.value.trim();
-  const attachments = pendingAttachments.value;
-  if (!store.currentTaskId) {
+  // 发送目标在触发瞬间锁定：发送过程中切换任务，结果只回写到原任务
+  const taskId = store.currentTaskId;
+  if (!taskId) {
     store.showToast("请先选择或新建任务后再发送");
     return;
   }
+  // 防重入：同一任务上一次发送还在进行中，直接忽略（不静默，按钮此时也是禁用态）
+  if (store.isSendingTask(taskId)) return;
+  const text = input.value.trim();
+  const attachments = pendingAttachments.value.slice();
   if (!text && !attachments.length) {
     store.showToast("请输入内容或添加附件后再发送");
     return;
@@ -573,11 +598,10 @@ async function submit() {
   const composed = quote
     ? `> 引用 ${quote.roleLabel}（${quote.time}）：${quote.text}\n\n${text}`
     : text;
-  input.value = "";
+  drafts[taskId] = "";
   quotedMessage.value = null;
   messageMenu.value = null;
   autoGrow();
-  sending.value = true;
   try {
     const payload = attachments.map((a) => ({
       name: a.name,
@@ -585,24 +609,26 @@ async function submit() {
       data: a.data,
       path: a.path,
     }));
-    await store.sendMessage(composed, presetId.value, payload.length ? payload : null);
-    // 发送成功：输入框、附件区、引用条与消息右键菜单等临时状态一并复位
-    pendingAttachments.value = [];
-    messageMenu.value = null;
-    modelMenuOpen.value = false;
-    input.value = "";
-    quotedMessage.value = null;
-    autoGrow();
-    scrollToBottom();
+    await store.sendMessage(taskId, composed, presetId.value, payload.length ? payload : null);
+    // 发送成功：只清空该任务的草稿与附件；若已切到别的任务，不动当前界面状态
+    attachmentsByTask[taskId] = [];
+    drafts[taskId] = "";
+    if (store.currentTaskId === taskId) {
+      messageMenu.value = null;
+      modelMenuOpen.value = false;
+      quotedMessage.value = null;
+      autoGrow();
+      scrollToBottom();
+    }
   } catch (e) {
     // 失败不丢用户内容：恢复输入文本与引用，附件区保留
     console.error("[ChatPanel] 发送消息失败：", e);
-    input.value = text;
-    quotedMessage.value = quote;
-    autoGrow();
+    drafts[taskId] = text;
+    if (store.currentTaskId === taskId) {
+      quotedMessage.value = quote;
+      autoGrow();
+    }
     store.showToast(`发送失败：${errorText(e)}`);
-  } finally {
-    sending.value = false;
   }
 }
 
@@ -645,7 +671,7 @@ async function onPaste(e: ClipboardEvent) {
         file.type || "application/octet-stream",
         b64
       );
-      pendingAttachments.value.push(toPending(staged));
+      attachmentBucket(store.currentTaskId).push(toPending(staged));
     } catch (err) {
       store.showToast(`附件粘贴失败：${String(err)}`);
     }
@@ -653,7 +679,7 @@ async function onPaste(e: ClipboardEvent) {
 }
 
 function removePendingAttachment(index: number) {
-  pendingAttachments.value.splice(index, 1);
+  attachmentBucket(store.currentTaskId).splice(index, 1);
 }
 
 async function attach() {
@@ -662,7 +688,7 @@ async function attach() {
   if (typeof picked === "string") {
     try {
       const staged = await api.uploadAttachment(store.currentTaskId, picked);
-      pendingAttachments.value.push(toPending(staged));
+      attachmentBucket(store.currentTaskId).push(toPending(staged));
     } catch (e) {
       store.showToast(`附件上传失败：${String(e)}`);
     }
@@ -710,7 +736,7 @@ async function takeScreenshot() {
     const staged = await api.captureScreenshot(store.currentTaskId);
     // Windows：框选浮层已弹出，结果由 screenshot:staged 事件回填
     if (!staged) return;
-    pendingAttachments.value.push(toPending(staged));
+    attachmentBucket(store.currentTaskId).push(toPending(staged));
     store.showToast(`截图已添加为附件（快捷键 ${screenshotShortcutLabel.value}）`);
     scrollToBottom();
   } catch (e) {

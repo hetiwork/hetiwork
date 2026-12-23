@@ -34,6 +34,14 @@ rust_xlsxwriter = "0.64"
 image = "0.25"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "any", "sqlite", "mysql", "postgres"] }
 
+# Linux 专用依赖：Wayland 框选截图经 zbus 直接调用 xdg-desktop-portal 的会话总线
+# （门户的 Request.Response 是定向信号，只有发起调用的同一条连接能收到）。
+# 仅在该目标下引入，Windows / macOS 完全不参与编译。
+# 说明：blocking-api 必须搭配 async-io（zbus 在两者都没有时会直接 compile_error），
+# 这里显式关闭默认特性并按需开启，避免带入不必要的 async-io 之外的特性。
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
 [features]
 # Linux 上可选的系统密钥环后端（gnome-keyring / KWallet，经 Secret Service DBus 接口）。
 # 默认关闭：Linux 默认使用 ~/.heti/secrets.json（0600）存储密钥，任何桌面环境都可工作。
