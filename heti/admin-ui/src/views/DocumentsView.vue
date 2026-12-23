@@ -24,6 +24,17 @@
           >
             <el-option v-for="t in allTags" :key="t" :label="t" :value="t" />
           </el-select>
+          <el-select
+            v-model="orgFilter"
+            clearable
+            filterable
+            placeholder="按所属组织筛选"
+            style="width: 200px"
+            @change="load"
+          >
+            <el-option label="公共资源" value="none" />
+            <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
+          </el-select>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" @click="load" :loading="loading">刷新</el-button>
@@ -46,6 +57,9 @@
                 {{ row.status === 'published' ? '已发布' : '草稿' }}
               </el-tag>
             </div>
+            <div class="entity-tags">
+              <el-tag size="small" effect="plain" :type="row.orgId ? 'success' : 'info'">所属组织：{{ orgDisplayName(row.orgName) }}</el-tag>
+            </div>
             <div class="entity-text doc-summary">{{ row.summary || '暂无摘要' }}</div>
             <div class="entity-fields">
               <div class="entity-field full">
@@ -55,9 +69,14 @@
             </div>
             <div class="entity-actions">
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button link @click="openMeta(row)">编辑</el-button>
-              <el-button link type="success" v-if="row.status !== 'published'" @click="publishLatest(row)">发布</el-button>
-              <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+              <template v-if="canMaintain(row)">
+                <el-button link @click="openMeta(row)">编辑</el-button>
+                <el-button link type="success" v-if="row.status !== 'published'" @click="publishLatest(row)">发布</el-button>
+                <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+              </template>
+              <el-tooltip v-else content="公共资源与非管辖组织资源仅可查看（维护需超级管理员或对应组织管理员）" placement="top">
+                <span class="muted readonly-hint">只读</span>
+              </el-tooltip>
             </div>
           </div>
         </div>
@@ -88,6 +107,21 @@
         </el-form-item>
         <el-form-item label="版本号" prop="version">
           <el-input v-model="uploadForm.version" placeholder="例如 v1.0" maxlength="32" />
+        </el-form-item>
+        <el-form-item label="所属组织" prop="orgId">
+          <el-tree-select
+            v-model="uploadForm.orgId"
+            :data="orgTree"
+            :props="ORG_TREE_PROPS"
+            node-key="id"
+            check-strictly
+            clearable
+            placeholder="不选择表示公共资源（客户端全站可用）"
+            style="width: 100%"
+          />
+          <div class="field-hint">
+            {{ auth.isSuper ? '公共资源全站可用；选择组织后仅该组织及其下级组织的用户可检索到本文档' : '普通管理员必须选择自己管辖的组织节点，公共资源仅超级管理员可维护' }}
+          </div>
         </el-form-item>
         <el-form-item label="文件">
           <input type="file" accept=".docx,.pdf,.xlsx,.md,.txt" @change="onFileChange" />
@@ -163,6 +197,18 @@
     <el-dialog v-model="metaVisible" title="编辑文档信息" width="520px" :close-on-click-modal="false">
       <el-form label-width="80px" size="small">
         <el-form-item label="标题"><el-input v-model="metaForm.title" maxlength="200" /></el-form-item>
+        <el-form-item label="所属组织">
+          <el-tree-select
+            v-model="metaForm.orgId"
+            :data="orgTree"
+            :props="ORG_TREE_PROPS"
+            node-key="id"
+            check-strictly
+            clearable
+            placeholder="不选择表示公共资源"
+            style="width: 100%"
+          />
+        </el-form-item>
         <el-form-item label="标签">
           <el-select
             v-model="metaTags"
@@ -191,16 +237,38 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { documentsApi } from '@/api'
-import type { DocumentItem, DocumentDetail, DocVersion, DocumentUploadResult } from '@/api/types'
+import { documentsApi, orgsApi } from '@/api'
+import type { DocumentItem, DocumentDetail, DocVersion, DocumentUploadResult, OrgNode } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
+import { ORG_TREE_PROPS, flattenOrgOptions, orgDisplayName, orgScopeSet } from '@/utils/org'
+import { useAuthStore } from '@/stores/auth'
 
-
+const auth = useAuthStore()
 
 const loading = ref(false)
 const rows = ref<DocumentItem[]>([])
 const keyword = ref('')
 const tagFilter = ref<string[]>([])
+/** 所属组织筛选：'none' 表示仅公共资源 */
+const orgFilter = ref<string>('')
+const orgTree = ref<OrgNode[]>([])
+const orgOptions = computed(() => flattenOrgOptions(orgTree.value))
+/** 当前管理员可管辖的组织集合（含全部下级） */
+const scopeOrgIds = computed(() => orgScopeSet(orgTree.value, auth.orgIds))
+
+/** 是否可维护该资源：超管不限；普通管理员仅限自己管辖组织下的资源（公共资源仅超管可维护） */
+function canMaintain(row: DocumentItem): boolean {
+  if (auth.isSuper) return true
+  return !!row.orgId && scopeOrgIds.value.has(row.orgId)
+}
+
+async function loadOrgs() {
+  try {
+    orgTree.value = await orgsApi.tree()
+  } catch {
+    orgTree.value = []
+  }
+}
 
 function splitTags(raw: string | undefined): string[] {
   return (raw || '')
@@ -229,7 +297,7 @@ const filteredRows = computed(() => {
 async function load() {
   loading.value = true
   try {
-    rows.value = await documentsApi.list()
+    rows.value = await documentsApi.list({ orgId: orgFilter.value || undefined })
   } finally {
     loading.value = false
   }
@@ -243,6 +311,7 @@ const uploadForm = reactive({
   title: '',
   version: 'v1.0',
   summary: '',
+  orgId: '',
 })
 const uploadTags = ref<string[]>([])
 const selectedFile = ref<File | null>(null)
@@ -255,6 +324,7 @@ function openUpload() {
   uploadForm.title = ''
   uploadForm.version = 'v1.0'
   uploadForm.summary = ''
+  uploadForm.orgId = ''
   uploadTags.value = []
   selectedFile.value = null
   uploadVisible.value = true
@@ -292,6 +362,10 @@ async function submitUpload() {
     ElMessage.warning('请选择文件')
     return
   }
+  if (!auth.isSuper && !uploadForm.orgId) {
+    ElMessage.warning('请选择所属组织（公共资源仅超级管理员可维护）')
+    return
+  }
   await uploadFormRef.value.validate()
   uploading.value = true
   try {
@@ -302,6 +376,7 @@ async function submitUpload() {
       version: uploadForm.version.trim(),
       tags: uploadTags.value.join(',') || undefined,
       summary: uploadForm.summary.trim() || undefined,
+      orgId: uploadForm.orgId || '',
       fileName: file.name,
       mime: file.type || 'application/octet-stream',
       contentBase64,
@@ -378,24 +453,30 @@ async function publishLatest(row: DocumentItem) {
 // 元信息编辑
 const metaVisible = ref(false)
 const metaSaving = ref(false)
-const metaForm = reactive({ id: '', title: '', summary: '' })
+const metaForm = reactive({ id: '', title: '', summary: '', orgId: '' })
 const metaTags = ref<string[]>([])
 
 function openMeta(row: DocumentItem) {
   metaForm.id = row.id
   metaForm.title = row.title
   metaForm.summary = row.summary || ''
+  metaForm.orgId = row.orgId || ''
   metaTags.value = splitTags(row.tags)
   metaVisible.value = true
 }
 
 async function saveMeta() {
+  if (!auth.isSuper && !metaForm.orgId) {
+    ElMessage.warning('普通管理员必须选择自己管辖的组织节点')
+    return
+  }
   metaSaving.value = true
   try {
     await documentsApi.update(metaForm.id, {
       title: metaForm.title.trim(),
       tags: metaTags.value.join(','),
       summary: metaForm.summary,
+      orgId: metaForm.orgId || '',
     })
     ElMessage.success('已保存')
     metaVisible.value = false
@@ -416,13 +497,14 @@ async function confirmDelete(row: DocumentItem) {
   load()
 }
 
-onMounted(load)
+onMounted(() => { loadOrgs(); load() })
 </script>
 
 <style scoped>
 .doc-tag { margin-right: 4px; }
 .doc-version { margin: 0 8px; }
 .doc-summary { -webkit-line-clamp: 3; }
+.readonly-hint { font-size: 12px; }
 .version-row {
   display: flex;
   align-items: center;

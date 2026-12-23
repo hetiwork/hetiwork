@@ -15,6 +15,52 @@ export interface AdminUser {
   username: string
   name: string
   role: string
+  status?: 'active' | 'disabled'
+  /** 超级管理员：不受组织范围与模块权限限制 */
+  isSuper?: boolean
+  /** 被直接分配的组织节点（不含后代） */
+  orgIds?: string[]
+  orgNames?: string[]
+  /** 可操作的后台模块 key，超管为空也可访问全部 */
+  modules?: string[]
+}
+
+/** 后台模块（key + 中文标签，顺序即菜单顺序） */
+export interface AdminModule {
+  key: string
+  label: string
+}
+
+/** 管理员管理列表项 */
+export interface AdminItem {
+  id: string
+  username: string
+  name: string
+  status: 'active' | 'disabled'
+  isSuper: boolean
+  createdAt?: number
+  role?: string
+  orgIds: string[]
+  orgNames: string[]
+  modules: string[]
+}
+
+export interface AdminCreatePayload {
+  username: string
+  password: string
+  name: string
+  status?: 'active' | 'disabled'
+  orgIds?: string[]
+  modules?: string[]
+}
+
+export interface AdminUpdatePayload {
+  name?: string
+  status?: 'active' | 'disabled'
+  password?: string
+  orgIds?: string[]
+  modules?: string[]
+  isSuper?: boolean
 }
 
 export interface AdminLoginResult {
@@ -55,7 +101,10 @@ export interface OrgNode {
   name: string
   parentId?: string | null
   sortOrder?: number
+  /** 直属用户数 */
   userCount?: number
+  /** 被分配管理该节点（直属）的管理员数 */
+  adminCount?: number
   children?: OrgNode[]
 }
 
@@ -152,6 +201,9 @@ export interface ApiConnector {
   authConfig?: string
   endpoints: string
   enabled: boolean
+  /** 所属组织；空表示公共资源 */
+  orgId?: string | null
+  orgName?: string | null
 }
 
 export interface DbTemplate {
@@ -170,6 +222,9 @@ export interface DbTemplate {
   note?: string
   description?: string
   semanticJson?: string
+  /** 所属组织；空表示公共资源 */
+  orgId?: string | null
+  orgName?: string | null
 }
 
 export interface DbAudit {
@@ -312,6 +367,9 @@ export interface DocumentItem {
   currentVersion?: string
   updatedAt?: number
   versionCount?: number
+  /** 所属组织；空表示公共资源 */
+  orgId?: string | null
+  orgName?: string | null
 }
 
 export interface DocVersion {
