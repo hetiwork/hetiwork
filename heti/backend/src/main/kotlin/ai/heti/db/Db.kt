@@ -39,6 +39,15 @@ object Db {
         migrate()
         seed()
         ensureModelPresets()
+        ensureSuperAdmin()
+    }
+
+    /** 保底超管：若不存在 is_super = TRUE 的账号，把最早创建的账号置为超管。 */
+    private fun ensureSuperAdmin() {
+        if (count("SELECT COUNT(*) FROM admin_user WHERE is_super = TRUE") > 0L) return
+        val id = one("SELECT id FROM admin_user ORDER BY created_at ASC LIMIT 1") { it.getString(1) } ?: return
+        exec("UPDATE admin_user SET is_super = TRUE WHERE id = ?", id)
+        log.info("已将最早创建的账号设为超级管理员: {}", id)
     }
 
     private fun migrate() {

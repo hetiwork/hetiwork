@@ -276,3 +276,32 @@ CREATE TABLE IF NOT EXISTS doc_section (
   tokens       INT NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_doc_section_version ON doc_section(version_id, ord);
+
+-- ============================================================
+-- 组织级权限：管理员组织范围 / 模块权限 / 资源组织归属
+-- 语句均为幂等，可重复执行
+-- ============================================================
+
+-- 管理员可管理的组织节点（直接分配；实际权限含其全部下级节点）
+CREATE TABLE IF NOT EXISTS admin_org (
+  admin_id VARCHAR(36) NOT NULL,
+  org_id   VARCHAR(36) NOT NULL,
+  PRIMARY KEY (admin_id, org_id)
+);
+
+-- 管理员可操作的管理后台模块
+CREATE TABLE IF NOT EXISTS admin_module (
+  admin_id VARCHAR(36) NOT NULL,
+  module   VARCHAR(64) NOT NULL,
+  PRIMARY KEY (admin_id, module)
+);
+
+ALTER TABLE admin_user    ADD COLUMN IF NOT EXISTS is_super BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE api_connector ADD COLUMN IF NOT EXISTS org_id VARCHAR(36);
+ALTER TABLE db_template   ADD COLUMN IF NOT EXISTS org_id VARCHAR(36);
+
+CREATE INDEX IF NOT EXISTS idx_admin_org_org ON admin_org(org_id);
+CREATE INDEX IF NOT EXISTS idx_api_connector_org ON api_connector(org_id);
+CREATE INDEX IF NOT EXISTS idx_db_template_org ON db_template(org_id);
+CREATE INDEX IF NOT EXISTS idx_doc_org ON doc(org_id);
+CREATE INDEX IF NOT EXISTS idx_app_user_org ON app_user(org_id);

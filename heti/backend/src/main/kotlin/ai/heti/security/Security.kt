@@ -57,6 +57,23 @@ suspend fun ApplicationCall.requireAdmin(): String? {
     return claims.subject
 }
 
+/**
+ * 管理端鉴权 + 模块权限校验。
+ * 未登录写出 401、无该模块权限写出 403，两种情况均返回 null。
+ */
+suspend fun ApplicationCall.requireAdmin(module: String): String? {
+    val adminId = requireAdmin() ?: return null
+    if (!requireModule(adminId, module)) return null
+    return adminId
+}
+
+/** 管理端鉴权 + 模块权限 + 超管校验。 */
+suspend fun ApplicationCall.requireAdminSuper(module: String): String? {
+    val adminId = requireAdmin(module) ?: return null
+    if (!requireSuper(adminId)) return null
+    return adminId
+}
+
 /** 移动端用户鉴权；失败时已写出 401，返回 null。 */
 suspend fun ApplicationCall.requireUser(): String? {
     val claims = bearerToken()?.let { Security.verify(it) }

@@ -15,57 +15,9 @@
         class="side-menu"
         @select="onMenuSelect"
       >
-        <el-menu-item index="/dashboard">
-          <el-icon><DataBoard /></el-icon>
-          <template #title>平台概览</template>
-        </el-menu-item>
-        <el-menu-item index="/users">
-          <el-icon><User /></el-icon>
-          <template #title>用户管理</template>
-        </el-menu-item>
-        <el-menu-item index="/orgs">
-          <el-icon><OfficeBuilding /></el-icon>
-          <template #title>组织架构</template>
-        </el-menu-item>
-        <el-menu-item index="/audit">
-          <el-icon><DataAnalysis /></el-icon>
-          <template #title>用户审计</template>
-        </el-menu-item>
-        <el-menu-item index="/devices">
-          <el-icon><Monitor /></el-icon>
-          <template #title>智能体客户端</template>
-        </el-menu-item>
-        <el-menu-item index="/tasks">
-          <el-icon><List /></el-icon>
-          <template #title>任务管理</template>
-        </el-menu-item>
-        <el-menu-item index="/notifications">
-          <el-icon><Bell /></el-icon>
-          <template #title>通知管理</template>
-        </el-menu-item>
-        <el-menu-item index="/documents">
-          <el-icon><FolderOpened /></el-icon>
-          <template #title>文档中心</template>
-        </el-menu-item>
-        <el-menu-item index="/models">
-          <el-icon><Cpu /></el-icon>
-          <template #title>模型预设</template>
-        </el-menu-item>
-        <el-menu-item index="/api-integrations">
-          <el-icon><Connection /></el-icon>
-          <template #title>API 集成</template>
-        </el-menu-item>
-        <el-menu-item index="/db-integrations">
-          <el-icon><Coin /></el-icon>
-          <template #title>数据库集成</template>
-        </el-menu-item>
-        <el-menu-item index="/app-releases">
-          <el-icon><UploadFilled /></el-icon>
-          <template #title>版本升级</template>
-        </el-menu-item>
-        <el-menu-item index="/settings">
-          <el-icon><Setting /></el-icon>
-          <template #title>系统设置</template>
+        <el-menu-item v-for="item in menuItems" :key="item.path" :index="item.path">
+          <el-icon><component :is="item.icon" /></el-icon>
+          <template #title>{{ item.title }}</template>
         </el-menu-item>
       </el-menu>
       <div class="sidebar-footer" v-if="!isCollapse">
@@ -147,6 +99,7 @@ import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api'
 import BrandMark from '@/components/BrandMark.vue'
 import { siteName, loadPublicConfig, applyDocumentTitle } from '@/utils/site'
+import { landingPath, moduleAllowed, visibleMenu } from '@/router/menu'
 
 const route = useRoute()
 const router = useRouter()
@@ -158,6 +111,10 @@ const isMobile = ref(false)
 
 const activeMenu = computed(() => route.path)
 const currentTitle = computed(() => (route.meta.title as string) || '')
+
+/** 侧栏菜单：按登录管理员的可操作模块过滤（管理员管理仅超管可见） */
+const menuItems = computed(() => visibleMenu(auth.user))
+
 watch([currentTitle, siteName], () => applyDocumentTitle(currentTitle.value), { immediate: true })
 loadPublicConfig().then(() => applyDocumentTitle(currentTitle.value))
 const avatarText = computed(() => {
@@ -172,9 +129,17 @@ function checkMobile() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   checkMobile()
   window.addEventListener('resize', checkMobile)
+  // 权限信息（isSuper / orgIds / modules）由 /auth/me 提供，缺失时补拉后再校验当前路由
+  await auth.ensurePerms()
+  const module = typeof route.meta.module === 'string' ? route.meta.module : null
+  const allowed = module === 'admins' ? auth.isSuper : moduleAllowed(auth.user, module)
+  if (module && !allowed) {
+    const target = landingPath(auth.user)
+    if (target !== route.path) router.replace(target)
+  }
 })
 onBeforeUnmount(() => window.removeEventListener('resize', checkMobile))
 

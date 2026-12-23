@@ -3,9 +3,20 @@ package ai.heti.routes
 import ai.heti.db.Db
 import ai.heti.service.DocsService
 import ai.heti.service.SemanticDraft
+import ai.heti.security.ADMIN_MODULES
 import ai.heti.security.Crypto
 import ai.heti.security.Security
+import ai.heti.security.adminDirectOrgIds
+import ai.heti.security.adminIsSuper
+import ai.heti.security.adminModules
+import ai.heti.security.adminScopeOrgIds
+import ai.heti.security.orgNamesOf
+import ai.heti.security.orgScopeClause
+import ai.heti.security.orgSubtree
 import ai.heti.security.requireAdmin
+import ai.heti.security.requireAdminSuper
+import ai.heti.security.requireSuper
+import ai.heti.security.sanitizeModules
 import ai.heti.service.GatewayHub
 import ai.heti.service.ArtifactStore
 import ai.heti.service.AuditLog
@@ -45,6 +56,52 @@ private fun queryPage(call: ApplicationCall): Pair<Int, Int> {
     return page to size
 }
 
+/**
+ * 概览页专用校验：超管、无任何模块权限的管理员（方案允许访问概览页）、
+ * 或持有 dashboard 模块的管理员可通过。
+ */
+private suspend fun ApplicationCall.requireDashboard(): String? {
+    val adminId = requireAdmin() ?: return null
+    val modules = adminModules(adminId)
+    if (adminIsSuper(adminId) || modules.isEmpty() || modules.contains("dashboard")) return adminId
+    respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "无该模块操作权限"))
+    return null
+}
+
+private suspend fun ApplicationCall.forbidden(msg: String) {
+    respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to msg))
+}
+
+/** 资源组织归属解析结果。 */
+private data class OrgDecision(val ok: Boolean, val orgId: String?)
+
+/**
+ * 校验资源写入的组织归属。
+ * 超管（scope == null）可写任意组织或公共（org_id = NULL）；
+ * 普通管理员只能写自己范围内的组织节点，公共资源不可维护。
+ */
+private fun resolveOrgTarget(raw: String?, scope: Set<String>?): OrgDecision {
+    val orgId = raw?.trim()?.takeIf { it.isNotEmpty() && it != "none" && it != "public" }
+    if (orgId == null) return OrgDecision(scope == null, null)
+    if (scope != null && orgId !in scope) return OrgDecision(false, null)
+    if (Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", orgId) == 0L) return OrgDecision(false, null)
+    return OrgDecision(true, orgId)
+}
+
+/** 资源当前归属是否在管理员可写范围内（公共资源与范围外资源均不可写）。 */
+private fun resourceWritable(table: String, id: String, scope: Set<String>?): Boolean {
+    if (scope == null) return true
+    val orgId = Db.one("SELECT org_id FROM $table WHERE id=?", id) { it.getString(1) }
+    return orgId != null && orgId.isNotBlank() && orgId in scope
+}
+
+/** 资源当前归属是否对管理员可见（范围内组织 + 公共资源）。 */
+private fun resourceVisible(table: String, id: String, scope: Set<String>?): Boolean {
+    if (scope == null) return true
+    val orgId = Db.one("SELECT org_id FROM $table WHERE id=?", id) { it.getString(1) }
+    return orgId.isNullOrBlank() || orgId in scope
+}
+
 fun Route.adminRoutes() {
     route("/admin") {
         adminAuditRoutes()
@@ -76,10 +133,20 @@ fun Route.adminRoutes() {
         get("/auth/me") {
             val adminId = call.requireAdmin() ?: return@get
             val row = Db.one(
-                "SELECT id, username, name, role, status FROM admin_user WHERE id = ?", adminId
-            ) { listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) }
+                "SELECT id, username, name, role, status, is_super FROM admin_user WHERE id = ?", adminId
+            ) { listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), it.getBoolean(6)) }
                 ?: return@get call.notFound("管理员不存在")
-            call.respond(obj("id" to row[0], "username" to row[1], "name" to row[2], "role" to row[3], "status" to row[4]))
+            val isSuper = row[5] as Boolean
+            val directOrgIds = adminDirectOrgIds(adminId)
+            call.respond(
+                obj(
+                    "id" to row[0], "username" to row[1], "name" to row[2], "role" to row[3], "status" to row[4],
+                    "isSuper" to isSuper,
+                    "orgIds" to arr(directOrgIds),
+                    "orgNames" to arr(orgNamesOf(directOrgIds)),
+                    "modules" to arr(adminModules(adminId))
+                )
+            )
         }
 
         post("/auth/password") {
@@ -96,7 +163,7 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 仪表盘
         get("/stats/overview") {
-            call.requireAdmin() ?: return@get
+            call.requireDashboard() ?: return@get
             val now = System.currentTimeMillis()
             val zone = ZoneId.systemDefault()
             val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
@@ -131,10 +198,11 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 用户
         get("/users") {
-            call.requireAdmin() ?: return@get
+            val adminId = call.requireAdmin("orgs") ?: return@get
             val (page, size) = queryPage(call)
             val keyword = call.q("keyword")
             val status = call.q("status")
+            val scope = adminScopeOrgIds(adminId)
             val where = StringBuilder(" WHERE 1=1")
             val args = mutableListOf<Any?>()
             if (keyword.isNotBlank()) {
@@ -142,6 +210,20 @@ fun Route.adminRoutes() {
                 args.add("%$keyword%"); args.add("%$keyword%")
             }
             if (status.isNotBlank()) { where.append(" AND u.status = ?"); args.add(status) }
+            // 组织过滤：orgId 为空表示管理员可见范围内的全部用户；includeChildren 默认 true（含下级组织）
+            val orgIdParam = call.q("orgId").trim().takeIf { it.isNotEmpty() && it != "none" }
+            val includeChildren = call.q("includeChildren", "true") != "false"
+            val orgFilter: Set<String>? = if (orgIdParam == null) {
+                scope
+            } else {
+                val target = if (includeChildren) orgSubtree(listOf(orgIdParam)) else setOf(orgIdParam)
+                if (scope == null) target else target.intersect(scope)
+            }
+            if (orgFilter != null) {
+                if (orgFilter.isEmpty()) return@get call.respond(paged(emptyList(), 0L, page, size))
+                where.append(" AND u.org_id IN (" + orgFilter.joinToString(",") { "?" } + ")")
+                args.addAll(orgFilter)
+            }
             val total = Db.count("SELECT COUNT(*) FROM app_user u$where", *args.toTypedArray())
             val items = Db.list(
                 "SELECT u.id,u.phone,u.nickname,u.status,u.created_at,u.last_login_at," +
@@ -169,7 +251,7 @@ fun Route.adminRoutes() {
         }
 
         get("/users/{id}") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("orgs") ?: return@get
             val id = call.parameters["id"] ?: return@get call.badRequest("缺少用户 ID")
             val user = Db.one(
                 "SELECT u.id,u.phone,u.nickname,u.status,u.created_at,u.last_login_at,u.org_id,o.name" +
@@ -203,7 +285,8 @@ fun Route.adminRoutes() {
         }
 
         put("/users/{id}") {
-            call.requireAdmin() ?: return@put
+            val adminId = call.requireAdmin("orgs") ?: return@put
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少用户 ID")
             val body = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             body.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -219,14 +302,136 @@ fun Route.adminRoutes() {
                 if (orgId != null && Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", orgId) == 0L) {
                     return@put call.badRequest("组织不存在")
                 }
+                if (orgId != null && scope != null && orgId !in scope) {
+                    return@put call.forbidden("只能将用户调整到自己管理的组织节点")
+                }
                 Db.exec("UPDATE app_user SET org_id=? WHERE id=?", orgId, id)
             }
             call.ok("message" to "已更新")
         }
 
+        // ---------------------------------------------------------- 管理员管理（增删改仅超管）
+        get("/admins/modules") {
+            call.requireAdmin("admins") ?: return@get
+            call.respond(arr(ADMIN_MODULES.map { obj("key" to it.first, "label" to it.second) }))
+        }
+
+        get("/admins") {
+            call.requireAdmin("admins") ?: return@get
+            val (page, size) = queryPage(call)
+            val keyword = call.q("keyword").trim()
+            val status = call.q("status").trim()
+            val where = StringBuilder(" WHERE 1=1")
+            val args = mutableListOf<Any?>()
+            if (keyword.isNotEmpty()) {
+                where.append(" AND (username LIKE ? OR name LIKE ?)")
+                args.add("%$keyword%"); args.add("%$keyword%")
+            }
+            if (status.isNotEmpty()) { where.append(" AND status = ?"); args.add(status) }
+            val total = Db.count("SELECT COUNT(*) FROM admin_user$where", *args.toTypedArray())
+            val items = Db.list(
+                "SELECT id FROM admin_user$where ORDER BY is_super DESC, created_at ASC LIMIT ? OFFSET ?",
+                *args.toTypedArray(), size, (page - 1) * size
+            ) { adminRowOf(it.getString(1)) }.filterNotNull()
+            call.respond(paged(items, total, page, size))
+        }
+
+        get("/admins/{id}") {
+            call.requireAdmin("admins") ?: return@get
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少管理员 ID")
+            val row = adminRowOf(id) ?: return@get call.notFound("管理员不存在")
+            call.respond(row)
+        }
+
+        post("/admins") {
+            call.requireAdminSuper("admins") ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val username = b.str("username")?.trim().orEmpty()
+            val password = b.str("password").orEmpty()
+            val name = b.str("name")?.trim().orEmpty()
+            if (username.isEmpty()) return@post call.badRequest("用户名不能为空")
+            if (password.length < 8) return@post call.badRequest("密码至少 8 位")
+            if (name.isEmpty()) return@post call.badRequest("姓名不能为空")
+            if (Db.count("SELECT COUNT(*) FROM admin_user WHERE username=?", username) > 0L) {
+                return@post call.badRequest("用户名已存在")
+            }
+            val orgIds = stringList(b["orgIds"]).distinct()
+            if (!orgsExist(orgIds)) return@post call.badRequest("组织不存在")
+            val modules = sanitizeModules(stringList(b["modules"]))
+            val status = b.str("status")?.trim()?.takeIf { it in setOf("active", "disabled") } ?: "active"
+            val id = Db.uuid()
+            Db.exec(
+                "INSERT INTO admin_user(id,username,password_hash,name,role,status,is_super,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                id, username, Security.hash(password), name, "admin", status, false, Db.now()
+            )
+            saveAdminBindings(id, orgIds, modules)
+            call.ok("id" to id, "message" to "已创建管理员")
+        }
+
+        put("/admins/{id}") {
+            val operator = call.requireAdminSuper("admins") ?: return@put
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少管理员 ID")
+            val current = Db.one("SELECT is_super FROM admin_user WHERE id=?", id) { it.getBoolean(1) }
+                ?: return@put call.notFound("管理员不存在")
+            val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            val isSuperBody = b.bool("isSuper")
+            if (isSuperBody == false && current &&
+                Db.count("SELECT COUNT(*) FROM admin_user WHERE is_super=TRUE") <= 1L
+            ) {
+                return@put call.badRequest("不能取消最后一个超级管理员")
+            }
+            val newStatus = b.str("status")?.trim()?.takeIf { it in setOf("active", "disabled") }
+            if (newStatus == "disabled" && id == operator) return@put call.badRequest("不能禁用当前登录账号")
+            b.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                Db.exec("UPDATE admin_user SET name=? WHERE id=?", it, id)
+            }
+            if (newStatus != null) Db.exec("UPDATE admin_user SET status=? WHERE id=?", newStatus, id)
+            b.str("password")?.takeIf { it.isNotBlank() }?.let { pw ->
+                if (pw.length < 8) return@put call.badRequest("密码至少 8 位")
+                Db.exec("UPDATE admin_user SET password_hash=? WHERE id=?", Security.hash(pw), id)
+            }
+            if (b.containsKey("orgIds")) {
+                val orgIds = stringList(b["orgIds"]).distinct()
+                if (!orgsExist(orgIds)) return@put call.badRequest("组织不存在")
+                Db.exec("DELETE FROM admin_org WHERE admin_id=?", id)
+                orgIds.forEach {
+                    Db.exec("INSERT INTO admin_org(admin_id,org_id) VALUES(?,?) ON CONFLICT DO NOTHING", id, it)
+                }
+            }
+            if (b.containsKey("modules")) {
+                val modules = sanitizeModules(stringList(b["modules"]))
+                Db.exec("DELETE FROM admin_module WHERE admin_id=?", id)
+                modules.forEach {
+                    Db.exec("INSERT INTO admin_module(admin_id,module) VALUES(?,?) ON CONFLICT DO NOTHING", id, it)
+                }
+            }
+            if (isSuperBody != null) {
+                Db.exec(
+                    "UPDATE admin_user SET is_super=?, role=? WHERE id=?",
+                    isSuperBody, if (isSuperBody) "superadmin" else "admin", id
+                )
+            }
+            call.ok("message" to "已更新")
+        }
+
+        delete("/admins/{id}") {
+            val operator = call.requireAdminSuper("admins") ?: return@delete
+            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少管理员 ID")
+            if (id == operator) return@delete call.badRequest("不能删除当前登录账号")
+            val targetSuper = Db.one("SELECT is_super FROM admin_user WHERE id=?", id) { it.getBoolean(1) }
+                ?: return@delete call.notFound("管理员不存在")
+            if (targetSuper && Db.count("SELECT COUNT(*) FROM admin_user WHERE is_super=TRUE") <= 1L) {
+                return@delete call.badRequest("不能删除最后一个超级管理员")
+            }
+            Db.exec("DELETE FROM admin_org WHERE admin_id=?", id)
+            Db.exec("DELETE FROM admin_module WHERE admin_id=?", id)
+            Db.exec("DELETE FROM admin_user WHERE id=?", id)
+            call.ok("message" to "已删除")
+        }
+
         // ---------------------------------------------------------- 智能体客户端
         get("/devices") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("devices") ?: return@get
             val (page, size) = queryPage(call)
             val keyword = call.q("keyword")
             val status = call.q("status")
@@ -258,7 +463,7 @@ fun Route.adminRoutes() {
         }
 
         put("/devices/{id}") {
-            call.requireAdmin() ?: return@put
+            call.requireAdmin("devices") ?: return@put
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少设备 ID")
             val body = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             body.str("name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -269,7 +474,7 @@ fun Route.adminRoutes() {
         }
 
         delete("/devices/{id}") {
-            call.requireAdmin() ?: return@delete
+            call.requireAdmin("devices") ?: return@delete
             val id = call.parameters["id"] ?: return@delete call.badRequest("缺少设备 ID")
             Db.exec("DELETE FROM device WHERE id=?", id)
             call.ok("message" to "已删除")
@@ -277,7 +482,7 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 任务
         get("/tasks") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("tasks") ?: return@get
             val (page, size) = queryPage(call)
             val keyword = call.q("keyword")
             val status = call.q("status")
@@ -327,7 +532,7 @@ fun Route.adminRoutes() {
         }
 
         get("/tasks/{id}") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("tasks") ?: return@get
             val id = call.parameters["id"] ?: return@get call.badRequest("缺少任务 ID")
             val task = Db.one(
                 "SELECT t.id,t.title,t.prompt,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.source," +
@@ -362,7 +567,7 @@ fun Route.adminRoutes() {
         }
 
         post("/tasks/{id}/stop") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("tasks") ?: return@post
             val id = call.parameters["id"] ?: return@post call.badRequest("缺少任务 ID")
             val row = Db.one("SELECT user_id, device_id FROM task WHERE id=?", id) { it.getString(1) to it.getString(2) }
                 ?: return@post call.notFound("任务不存在")
@@ -379,7 +584,7 @@ fun Route.adminRoutes() {
         }
 
         get("/tasks/{id}/artifacts/{index}/download") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("tasks") ?: return@get
             val id = call.parameters["id"] ?: return@get call.badRequest("缺少任务 ID")
             val index = call.parameters["index"]?.toIntOrNull() ?: return@get call.badRequest("缺少交付物序号")
             val json = Db.one("SELECT artifacts_json FROM task WHERE id=?", id) { it.getString(1) }
@@ -402,7 +607,7 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 通知
         get("/notifications") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("notifications") ?: return@get
             val (page, size) = queryPage(call)
             val total = Db.count("SELECT COUNT(*) FROM notification")
             val rows = Db.list(
@@ -420,7 +625,7 @@ fun Route.adminRoutes() {
         }
 
         post("/notifications") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("notifications") ?: return@post
             val body = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val title = body.str("title")?.trim().orEmpty()
             val content = body.str("content")?.trim().orEmpty()
@@ -453,24 +658,46 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 文档中心
         get("/documents") {
-            call.requireAdmin() ?: return@get
+            val adminId = call.requireAdmin("documents") ?: return@get
+            val scope = adminScopeOrgIds(adminId)
+            val where = StringBuilder(" WHERE 1=1")
+            val args = mutableListOf<Any?>()
+            // 非超管：仅可见「自己组织范围内 + 公共」的资源
+            if (scope != null) {
+                val (clause, clauseArgs) = orgScopeClause("d.org_id", scope)
+                where.append(" AND ").append(clause)
+                args.addAll(clauseArgs)
+            }
+            val orgFilter = call.q("orgId").trim()
+            if (orgFilter.isNotEmpty()) {
+                if (orgFilter == "none" || orgFilter == "public") {
+                    where.append(" AND d.org_id IS NULL")
+                } else {
+                    where.append(" AND d.org_id = ?")
+                    args.add(orgFilter)
+                }
+            }
             val rows = Db.list(
                 "SELECT d.id,d.title,d.category,d.summary,d.tags,d.status,d.current_version,d.updated_at," +
-                    " (SELECT COUNT(*) FROM doc_version v WHERE v.doc_id=d.id) AS version_count" +
-                    " FROM doc d ORDER BY d.updated_at DESC"
+                    " (SELECT COUNT(*) FROM doc_version v WHERE v.doc_id=d.id) AS version_count," +
+                    " d.org_id, o.name" +
+                    " FROM doc d LEFT JOIN org_node o ON o.id=d.org_id$where ORDER BY d.updated_at DESC",
+                *args.toTypedArray()
             ) {
                 obj(
                     "id" to it.getString(1), "title" to it.getString(2), "category" to it.getString(3),
                     "summary" to (it.getString(4) ?: ""), "tags" to (it.getString(5) ?: ""),
                     "status" to it.getString(6), "currentVersion" to (it.getString(7) ?: ""),
-                    "updatedAt" to it.getLong(8), "versionCount" to it.getInt(9)
+                    "updatedAt" to it.getLong(8), "versionCount" to it.getInt(9),
+                    "orgId" to it.getString(10), "orgName" to (it.getString(11) ?: "")
                 )
             }
             call.respond(arr(rows))
         }
 
         post("/documents") {
-            call.requireAdmin() ?: return@post
+            val adminId = call.requireAdmin("documents") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val fileName = b.str("fileName")?.trim().orEmpty()
             val mime = b.str("mime")?.trim().orEmpty()
@@ -487,20 +714,29 @@ fun Route.adminRoutes() {
             val version = b.str("version")?.trim()?.takeIf { it.isNotEmpty() } ?: "v1.0"
             val docIdIn = b.str("docId")?.trim()?.takeIf { it.isNotEmpty() }
             val now = Db.now()
+            val hasOrgField = b.containsKey("orgId")
+            val orgDecision = if (hasOrgField) resolveOrgTarget(b.str("orgId"), scope) else OrgDecision(true, null)
+            if (!orgDecision.ok) return@post call.forbidden("组织不存在或无权在该组织下维护资源")
+            val targetOrgId = orgDecision.orgId
             val docId: String
             if (docIdIn == null) {
                 docId = Db.uuid()
                 val title = b.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: fileName.substringBeforeLast('.')
                 val category = b.str("category")?.trim()?.takeIf { it.isNotEmpty() } ?: "未分类"
+                if (scope != null && targetOrgId == null) {
+                    return@post call.forbidden("请选择所属组织（公共资源仅超级管理员可维护）")
+                }
                 Db.exec(
-                    "INSERT INTO doc(id,title,category,summary,tags,status,current_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO doc(id,title,category,summary,tags,status,current_version,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
                     docId, title.take(300), category.take(100), autoSummary, b.str("tags").orEmpty(),
-                    "draft", null, now, now
+                    "draft", null, now, now, targetOrgId
                 )
             } else {
                 val exists = Db.count("SELECT COUNT(*) FROM doc WHERE id=?", docIdIn) > 0L
                 if (!exists) return@post call.notFound("文档不存在")
+                if (!resourceWritable("doc", docIdIn, scope)) return@post call.forbidden("无权操作该组织下的资源")
                 docId = docIdIn
+                if (hasOrgField) Db.exec("UPDATE doc SET org_id=? WHERE id=?", targetOrgId, docId)
                 b.str("title")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET title=? WHERE id=?", it, docId) }
                 b.str("category")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET category=? WHERE id=?", it, docId) }
                 Db.exec("UPDATE doc SET updated_at=? WHERE id=?", now, docId)
@@ -537,14 +773,20 @@ fun Route.adminRoutes() {
         }
 
         get("/documents/{id}") {
-            call.requireAdmin() ?: return@get
+            val adminId = call.requireAdmin("documents") ?: return@get
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@get call.badRequest("缺少 ID")
-            val doc = Db.one("SELECT id,title,category,summary,tags,status,current_version,created_at,updated_at FROM doc WHERE id=?", id) {
+            if (!resourceVisible("doc", id, scope)) return@get call.forbidden("无权访问该组织下的资源")
+            val doc = Db.one(
+                "SELECT d.id,d.title,d.category,d.summary,d.tags,d.status,d.current_version,d.created_at,d.updated_at,d.org_id,o.name" +
+                    " FROM doc d LEFT JOIN org_node o ON o.id=d.org_id WHERE d.id=?", id
+            ) {
                 obj(
                     "id" to it.getString(1), "title" to it.getString(2), "category" to it.getString(3),
                     "summary" to (it.getString(4) ?: ""), "tags" to (it.getString(5) ?: ""),
                     "status" to it.getString(6), "currentVersion" to (it.getString(7) ?: ""),
-                    "createdAt" to it.getLong(8), "updatedAt" to it.getLong(9)
+                    "createdAt" to it.getLong(8), "updatedAt" to it.getLong(9),
+                    "orgId" to it.getString(10), "orgName" to (it.getString(11) ?: "")
                 )
             } ?: return@get call.notFound("文档不存在")
             val versions = Db.list(
@@ -575,9 +817,16 @@ fun Route.adminRoutes() {
         }
 
         put("/documents/{id}") {
-            call.requireAdmin() ?: return@put
+            val adminId = call.requireAdmin("documents") ?: return@put
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            if (!resourceWritable("doc", id, scope)) return@put call.forbidden("无权操作该组织下的资源")
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            if (b.containsKey("orgId")) {
+                val decision = resolveOrgTarget(b.str("orgId"), scope)
+                if (!decision.ok) return@put call.forbidden("组织不存在或无权在该组织下维护资源")
+                Db.exec("UPDATE doc SET org_id=? WHERE id=?", decision.orgId, id)
+            }
             b.str("title")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET title=? WHERE id=?", it.take(300), id) }
             b.str("category")?.trim()?.takeIf { it.isNotEmpty() }?.let { Db.exec("UPDATE doc SET category=? WHERE id=?", it.take(100), id) }
             b.str("summary")?.let { Db.exec("UPDATE doc SET summary=? WHERE id=?", it, id) }
@@ -587,8 +836,10 @@ fun Route.adminRoutes() {
         }
 
         put("/documents/{id}/versions/{vid}") {
-            call.requireAdmin() ?: return@put
+            val adminId = call.requireAdmin("documents") ?: return@put
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少文档 ID")
+            if (!resourceWritable("doc", id, scope)) return@put call.forbidden("无权操作该组织下的资源")
             val vid = call.parameters["vid"] ?: return@put call.badRequest("缺少版本 ID")
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             b.str("summary")?.let { Db.exec("UPDATE doc_version SET summary=? WHERE id=? AND doc_id=?", it, vid, id) }
@@ -597,8 +848,10 @@ fun Route.adminRoutes() {
         }
 
         post("/documents/{id}/publish") {
-            call.requireAdmin() ?: return@post
+            val adminId = call.requireAdmin("documents") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@post call.badRequest("缺少 ID")
+            if (!resourceWritable("doc", id, scope)) return@post call.forbidden("无权操作该组织下的资源")
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val versionId = b.str("versionId")?.trim().orEmpty()
             val ver = if (versionId.isNotEmpty()) {
@@ -624,8 +877,10 @@ fun Route.adminRoutes() {
         }
 
         delete("/documents/{id}") {
-            call.requireAdmin() ?: return@delete
+            val adminId = call.requireAdmin("documents") ?: return@delete
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@delete call.badRequest("缺少 ID")
+            if (!resourceWritable("doc", id, scope)) return@delete call.forbidden("无权操作该组织下的资源")
             Db.exec("DELETE FROM doc_section WHERE doc_id=?", id)
             Db.exec("DELETE FROM doc_version WHERE doc_id=?", id)
             Db.exec("DELETE FROM doc WHERE id=?", id)
@@ -634,7 +889,7 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 版本升级
         get("/app-releases") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("releases") ?: return@get
             val rows = Db.list(
                 "SELECT id,platform,version,download_url,notes,enabled,created_at,updated_at FROM app_release ORDER BY platform ASC, updated_at DESC"
             ) {
@@ -648,7 +903,7 @@ fun Route.adminRoutes() {
         }
 
         post("/app-releases") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("releases") ?: return@post
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val platform = b.str("platform")?.trim()?.lowercase().orEmpty()
             val version = b.str("version")?.trim().orEmpty()
@@ -663,7 +918,7 @@ fun Route.adminRoutes() {
         }
 
         put("/app-releases/{id}") {
-            call.requireAdmin() ?: return@put
+            call.requireAdmin("releases") ?: return@put
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             b.str("platform")?.trim()?.lowercase()?.let { p ->
@@ -679,14 +934,14 @@ fun Route.adminRoutes() {
         }
 
         delete("/app-releases/{id}") {
-            call.requireAdmin() ?: return@delete
+            call.requireAdmin("releases") ?: return@delete
             call.parameters["id"]?.let { Db.exec("DELETE FROM app_release WHERE id=?", it) }
             call.ok("message" to "已删除")
         }
 
         // ---------------------------------------------------------- 模型预设
         get("/model-presets") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("models") ?: return@get
             val rows = Db.list(
                 "SELECT id,provider,name,base_url,default_model,api_key_mask,enabled,created_at,(api_key_enc IS NOT NULL) FROM model_preset ORDER BY created_at ASC"
             ) {
@@ -702,7 +957,7 @@ fun Route.adminRoutes() {
         }
 
         post("/model-presets") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("models") ?: return@post
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val provider = b.str("provider")?.trim().orEmpty()
             if (provider.isEmpty()) return@post call.badRequest("提供商不能为空")
@@ -717,7 +972,7 @@ fun Route.adminRoutes() {
         }
 
         put("/model-presets/{id}") {
-            call.requireAdmin() ?: return@put
+            call.requireAdmin("models") ?: return@put
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             b.str("provider")?.let { Db.exec("UPDATE model_preset SET provider=? WHERE id=?", it, id) }
@@ -732,47 +987,79 @@ fun Route.adminRoutes() {
         }
 
         delete("/model-presets/{id}") {
-            call.requireAdmin() ?: return@delete
+            call.requireAdmin("models") ?: return@delete
             call.parameters["id"]?.let { Db.exec("DELETE FROM model_preset WHERE id=?", it) }
             call.ok("message" to "已删除")
         }
 
         // ---------------------------------------------------------- 外部 API 集成
         get("/api-connectors") {
-            call.requireAdmin() ?: return@get
+            val adminId = call.requireAdmin("api") ?: return@get
+            val scope = adminScopeOrgIds(adminId)
+            val where = StringBuilder(" WHERE 1=1")
+            val args = mutableListOf<Any?>()
+            // 非超管：仅可见「自己组织范围内 + 公共」的资源
+            if (scope != null) {
+                val (clause, clauseArgs) = orgScopeClause("c.org_id", scope)
+                where.append(" AND ").append(clause)
+                args.addAll(clauseArgs)
+            }
+            val orgFilter = call.q("orgId").trim()
+            if (orgFilter.isNotEmpty()) {
+                if (orgFilter == "none" || orgFilter == "public") where.append(" AND c.org_id IS NULL")
+                else { where.append(" AND c.org_id = ?"); args.add(orgFilter) }
+            }
             call.respond(arr(Db.list(
-                "SELECT id,name,base_url,auth_type,auth_mask,endpoints,enabled,created_at,(auth_config_enc IS NOT NULL) FROM api_connector ORDER BY created_at DESC"
+                "SELECT c.id,c.name,c.base_url,c.auth_type,c.auth_mask,c.endpoints,c.enabled,c.created_at," +
+                    " (c.auth_config_enc IS NOT NULL), c.org_id, o.name" +
+                    " FROM api_connector c LEFT JOIN org_node o ON o.id=c.org_id$where ORDER BY c.created_at DESC",
+                *args.toTypedArray()
             ) {
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2), "baseUrl" to it.getString(3),
                     "authType" to it.getString(4), "authMask" to it.getString(5),
                     "authConfig" to it.getString(5),
                     "endpoints" to (it.getString(6) ?: "[]"), "enabled" to it.getBoolean(7),
-                    "createdAt" to it.getLong(8), "hasAuthConfig" to it.getBoolean(9)
+                    "createdAt" to it.getLong(8), "hasAuthConfig" to it.getBoolean(9),
+                    "orgId" to it.getString(10), "orgName" to (it.getString(11) ?: "")
                 )
             }))
         }
 
         post("/api-connectors") {
-            call.requireAdmin() ?: return@post
+            val adminId = call.requireAdmin("api") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val name = b.str("name")?.trim().orEmpty()
             val baseUrl = b.str("baseUrl")?.trim().orEmpty()
             if (name.isEmpty() || baseUrl.isEmpty()) return@post call.badRequest("名称与 Base URL 不能为空")
+            val decision = resolveOrgTarget(b.str("orgId"), scope)
+            if (!decision.ok) return@post call.forbidden("组织不存在或无权在该组织下维护资源")
+            if (scope != null && decision.orgId == null) {
+                return@post call.forbidden("请选择所属组织（公共资源仅超级管理员可维护）")
+            }
             val authCfg = b.str("authConfig").orEmpty()
             Db.exec(
-                "INSERT INTO api_connector(id,name,base_url,auth_type,auth_mask,auth_config_enc,endpoints,enabled,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO api_connector(id,name,base_url,auth_type,auth_mask,auth_config_enc,endpoints,enabled,created_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 Db.uuid(), name, baseUrl, b.str("authType") ?: "none",
                 maskSecret(authCfg), Crypto.encrypt(authCfg.takeIf { it.isNotBlank() }),
-                endpointsText(b["endpoints"]), b.bool("enabled") ?: true, Db.now()
+                endpointsText(b["endpoints"]), b.bool("enabled") ?: true, Db.now(), decision.orgId
             )
             call.ok("message" to "已创建")
         }
 
         put("/api-connectors/{id}") {
-            call.requireAdmin() ?: return@put
+            val adminId = call.requireAdmin("api") ?: return@put
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            if (!resourceWritable("api_connector", id, scope)) return@put call.forbidden("无权操作该组织下的资源")
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            if (b.containsKey("orgId")) {
+                val decision = resolveOrgTarget(b.str("orgId"), scope)
+                if (!decision.ok) return@put call.forbidden("组织不存在或无权在该组织下维护资源")
+                if (scope != null && decision.orgId == null) return@put call.forbidden("公共资源仅超级管理员可维护")
+                Db.exec("UPDATE api_connector SET org_id=? WHERE id=?", decision.orgId, id)
+            }
             b.str("name")?.let { Db.exec("UPDATE api_connector SET name=? WHERE id=?", it, id) }
             b.str("baseUrl")?.let { Db.exec("UPDATE api_connector SET base_url=? WHERE id=?", it, id) }
             b.str("authType")?.let { Db.exec("UPDATE api_connector SET auth_type=? WHERE id=?", it, id) }
@@ -787,17 +1074,36 @@ fun Route.adminRoutes() {
         }
 
         delete("/api-connectors/{id}") {
-            call.requireAdmin() ?: return@delete
-            call.parameters["id"]?.let { Db.exec("DELETE FROM api_connector WHERE id=?", it) }
+            val adminId = call.requireAdmin("api") ?: return@delete
+            val scope = adminScopeOrgIds(adminId)
+            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少 ID")
+            if (!resourceWritable("api_connector", id, scope)) return@delete call.forbidden("无权操作该组织下的资源")
+            Db.exec("DELETE FROM api_connector WHERE id=?", id)
             call.ok("message" to "已删除")
         }
 
         // ---------------------------------------------------------- 数据库集成
         get("/db-templates") {
-            call.requireAdmin() ?: return@get
+            val adminId = call.requireAdmin("db") ?: return@get
+            val scope = adminScopeOrgIds(adminId)
+            val where = StringBuilder(" WHERE 1=1")
+            val args = mutableListOf<Any?>()
+            // 非超管：仅可见「自己组织范围内 + 公共」的资源
+            if (scope != null) {
+                val (clause, clauseArgs) = orgScopeClause("t.org_id", scope)
+                where.append(" AND ").append(clause)
+                args.addAll(clauseArgs)
+            }
+            val orgFilter = call.q("orgId").trim()
+            if (orgFilter.isNotEmpty()) {
+                if (orgFilter == "none" || orgFilter == "public") where.append(" AND t.org_id IS NULL")
+                else { where.append(" AND t.org_id = ?"); args.add(orgFilter) }
+            }
             call.respond(arr(Db.list(
-                "SELECT id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at,password_mask,(password_enc IS NOT NULL),description,semantic_json" +
-                    " FROM db_template ORDER BY created_at DESC"
+                "SELECT t.id,t.name,t.db_type,t.host,t.port,t.database_name,t.username,t.read_only,t.enabled,t.note,t.created_at," +
+                    " t.password_mask,(t.password_enc IS NOT NULL),t.description,t.semantic_json,t.org_id,o.name" +
+                    " FROM db_template t LEFT JOIN org_node o ON o.id=t.org_id$where ORDER BY t.created_at DESC",
+                *args.toTypedArray()
             ) {
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2), "dbType" to it.getString(3),
@@ -806,33 +1112,49 @@ fun Route.adminRoutes() {
                     "readOnly" to it.getBoolean(8), "enabled" to it.getBoolean(9),
                     "note" to it.getString(10), "createdAt" to it.getLong(11),
                     "passwordMask" to it.getString(12), "hasPassword" to it.getBoolean(13),
-                    "description" to (it.getString(14) ?: ""), "semanticJson" to (it.getString(15) ?: "")
+                    "description" to (it.getString(14) ?: ""), "semanticJson" to (it.getString(15) ?: ""),
+                    "orgId" to it.getString(16), "orgName" to (it.getString(17) ?: "")
                 )
             }))
         }
 
         post("/db-templates") {
-            call.requireAdmin() ?: return@post
+            val adminId = call.requireAdmin("db") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val name = b.str("name")?.trim().orEmpty()
             val dbType = b.str("dbType")?.trim().orEmpty()
             if (name.isEmpty() || dbType.isEmpty()) return@post call.badRequest("名称与数据库类型不能为空")
+            val decision = resolveOrgTarget(b.str("orgId"), scope)
+            if (!decision.ok) return@post call.forbidden("组织不存在或无权在该组织下维护资源")
+            if (scope != null && decision.orgId == null) {
+                return@post call.forbidden("请选择所属组织（公共资源仅超级管理员可维护）")
+            }
             val dbPassword = b.str("password").orEmpty()
             Db.exec(
-                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,password_mask,password_enc,read_only,enabled,note,description,semantic_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,password_mask,password_enc,read_only,enabled,note,description,semantic_json,created_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 Db.uuid(), name, dbType, b.str("host").orEmpty(), b.int("port") ?: defaultPort(dbType),
                 b.str("databaseName").orEmpty(), b.str("username").orEmpty(),
                 maskSecret(dbPassword), Crypto.encrypt(dbPassword.takeIf { it.isNotBlank() }),
                 b.bool("readOnly") ?: true, b.bool("enabled") ?: true,
-                b.str("note").orEmpty(), b.str("description").orEmpty(), b.str("semanticJson").orEmpty(), Db.now()
+                b.str("note").orEmpty(), b.str("description").orEmpty(), b.str("semanticJson").orEmpty(), Db.now(),
+                decision.orgId
             )
             call.ok("message" to "已创建")
         }
 
         put("/db-templates/{id}") {
-            call.requireAdmin() ?: return@put
+            val adminId = call.requireAdmin("db") ?: return@put
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少 ID")
+            if (!resourceWritable("db_template", id, scope)) return@put call.forbidden("无权操作该组织下的资源")
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
+            if (b.containsKey("orgId")) {
+                val decision = resolveOrgTarget(b.str("orgId"), scope)
+                if (!decision.ok) return@put call.forbidden("组织不存在或无权在该组织下维护资源")
+                if (scope != null && decision.orgId == null) return@put call.forbidden("公共资源仅超级管理员可维护")
+                Db.exec("UPDATE db_template SET org_id=? WHERE id=?", decision.orgId, id)
+            }
             b.str("name")?.let { Db.exec("UPDATE db_template SET name=? WHERE id=?", it, id) }
             b.str("dbType")?.let { Db.exec("UPDATE db_template SET db_type=? WHERE id=?", it, id) }
             b.str("host")?.let { Db.exec("UPDATE db_template SET host=? WHERE id=?", it, id) }
@@ -851,14 +1173,19 @@ fun Route.adminRoutes() {
         }
 
         delete("/db-templates/{id}") {
-            call.requireAdmin() ?: return@delete
-            call.parameters["id"]?.let { Db.exec("DELETE FROM db_template WHERE id=?", it) }
+            val adminId = call.requireAdmin("db") ?: return@delete
+            val scope = adminScopeOrgIds(adminId)
+            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少 ID")
+            if (!resourceWritable("db_template", id, scope)) return@delete call.forbidden("无权操作该组织下的资源")
+            Db.exec("DELETE FROM db_template WHERE id=?", id)
             call.ok("message" to "已删除")
         }
 
         post("/db-templates/{id}/semantic/draft") {
-            call.requireAdmin() ?: return@post
+            val adminId = call.requireAdmin("db") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@post call.badRequest("缺少 ID")
+            if (!resourceWritable("db_template", id, scope)) return@post call.forbidden("无权操作该组织下的资源")
             val tpl = Db.one(
                 "SELECT db_type,host,port,database_name,username,password_enc FROM db_template WHERE id=?", id
             ) {
@@ -879,7 +1206,7 @@ fun Route.adminRoutes() {
         }
 
         get("/db-audits") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("db") ?: return@get
             val (page, size) = queryPage(call)
             val total = Db.count("SELECT COUNT(*) FROM db_audit")
             val rows = Db.list(
@@ -900,7 +1227,7 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 系统设置
         get("/settings") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("settings") ?: return@get
             val secretKeys = setOf(
                 "aliyunSmsKeySecret", "wechat.miniProgramSecret", "wechat.serviceAppSecret",
                 "aliyunSmsKeyId", "wechat.serviceToken", "wechat.openAppSecret"
@@ -916,7 +1243,7 @@ fun Route.adminRoutes() {
         }
 
         put("/settings") {
-            call.requireAdmin() ?: return@put
+            call.requireAdmin("settings") ?: return@put
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             val whitelist = setOf(
                 "siteName", "gatewayBaseUrl", "smsProvider", "noticeText",
@@ -944,7 +1271,7 @@ fun Route.adminRoutes() {
         }
 
         get("/settings/wechat") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("settings") ?: return@get
             call.respond(
                 obj(
                     "miniProgramAppId" to Db.setting("wechat.miniProgramAppId"),
@@ -968,7 +1295,7 @@ fun Route.adminRoutes() {
         }
 
         put("/settings/wechat") {
-            call.requireAdmin() ?: return@put
+            call.requireAdmin("settings") ?: return@put
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             val map = mapOf(
                 "miniProgramAppId" to "wechat.miniProgramAppId",
@@ -998,7 +1325,7 @@ fun Route.adminRoutes() {
 
         // 发送一条测试模板消息，验证服务号配置与用户绑定是否生效
         post("/settings/wechat/test") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("settings") ?: return@post
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val phone = b.str("phone")?.trim().orEmpty()
             val userId = b.str("userId")?.trim().orEmpty()
@@ -1029,15 +1356,16 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 组织架构（树形，增删改 + 用户归属）
         get("/orgs/tree") {
-            call.requireAdmin() ?: return@get
+            call.requireAdmin("orgs") ?: return@get
             val rows = Db.list(
-                "SELECT o.id,o.parent_id,o.name,o.sort_order,(SELECT COUNT(*) FROM app_user u WHERE u.org_id=o.id)" +
+                "SELECT o.id,o.parent_id,o.name,o.sort_order,(SELECT COUNT(*) FROM app_user u WHERE u.org_id=o.id)," +
+                    " (SELECT COUNT(*) FROM admin_org a WHERE a.org_id=o.id)" +
                     " FROM org_node o ORDER BY o.sort_order ASC, o.created_at ASC"
-            ) { OrgNodeRow(it.getString(1), it.getString(2), it.getString(3), it.getInt(4), it.getInt(5)) }
+            ) { OrgNodeRow(it.getString(1), it.getString(2), it.getString(3), it.getInt(4), it.getInt(5), it.getInt(6)) }
             fun build(parentId: String?): List<JsonObject> = rows.filter { it.parentId == parentId }.map { n ->
                 obj(
                     "id" to n.id, "name" to n.name, "parentId" to n.parentId,
-                    "sortOrder" to n.sortOrder, "userCount" to n.userCount,
+                    "sortOrder" to n.sortOrder, "userCount" to n.userCount, "adminCount" to n.adminCount,
                     "children" to arr(build(n.id))
                 )
             }
@@ -1045,7 +1373,7 @@ fun Route.adminRoutes() {
         }
 
         post("/orgs") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("orgs") ?: return@post
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val name = b.str("name")?.trim().orEmpty()
             if (name.isEmpty()) return@post call.badRequest("组织名称不能为空")
@@ -1062,7 +1390,7 @@ fun Route.adminRoutes() {
         }
 
         put("/orgs/{id}") {
-            call.requireAdmin() ?: return@put
+            call.requireAdmin("orgs") ?: return@put
             val id = call.parameters["id"] ?: return@put call.badRequest("缺少组织 ID")
             val existing = Db.one("SELECT COALESCE(parent_id, '') FROM org_node WHERE id=?", id) { it.getString(1) }
                 ?: run { return@put call.notFound("组织不存在") }
@@ -1090,7 +1418,7 @@ fun Route.adminRoutes() {
         }
 
         delete("/orgs/{id}") {
-            call.requireAdmin() ?: return@delete
+            call.requireAdmin("orgs") ?: return@delete
             val id = call.parameters["id"] ?: return@delete call.badRequest("缺少组织 ID")
             if (Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", id) == 0L) return@delete call.notFound("组织不存在")
             if (Db.count("SELECT COUNT(*) FROM org_node WHERE parent_id=?", id) > 0L) {
@@ -1103,8 +1431,10 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 数据库模板在线预览（密码仅本次请求使用，不落库）
         post("/db-templates/{id}/preview") {
-            call.requireAdmin() ?: return@post
+            val adminId = call.requireAdmin("db") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@post call.badRequest("缺少模板 ID")
+            if (!resourceVisible("db_template", id, scope)) return@post call.forbidden("无权访问该组织下的资源")
             val row = Db.one(
                 "SELECT name, db_type, host, port, database_name, username, read_only, password_enc FROM db_template WHERE id=?",
                 id
@@ -1176,7 +1506,7 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 外部 API 在线测试
         post("/api-connectors/test") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("api") ?: return@post
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val baseUrl = b.str("baseUrl")?.trim().orEmpty()
             if (baseUrl.isEmpty()) return@post call.badRequest("Base URL 不能为空")
@@ -1241,8 +1571,10 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 数据库模板推送到用户
         post("/db-templates/{id}/push") {
-            call.requireAdmin() ?: return@post
+            val adminId = call.requireAdmin("db") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val id = call.parameters["id"] ?: return@post call.badRequest("缺少模板 ID")
+            if (!resourceWritable("db_template", id, scope)) return@post call.forbidden("无权操作该组织下的资源")
             val tpl = Db.one("SELECT name, db_type, host, port, database_name, read_only FROM db_template WHERE id=?", id) {
                 listOf(it.getString(1), it.getString(2), it.getString(3) ?: "", (it.getObject(4) as? Int)?.toString() ?: "", it.getString(5) ?: "", if (it.getBoolean(6)) "只读" else "可写")
             } ?: return@post call.notFound("模板不存在")
@@ -1262,7 +1594,7 @@ fun Route.adminRoutes() {
         }
 
         post("/wechat/push-test") {
-            call.requireAdmin() ?: return@post
+            call.requireAdmin("settings") ?: return@post
             val configured = Db.setting("wechat.serviceAppId").isNotBlank() &&
                 Db.setting("wechat.serviceAppSecret").isNotBlank()
             call.respond(
@@ -1289,6 +1621,49 @@ private fun artifactTags(arts: JsonArray): List<String> {
             else -> "文件"
         }
         "$n 个$label"
+    }
+}
+
+private fun stringList(el: JsonElement?): List<String> = when (el) {
+    null -> emptyList()
+    is JsonArray -> el.mapNotNull { it.jsonPrimitive.contentOrNull }
+    is JsonPrimitive -> el.contentOrNull.orEmpty().split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }
+    else -> emptyList()
+}
+
+private fun orgsExist(orgIds: List<String>): Boolean {
+    if (orgIds.isEmpty()) return true
+    val marks = orgIds.joinToString(",") { "?" }
+    return Db.count("SELECT COUNT(*) FROM org_node WHERE id IN ($marks)", *orgIds.toTypedArray()) == orgIds.size.toLong()
+}
+
+private fun saveAdminBindings(adminId: String, orgIds: List<String>, modules: List<String>) {
+    Db.exec("DELETE FROM admin_org WHERE admin_id=?", adminId)
+    Db.exec("DELETE FROM admin_module WHERE admin_id=?", adminId)
+    orgIds.distinct().forEach {
+        Db.exec("INSERT INTO admin_org(admin_id,org_id) VALUES(?,?) ON CONFLICT DO NOTHING", adminId, it)
+    }
+    modules.distinct().forEach {
+        Db.exec("INSERT INTO admin_module(admin_id,module) VALUES(?,?) ON CONFLICT DO NOTHING", adminId, it)
+    }
+}
+
+/** 管理员完整信息：基础字段 + 组织范围 + 模块权限。 */
+private fun adminRowOf(id: String): JsonObject? = Db.one(
+    "SELECT id,username,name,status,is_super,created_at,role FROM admin_user WHERE id=?", id
+) {
+    obj(
+        "id" to it.getString(1), "username" to it.getString(2), "name" to it.getString(3),
+        "status" to it.getString(4), "isSuper" to it.getBoolean(5), "createdAt" to it.getLong(6),
+        "role" to it.getString(7)
+    )
+}?.let { base ->
+    val orgIds = adminDirectOrgIds(id)
+    buildJsonObject {
+        base.forEach { (k, v) -> put(k, v) }
+        put("orgIds", arr(orgIds))
+        put("orgNames", arr(orgNamesOf(orgIds)))
+        put("modules", arr(adminModules(id)))
     }
 }
 
@@ -1334,4 +1709,5 @@ private data class OrgNodeRow(
     val name: String,
     val sortOrder: Int,
     val userCount: Int,
+    val adminCount: Int,
 )

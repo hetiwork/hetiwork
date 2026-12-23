@@ -1,5 +1,10 @@
 import http from './http'
 import type {
+  AdminCreatePayload,
+  AdminItem,
+  AdminModule,
+  AdminUpdatePayload,
+  AdminUser,
   AdminLoginResult,
   ApiConnector,
   AppRelease,
@@ -33,6 +38,20 @@ export interface PageParams {
   status?: string
 }
 
+/** 组织+关键字查询（资源三模块共用） */
+export interface OrgFilterParams {
+  /** 组织 ID；'none' / 'public' 表示仅公共资源 */
+  orgId?: string
+}
+
+/** 用户列表查询（支持按组织节点过滤） */
+export interface UserListParams extends PageParams {
+  /** 组织节点 ID；为空表示当前管理员可见范围内的全部用户 */
+  orgId?: string
+  /** 是否包含下级组织成员，默认 true */
+  includeChildren?: boolean
+}
+
 function normalizePage<T>(data: any, page: number, size: number): PageResult<T> {
   if (Array.isArray(data)) {
     return { items: data, total: data.length, page, size }
@@ -62,7 +81,7 @@ export const authApi = {
     return http.post<AdminLoginResult>('/api/admin/auth/login', data).then((r) => r.data)
   },
   me() {
-    return http.get('/api/admin/auth/me').then((r) => r.data)
+    return http.get<AdminUser>('/api/admin/auth/me').then((r) => r.data)
   },
   changePassword(data: { oldPassword: string; newPassword: string }) {
     return http.post('/api/admin/auth/password', data).then((r) => r.data)
@@ -76,10 +95,19 @@ export const statsApi = {
 }
 
 export const usersApi = {
-  async list(params: PageParams): Promise<PageResult<UserItem>> {
+  async list(params: UserListParams): Promise<PageResult<UserItem>> {
     const page = params.page ?? 1
     const size = params.size ?? 20
-    const { data } = await http.get('/api/admin/users', { params: { page, size, keyword: params.keyword || undefined, status: params.status || undefined } })
+    const { data } = await http.get('/api/admin/users', {
+      params: {
+        page,
+        size,
+        keyword: params.keyword || undefined,
+        status: params.status || undefined,
+        orgId: params.orgId || undefined,
+        includeChildren: params.includeChildren === undefined ? undefined : params.includeChildren,
+      },
+    })
     return normalizePage<UserItem>(data, page, size)
   },
   get(id: string) {
@@ -87,6 +115,39 @@ export const usersApi = {
   },
   update(id: string, payload: { nickname?: string; name?: string; status?: string; orgId?: string }) {
     return http.put(`/api/admin/users/${id}`, payload).then((r) => r.data)
+  },
+}
+
+/** 管理员账号管理（列表非超管可读，增删改仅超管） */
+export const adminsApi = {
+  async modules(): Promise<AdminModule[]> {
+    const { data } = await http.get('/api/admin/admins/modules')
+    return Array.isArray(data) ? data : []
+  },
+  async list(params: PageParams): Promise<PageResult<AdminItem>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 20
+    const { data } = await http.get('/api/admin/admins', {
+      params: {
+        page,
+        size,
+        keyword: params.keyword || undefined,
+        status: params.status || undefined,
+      },
+    })
+    return normalizePage<AdminItem>(data, page, size)
+  },
+  get(id: string) {
+    return http.get<AdminItem>(`/api/admin/admins/${id}`).then((r) => r.data)
+  },
+  create(payload: AdminCreatePayload) {
+    return http.post<{ id: string; message: string }>('/api/admin/admins', payload).then((r) => r.data)
+  },
+  update(id: string, payload: AdminUpdatePayload) {
+    return http.put(`/api/admin/admins/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/admins/${id}`).then((r) => r.data)
   },
 }
 
@@ -179,8 +240,10 @@ export const modelPresetsApi = {
 }
 
 export const apiConnectorsApi = {
-  async list(): Promise<ApiConnector[]> {
-    const { data } = await http.get('/api/admin/api-connectors')
+  async list(params?: OrgFilterParams): Promise<ApiConnector[]> {
+    const { data } = await http.get('/api/admin/api-connectors', {
+      params: { orgId: params?.orgId || undefined },
+    })
     if (Array.isArray(data)) return data
     if (data && Array.isArray(data.items)) return data.items
     return []
@@ -200,8 +263,10 @@ export const apiConnectorsApi = {
 }
 
 export const dbTemplatesApi = {
-  async list(): Promise<DbTemplate[]> {
-    const { data } = await http.get('/api/admin/db-templates')
+  async list(params?: OrgFilterParams): Promise<DbTemplate[]> {
+    const { data } = await http.get('/api/admin/db-templates', {
+      params: { orgId: params?.orgId || undefined },
+    })
     if (Array.isArray(data)) return data
     if (data && Array.isArray(data.items)) return data.items
     return []
@@ -298,8 +363,10 @@ export const appReleasesApi = {
 }
 
 export const documentsApi = {
-  async list(): Promise<DocumentItem[]> {
-    const { data } = await http.get('/api/admin/documents')
+  async list(params?: OrgFilterParams): Promise<DocumentItem[]> {
+    const { data } = await http.get('/api/admin/documents', {
+      params: { orgId: params?.orgId || undefined },
+    })
     return Array.isArray(data) ? data : (data?.items ?? [])
   },
   detail(id: string, versionId?: string) {
@@ -314,13 +381,15 @@ export const documentsApi = {
     version?: string
     summary?: string
     tags?: string
+    /** 所属组织；空字符串表示公共资源（仅超管） */
+    orgId?: string
     fileName: string
     mime: string
     contentBase64: string
   }) {
     return http.post<DocumentUploadResult>('/api/admin/documents', payload).then((r) => r.data)
   },
-  update(id: string, payload: { title?: string; category?: string; summary?: string; tags?: string }) {
+  update(id: string, payload: { title?: string; category?: string; summary?: string; tags?: string; orgId?: string }) {
     return http.put(`/api/admin/documents/${id}`, payload).then((r) => r.data)
   },
   updateVersionSummary(id: string, versionId: string, summary: string) {
