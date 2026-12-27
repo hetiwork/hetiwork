@@ -7,7 +7,7 @@
 - **开源协议**：MIT（免费面向企业使用）
 - **当前版本**：桌面客户端 v2.0.0 / 平台 v1.0.0
 - **开发者**：杭州核界科技有限公司
-- **在线体验**：管理后台 <https://heti.work/admin>（管理员账号 `heti` / 密码 `12345678`）
+- **在线体验**：管理后台 <https://open.aisense.plus/>（管理员账号 `heti` / 密码 `12345678`）
 - **开源仓库**：[Gitee](https://gitee.com/hetiwork/hetiwork.git) · [GitHub](https://github.com/hetiwork/hetiwork)
 
 ---
@@ -147,7 +147,7 @@
 
 ### 4.1 管理后台
 
-管理后台地址为 `https://heti.work/admin`（私有化部署环境为 `http://<服务器地址>:18080/admin/`），包含 13 个功能模块，覆盖企业智能体运营的完整闭环。其中组织架构已整合原用户管理，并新增管理员管理与按组织隔离的资源模块。
+管理后台地址为 `https://open.aisense.plus/`（私有化部署环境为 `http://<服务器地址>:18080/admin/`），包含 13 个功能模块，覆盖企业智能体运营的完整闭环。其中组织架构已整合原用户管理，并新增管理员管理与按组织隔离的资源模块。
 
 管理员使用账号 + 密码登录；登录后按所属组织范围与已授权模块渲染菜单，未授权模块不出现在导航中。
 
@@ -617,10 +617,10 @@ psql -h 127.0.0.1 -U postgres -d heti -f sql/schema.sql
 | 项目 | 信息 |
 | --- | --- |
 | 开发者 | 杭州核界科技有限公司 |
-| 公司网站 | <https://heti.work> |
-| 联系邮箱 | <heti@heti.work> |
+| 产品官网 | <https://heti.work> |
+| 联系邮箱 | <hetiwork@163.com> |
 | 联系电话 / 微信 | 13018907093 |
-| 产品体验 | 管理后台 <https://heti.work/admin>（管理员 `heti` / `12345678`） |
+| 产品体验 | 管理后台 <https://open.aisense.plus/>（管理员 `heti` / `12345678`） |
 | 微信服务号 | 核体 |
 | 微信小程序 | 核体 |
 | 开源仓库（Gitee） | <https://gitee.com/hetiwork/hetiwork.git> |
