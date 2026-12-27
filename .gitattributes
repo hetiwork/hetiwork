@@ -1,6 +1,5 @@
 heti/client/opencode-runtimes/*/opencode filter=lfs diff=lfs merge=lfs -text
 heti/client/opencode-runtimes/*/opencode.exe filter=lfs diff=lfs merge=lfs -text
-heti/client/opencode-runtimes/* filter=lfs diff=lfs merge=lfs -text
 heti/client/opencode-runtimes/**/opencode.exe filter=lfs diff=lfs merge=lfs -text
 heti/client/opencode-runtimes/macos-arm64/opencode filter=lfs diff=lfs merge=lfs -text
 heti/client/opencode-runtimes/linux-x64/opencode filter=lfs diff=lfs merge=lfs -text
