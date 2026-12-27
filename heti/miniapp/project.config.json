@@ -1,6 +1,6 @@
 {
   "description": "核体 - HeTi 微信小程序",
-  "appid": "wxb9b5bfaf4593cc49",
+  "appid": "wx5ad5769d00c4ac06",
   "compileType": "miniprogram",
   "setting": {
     "urlCheck": false,
@@ -37,5 +37,6 @@
     "ignore": [],
     "include": []
   },
-  "simulatorPluginLibVersion": {}
+  "simulatorPluginLibVersion": {},
+  "isGameTourist": false
 }
