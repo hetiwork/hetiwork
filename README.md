@@ -8,7 +8,7 @@
 - **当前版本**：桌面客户端 v2.0.0 / 平台 v1.0.0
 - **开发者**：杭州核界科技有限公司
 - **在线体验**：管理后台 <https://heti.work/admin>（管理员账号 `heti` / 密码 `12345678`）
-- **开源仓库**：[Gitee](https://heti.gitee.com) · [GitHub](https://heti.github.com)
+- **开源仓库**：[Gitee](https://gitee.com/hetiwork/hetiwork.git) · [GitHub](https://github.com/hetiwork/hetiwork)
 
 ---
 
@@ -593,8 +593,8 @@ psql -h 127.0.0.1 -U postgres -d heti -f sql/schema.sql
 
 核体 HeTi 以 **MIT License** 开源，面向企业免费使用，允许修改、分发与商业使用。
 
-- 开源仓库（Gitee）：<https://heti.gitee.com>
-- 开源仓库（GitHub）：<https://heti.github.com>
+- 开源仓库（Gitee）：<https://gitee.com/hetiwork/hetiwork.git>
+- 开源仓库（GitHub）：<https://github.com/hetiwork/hetiwork.git>
 - 许可证：[`heti/LICENSE`](heti/LICENSE)
 - 第三方组件声明：[`heti/THIRD_PARTY_NOTICES.md`](heti/THIRD_PARTY_NOTICES.md)
 
@@ -623,8 +623,8 @@ psql -h 127.0.0.1 -U postgres -d heti -f sql/schema.sql
 | 产品体验 | 管理后台 <https://heti.work/admin>（管理员 `heti` / `12345678`） |
 | 微信服务号 | 核体 |
 | 微信小程序 | 核体 |
-| 开源仓库（Gitee） | <https://heti.gitee.com> |
-| 开源仓库（GitHub） | <https://heti.github.com> |
+| 开源仓库（Gitee） | <https://gitee.com/hetiwork/hetiwork.git> |
+| 开源仓库（GitHub） | <https://github.com/hetiwork/hetiwork.git> |
 
 **客户端下载**：前往 [核体官网](https://heti.work) 获取 macOS、Windows、Ubuntu、麒麟 Linux 安装包。
 
