@@ -11,11 +11,13 @@
       <text class="value">{{maskedPhone || '未绑定'}}</text>
     </view>
     <view class="divider"></view>
-    <view class="row" bindtap="onWechatBind">
-      <text class="label">微信通知</text>
-      <text class="value">{{wechatBound ? '已绑定' : '去绑定 ›'}}</text>
-    </view>
-    <view class="divider"></view>
+    <block wx:if="{{wechatEnabled}}">
+      <view class="row" bindtap="onWechatBind">
+        <text class="label">微信通知</text>
+        <text class="value">{{wechatBound ? '已绑定' : '去绑定 ›'}}</text>
+      </view>
+      <view class="divider"></view>
+    </block>
     <view class="row">
       <text class="label">用户ID</text>
       <text class="value id">{{user.id || '-'}}</text>

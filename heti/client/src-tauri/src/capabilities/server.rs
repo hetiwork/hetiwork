@@ -1,6 +1,6 @@
 // MCP JSON-RPC 2.0 服务端（axum，POST /mcp，X-Heti-Token / Bearer 鉴权）
 // 镜像旧 Kotlin CapabilityServer：initialize / ping / tools/list / tools/call
-use super::{api_tools, db_tools, docs, image, knowledge};
+use super::{api_tools, db_tools, docs, image, knowledge, ontology};
 use crate::models::Settings;
 use crate::{secrets, settings as st};
 use axum::extract::State;
@@ -185,6 +185,7 @@ fn tools_json() -> Value {
             "title": { "type": "string" }, "format": { "type": "string" },
             "lines": { "type": "array", "items": { "type": "string" } }
         }), &["title", "format", "lines"]),
+        tool("heti_ontology_catalog", "获取当前用户有权限的数据模型本体目录：模型本体语义描述、对象、字段、样例值与关联关系（执行模型本体相关业务时优先使用）。", json!({}), &[]),
         tool("heti_knowledge_catalog", "获取内部知识库目录：分类、文档标题、摘要与版本（用户问及制度/手册/模板/策略时优先使用）。", json!({}), &[]),
         tool("heti_knowledge_search", "在已发布的内部知识库中检索相关章节，返回文档、版本、章节路径与片段；可按一个或多个标签（逗号分隔）过滤。", json!({
             "query": { "type": "string" }, "limit": { "type": "integer" }, "tags": { "type": "string" }
@@ -251,6 +252,7 @@ async fn call_tool(name: &str, args: &Value) -> Result<String, String> {
             let arguments = args.get("arguments").cloned().unwrap_or(json!({}));
             api_tools::call(&cid, &endpoint, &arguments).await
         }
+        "heti_ontology_catalog" => ontology::catalog().await,
         "heti_knowledge_catalog" => knowledge::catalog().await,
         "heti_knowledge_search" => {
             let q = arg_str("query").ok_or("缺少 query")?;

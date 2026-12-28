@@ -62,6 +62,7 @@ fn main() {
             commands::wechat_qr_poll,
             commands::wechat_qr_bind,
             commands::reset_password,
+            commands::change_password,
             commands::logout,
             commands::refresh_login,
             commands::connect_all,

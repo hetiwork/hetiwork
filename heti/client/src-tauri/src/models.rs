@@ -46,6 +46,7 @@ pub struct SmsResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthConfig {
+    pub sms_enabled: bool,
     pub wechat_qr_enabled: bool,
 }
 
@@ -148,6 +149,8 @@ pub struct Settings {
     pub default_preset_id: Option<String>,
     pub db_connections: Vec<DbConnection>,
     pub api_connectors: Vec<ApiConnector>,
+    #[serde(default)]
+    pub ontologies: Vec<Value>,
     #[serde(default = "default_screenshot_shortcut")]
     pub screenshot_shortcut: String,
 }
@@ -166,6 +169,7 @@ impl Default for Settings {
             default_preset_id: None,
             db_connections: Vec::new(),
             api_connectors: Vec::new(),
+            ontologies: Vec::new(),
             screenshot_shortcut: default_screenshot_shortcut(),
         }
     }

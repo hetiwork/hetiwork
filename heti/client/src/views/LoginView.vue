@@ -16,6 +16,7 @@ const showServerConfig = ref(false);
 const serverUrl = ref("");
 let timer: number | undefined;
 
+const smsEnabled = ref(true);
 const wechatChecking = ref(true);
 const wechatEnabled = ref(false);
 const qrStateId = ref("");
@@ -68,12 +69,21 @@ async function loadAuthConfig() {
   qrError.value = "";
   try {
     const config = await api.getAuthConfig();
-    wechatEnabled.value = config.wechatQrEnabled;
+    smsEnabled.value = config.smsEnabled !== false;
+    wechatEnabled.value = !!config.wechatQrEnabled;
   } catch {
+    smsEnabled.value = true;
     wechatEnabled.value = false;
   } finally {
     wechatChecking.value = false;
-    if (wechatEnabled.value && mode.value === "wechat" && qrStatus.value === "idle") {
+    if (!smsEnabled.value && (mode.value === "code" || mode.value === "reset")) {
+      mode.value = "password";
+      errorText.value = "";
+    }
+    if (!wechatEnabled.value && mode.value === "wechat") {
+      stopWechatPolling();
+      mode.value = smsEnabled.value ? "code" : "password";
+    } else if (wechatEnabled.value && mode.value === "wechat" && qrStatus.value === "idle") {
       void startWechatQr();
     }
   }
@@ -254,9 +264,9 @@ async function saveServer() {
       <div class="login-sub">企业级智能体工作台</div>
 
       <div class="login-tabs">
-        <button :class="{ active: mode === 'code' }" @click="selectMode('code')">验证码登录</button>
+        <button v-if="smsEnabled" :class="{ active: mode === 'code' }" @click="selectMode('code')">验证码登录</button>
         <button :class="{ active: mode === 'password' }" @click="selectMode('password')">密码登录</button>
-        <button :class="{ active: mode === 'wechat' }" @click="selectMode('wechat')">微信扫码</button>
+        <button v-if="wechatEnabled" :class="{ active: mode === 'wechat' }" @click="selectMode('wechat')">微信扫码</button>
       </div>
 
       <div v-if="mode !== 'wechat'" class="login-form">
@@ -280,9 +290,12 @@ async function saveServer() {
           <template v-else>登 录</template>
         </button>
 
-        <div class="login-links">
+        <div v-if="smsEnabled" class="login-links">
           <a v-if="mode !== 'reset'" @click="selectMode('reset')">忘记密码？</a>
           <a v-else @click="selectMode('code')">返回验证码登录</a>
+        </div>
+        <div v-else class="login-links">
+          <span>忘记密码请联系管理员重置</span>
         </div>
       </div>
 

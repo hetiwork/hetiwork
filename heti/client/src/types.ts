@@ -21,6 +21,7 @@ export interface SmsResult {
 }
 
 export interface AuthConfig {
+  smsEnabled: boolean;
   wechatQrEnabled: boolean;
 }
 
@@ -77,6 +78,58 @@ export interface ApiConnector {
   enabled: boolean;
 }
 
+export interface ClientOntologyField {
+  id?: string;
+  name: string;
+  type?: string;
+  note?: string;
+  nullable?: boolean;
+  primaryKey?: boolean;
+  sample?: string;
+  rules?: string;
+  enumValues?: string[];
+  min?: string;
+  max?: string;
+}
+
+export interface ClientOntologyNode {
+  id: string;
+  kind: string;
+  name: string;
+  note?: string;
+  sourceId?: string;
+  sourceName?: string;
+  sourceKind?: string;
+  sectionId?: string;
+  method?: string;
+  path?: string;
+  baseUrl?: string;
+  sql?: string;
+  preview?: string;
+  fields?: ClientOntologyField[];
+}
+
+export interface ClientOntologyEdge {
+  id: string;
+  from: string;
+  to: string;
+  cardinality?: string;
+  label?: string;
+  description?: string;
+}
+
+export interface ClientOntology {
+  id: string;
+  name: string;
+  description?: string;
+  semanticDescription?: string;
+  updatedAt?: number;
+  graph?: {
+    nodes: ClientOntologyNode[];
+    edges: ClientOntologyEdge[];
+  };
+}
+
 export interface Settings {
   gatewayUrl: string;
   deviceId: string;
@@ -85,6 +138,7 @@ export interface Settings {
   defaultPresetId: string | null;
   dbConnections: DbConnection[];
   apiConnectors: ApiConnector[];
+  ontologies?: ClientOntology[];
   screenshotShortcut: string;
 }
 

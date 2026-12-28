@@ -25,6 +25,11 @@ import type {
   TaskItem,
   UserItem,
   WeChatConfig,
+  OntologyDbSchema,
+  OntologyDetail,
+  OntologyResourceCenter,
+  OntologySqlPreviewResult,
+  OntologySummary,
   AuditOverview,
   AuditEventItem,
   AuditUserStat,
@@ -115,6 +120,12 @@ export const usersApi = {
   },
   update(id: string, payload: { nickname?: string; name?: string; status?: string; orgId?: string }) {
     return http.put(`/api/admin/users/${id}`, payload).then((r) => r.data)
+  },
+  create(payload: { phone: string; name: string; password: string; orgId?: string; status?: string }) {
+    return http.post<{ id: string; message: string }>('/api/admin/users', payload).then((r) => r.data)
+  },
+  resetPassword(id: string, password: string) {
+    return http.post(`/api/admin/users/${id}/reset-password`, { password }).then((r) => r.data)
   },
 }
 
@@ -359,6 +370,75 @@ export const appReleasesApi = {
   },
   remove(id: string) {
     return http.delete(`/api/admin/app-releases/${id}`).then((r) => r.data)
+  },
+}
+
+export const ontologyApi = {
+  async list(params: PageParams & { orgId?: string }): Promise<PageResult<OntologySummary>> {
+    const page = params.page ?? 1
+    const size = params.size ?? 12
+    const { data } = await http.get('/api/admin/ontologies', {
+      params: {
+        page,
+        size,
+        keyword: params.keyword || undefined,
+        orgId: params.orgId || undefined,
+      },
+    })
+    return normalizePage<OntologySummary>(data, page, size)
+  },
+  get(id: string) {
+    return http.get<OntologyDetail>(`/api/admin/ontologies/${id}`).then((r) => r.data)
+  },
+  create(payload: {
+    name: string
+    description?: string
+    semanticDescription?: string
+    graph?: unknown
+    enabled?: boolean
+    orgId?: string
+  }) {
+    return http.post<{ id: string; message: string }>('/api/admin/ontologies', payload).then((r) => r.data)
+  },
+  update(
+    id: string,
+    payload: {
+      name?: string
+      description?: string
+      semanticDescription?: string
+      graph?: unknown
+      enabled?: boolean
+      orgId?: string
+    },
+  ) {
+    return http.put(`/api/admin/ontologies/${id}`, payload).then((r) => r.data)
+  },
+  remove(id: string) {
+    return http.delete(`/api/admin/ontologies/${id}`).then((r) => r.data)
+  },
+  resources() {
+    return http.get<OntologyResourceCenter>('/api/admin/ontology/resources').then((r) => r.data)
+  },
+  createCustomSql(payload: { templateId: string; name: string; description?: string; sql: string }) {
+    return http.post<{ id: string; fieldsInferred: boolean; message: string }>('/api/admin/ontology/custom-sql', payload).then((r) => r.data)
+  },
+  updateCustomSql(templateId: string, sqlId: string, payload: { name: string; description?: string; sql: string }) {
+    return http.put(`/api/admin/ontology/custom-sql/${templateId}/${sqlId}`, payload).then((r) => r.data)
+  },
+  deleteCustomSql(templateId: string, sqlId: string) {
+    return http.delete(`/api/admin/ontology/custom-sql/${templateId}/${sqlId}`).then((r) => r.data)
+  },
+  dbSchema(templateId: string) {
+    return http.get<OntologyDbSchema>(`/api/admin/ontology/db-templates/${templateId}/schema`).then((r) => r.data)
+  },
+  previewDbTable(templateId: string, payload: { table: string; page: number; size: number }) {
+    return http.post<OntologySqlPreviewResult>(`/api/admin/ontology/db-templates/${templateId}/table-preview`, payload).then((r) => r.data)
+  },
+  validateCustomSql(payload: { templateId: string; sql: string }) {
+    return http.post<OntologySqlPreviewResult>('/api/admin/ontology/custom-sql/validate', payload).then((r) => r.data)
+  },
+  previewCustomSql(payload: { templateId: string; sql: string; page: number; size: number }) {
+    return http.post<OntologySqlPreviewResult>('/api/admin/ontology/custom-sql/preview', payload).then((r) => r.data)
   },
 }
 

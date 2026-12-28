@@ -174,6 +174,10 @@ pub async fn auth_config(state: &AppState) -> Result<AuthConfig, String> {
     let url = format!("{}/api/mobile/auth/config", gateway_url(state));
     let value = get_json(&url).await?;
     Ok(AuthConfig {
+        sms_enabled: value
+            .get("smsEnabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
         wechat_qr_enabled: value
             .get("wechatQrEnabled")
             .and_then(|v| v.as_bool())
@@ -260,6 +264,24 @@ pub async fn reset_password(state: &AppState, phone: &str, code: &str, new_passw
     Ok(())
 }
 
+pub async fn change_password(state: &AppState, old_password: &str, new_password: &str) -> Result<(), String> {
+    let token = state
+        .session
+        .read()
+        .unwrap()
+        .as_ref()
+        .map(|s| s.access_token.clone())
+        .ok_or("尚未登录")?;
+    let url = format!("{}/api/mobile/auth/password", gateway_url(state));
+    post_json(
+        &url,
+        json!({ "oldPassword": old_password, "newPassword": new_password }),
+        Some(&token),
+    )
+    .await?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // 集成同步（模型 / 数据库 / API 连接器）
 // ---------------------------------------------------------------------------
@@ -287,7 +309,20 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
     }
     let root: Value = serde_json::from_str(&text).map_err(|e| format!("解析集成配置失败: {e}"))?;
 
+    // 同步当前用户有权限使用的数据模型本体（启动/登录加载，供大模型理解数据资源深层关系）
+    let ontology_url = format!("{}/api/mobile/ontology", gateway_url(state));
+    let ontology_items: Vec<Value> = match client.get(&ontology_url).bearer_auth(&token).send().await {
+        Ok(resp) if resp.status().is_success() => resp
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("ontologies").and_then(|o| o.as_array()).cloned())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+
     let mut settings = state.settings.write().unwrap();
+    settings.ontologies = ontology_items;
     let mut synced_presets: Vec<String> = Vec::new();
     // 密钥写入本机安全存储失败必须让用户可见：否则表现为“模型密钥丢失 / 对话无响应”
     let mut secret_failures: Vec<String> = Vec::new();
@@ -583,6 +618,7 @@ fn reset_local_cache(state: &AppState) -> Result<(), String> {
         settings.model_presets.clear();
         settings.db_connections.clear();
         settings.api_connectors.clear();
+        settings.ontologies.clear();
         settings.default_preset_id = None;
         st::save_settings(&settings)?;
     }
@@ -1031,6 +1067,9 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
                 if let Some(catalog) = crate::capabilities::knowledge::catalog_prompt().await {
                     parts.push(json!({ "type": "text", "text": catalog, "synthetic": true }));
                 }
+                if let Some(ontology) = crate::capabilities::ontology::context_prompt() {
+                    parts.push(json!({ "type": "text", "text": ontology, "synthetic": true }));
+                }
                 if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&prompt) {
                     parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
                 }
@@ -1140,6 +1179,9 @@ async fn handle_ws_frame(app: &AppHandle, state: &AppState, text: &str) {
                 content.push_str(&note);
             }
             let mut parts: Vec<Value> = Vec::new();
+            if let Some(ontology) = crate::capabilities::ontology::context_prompt() {
+                parts.push(json!({ "type": "text", "text": ontology, "synthetic": true }));
+            }
             if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&content) {
                 parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
             }

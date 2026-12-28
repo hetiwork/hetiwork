@@ -6,7 +6,7 @@
 
   <view class="form-card">
     <view class="tabs">
-      <view class="tab {{mode === 'code' ? 'active' : ''}}" data-mode="code" bindtap="switchMode">验证码登录</view>
+      <view wx:if="{{smsEnabled}}" class="tab {{mode === 'code' ? 'active' : ''}}" data-mode="code" bindtap="switchMode">验证码登录</view>
       <view class="tab {{mode === 'password' ? 'active' : ''}}" data-mode="password" bindtap="switchMode">密码登录</view>
     </view>
 
@@ -31,7 +31,8 @@
       <input class="input" password="true" placeholder="请输入密码" value="{{password}}" bindinput="onPasswordInput" />
     </view>
 
-    <button class="login-btn" bindtap="onLogin" loading="{{loading}}" disabled="{{loading}}">登录</button>
+    <button class="login-btn" bindtap="onLogin" loading="{{loading}}" disabled="{{loading}}">{{(!smsEnabled && mode === 'password') ? '登录并绑定微信' : '登录'}}</button>
+    <view class="dev-code-hint" wx:if="{{!smsEnabled}}">短信通道未启用，请使用账号密码登录；首次登录会自动绑定当前微信。</view>
 
   </view>
   <view class="footer-note">

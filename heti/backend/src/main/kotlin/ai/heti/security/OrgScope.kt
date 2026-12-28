@@ -24,10 +24,8 @@ val ADMIN_MODULES: List<Pair<String, String>> = listOf(
     "devices" to "智能体客户端",
     "tasks" to "任务管理",
     "notifications" to "通知管理",
-    "documents" to "文档中心",
+    "ontology" to "数据模型本体",
     "models" to "模型预设",
-    "api" to "API 集成",
-    "db" to "数据库集成",
     "releases" to "版本升级",
     "audit" to "用户审计",
     "settings" to "系统设置",
@@ -68,8 +66,14 @@ fun adminScopeOrgIds(adminId: String): Set<String>? {
 fun adminModules(adminId: String): List<String> =
     Db.list("SELECT module FROM admin_module WHERE admin_id=? ORDER BY module", adminId) { it.getString(1) }
 
-fun adminModuleAllowed(adminId: String, module: String): Boolean =
-    adminIsSuper(adminId) || adminModules(adminId).contains(module)
+fun adminModuleAllowed(adminId: String, module: String): Boolean {
+    if (adminIsSuper(adminId)) return true
+    val modules = adminModules(adminId)
+    if (modules.contains(module)) return true
+    // 原文档中心 / API 集成 / 数据库集成已迁移到「数据模型本体」模块下，拥有 ontology 权限的账号可访问三个资源接口。
+    if (module in setOf("documents", "api", "db") && modules.contains("ontology")) return true
+    return false
+}
 
 /** 模块权限校验：超管或拥有该模块时通过，否则写出 403 并返回 false。 */
 suspend fun ApplicationCall.requireModule(adminId: String, module: String): Boolean {

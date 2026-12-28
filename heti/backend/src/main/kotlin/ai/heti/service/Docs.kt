@@ -193,10 +193,28 @@ object DocsService {
         val result = mutableListOf<DocSectionDraft>()
         var index = 0
         for (sec in sections) {
-            val chunks = splitLong(sec.content.toString(), MAX_SECTION_CHARS, TARGET_CHUNK)
-            chunks.forEachIndexed { i, chunk ->
+            // 原文逐段分片：按空行段落切分，超长段落再按最大长度折断，每片单独生成段落摘要用于召回引用
+            val paragraphs = sec.content.toString().trim()
+                .split(Regex("\\n\\s*\\n"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val chunks = mutableListOf<String>()
+            paragraphs.forEach { p ->
+                if (p.length <= MAX_SECTION_CHARS) {
+                    chunks.add(p)
+                } else {
+                    var start = 0
+                    while (start < p.length) {
+                        val end = minOf(start + MAX_SECTION_CHARS, p.length)
+                        chunks.add(p.substring(start, end).trim())
+                        start = end
+                    }
+                }
+            }
+            if (chunks.isEmpty() && sec.content.isNotBlank()) chunks.add(sec.content.toString().trim())
+            chunks.filter { it.isNotEmpty() }.forEachIndexed { i, chunk ->
                 index++
-                val path = if (chunks.size > 1) "${sec.path}（${i + 1}/${chunks.size}）" else sec.path
+                val path = if (chunks.size > 1) "${sec.path} · 段落${i + 1}/${chunks.size}" else sec.path
                 result.add(
                     DocSectionDraft(
                         anchor = "sec-$index",
@@ -209,31 +227,5 @@ object DocsService {
             }
         }
         return result
-    }
-
-    private fun splitLong(text: String, maxChars: Int, target: Int): List<String> {
-        if (text.length <= maxChars) return listOf(text.trim()).filter { it.isNotEmpty() }
-        val paras = text.split(Regex("\\n\\s*\\n"))
-        val out = mutableListOf<String>()
-        val buf = StringBuilder()
-        for (p in paras) {
-            if (buf.isNotEmpty() && buf.length + p.length + 2 > target) {
-                out.add(buf.toString().trim())
-                buf.clear()
-            }
-            if (p.length > maxChars) {
-                var start = 0
-                while (start < p.length) {
-                    val end = minOf(start + maxChars, p.length)
-                    out.add(p.substring(start, end))
-                    start = end
-                }
-            } else {
-                if (buf.isNotEmpty()) buf.append("\n\n")
-                buf.append(p)
-            }
-        }
-        if (buf.isNotEmpty()) out.add(buf.toString().trim())
-        return out.filter { it.isNotEmpty() }
     }
 }

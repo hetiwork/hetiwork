@@ -2,8 +2,8 @@
   <div class="page page-fill">
     <div class="page-header">
       <div>
-        <h1 class="page-title">API 集成</h1>
-        <p class="page-desc">管理外部 API 连接器，供智能体调用外部系统能力</p>
+        <h1 class="page-title">API 集成资源</h1>
+        <p class="page-desc">管理外部 API 连接器与端点，供模型本体编排资源及智能体调用外部系统能力</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openCreate">新增连接器</el-button>
     </div>

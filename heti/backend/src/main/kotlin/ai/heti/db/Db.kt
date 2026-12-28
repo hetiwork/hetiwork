@@ -75,7 +75,8 @@ object Db {
             "CREATE INDEX IF NOT EXISTS idx_wechat_binding_user ON wechat_binding(user_id)",
             "CREATE INDEX IF NOT EXISTS idx_wechat_binding_unionid ON wechat_binding(unionid)",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_mp_openid ON wechat_binding(mp_openid) WHERE mp_openid IS NOT NULL",
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_web_openid ON wechat_binding(web_openid) WHERE web_openid IS NOT NULL"
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_web_openid ON wechat_binding(web_openid) WHERE web_openid IS NOT NULL",
+            "INSERT INTO admin_module(admin_id, module) SELECT DISTINCT admin_id, 'ontology' FROM admin_module WHERE module IN ('documents','api','db') ON CONFLICT DO NOTHING"
         )
         ds.connection.use { c ->
             c.createStatement().use { st ->
@@ -325,8 +326,9 @@ object Db {
 
         putSetting("siteName", "核体 - HeTi")
         putSetting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}")
-        putSetting("smsProvider", "mock")
+        putSetting("smsProvider", "none")
         putSetting("noticeText", "欢迎使用核体 - HeTi 运营平台")
+        putSetting("wechat.enabled", "true")
         putSetting("wechat.miniProgramAppId", "")
         putSetting("wechat.miniProgramSecret", "")
         putSetting("wechat.serviceAppId", "")

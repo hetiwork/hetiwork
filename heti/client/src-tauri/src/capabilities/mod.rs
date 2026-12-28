@@ -2,6 +2,7 @@
 pub mod api_tools;
 pub mod db_tools;
 pub mod knowledge;
+pub mod ontology;
 pub mod docs;
 pub mod image;
 pub mod server;

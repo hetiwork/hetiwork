@@ -109,7 +109,6 @@ Page({
     this.setData({ drawerOpen: false });
     const map = {
       'tasks': '/pages/index/index',
-      'new-task': '/pages/new-task/new-task',
       'devices': '/pages/devices/devices',
       'notify': '/pages/notify/notify',
       'account': '/pages/account/account',
@@ -136,10 +135,6 @@ Page({
         }
       }
     });
-  },
-
-  goNewTask() {
-    wx.navigateTo({ url: '/pages/new-task/new-task' });
   },
 
   onSelectDevice(e) {
@@ -216,7 +211,8 @@ Page({
       title: t.title || t.name || '',
       prompt: t.prompt || '',
       status: t.status || 'pending',
-      summary: t.summary || t.lastMessage || t.last_message || t.prompt || '',
+      summary: t.prompt || '暂无任务描述',
+      artifactTags: Array.isArray(t.artifactTags) ? t.artifactTags : [],
       deviceName: t.deviceName || t.device_name || (t.device && (t.device.name || t.device.deviceName)) || '',
       model: t.model || t.modelName || '',
       updatedAt: updatedAt,
@@ -228,6 +224,6 @@ Page({
   openTask(e) {
     const id = e.currentTarget.dataset.id;
     if (!id) return;
-    wx.navigateTo({ url: '/pages/chat/chat?taskId=' + encodeURIComponent(id) });
+    wx.navigateTo({ url: '/pages/task/task?id=' + encodeURIComponent(id) });
   }
 });

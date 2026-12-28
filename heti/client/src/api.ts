@@ -70,6 +70,10 @@ export async function resetPassword(phone: string, code: string, newPassword: st
   return invoke("reset_password", { phone, code, newPassword });
 }
 
+export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
+  return invoke("change_password", { oldPassword, newPassword });
+}
+
 export async function logout(): Promise<void> {
   return invoke("logout");
 }

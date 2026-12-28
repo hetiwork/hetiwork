@@ -283,6 +283,20 @@ CREATE INDEX IF NOT EXISTS idx_doc_section_version ON doc_section(version_id, or
 -- ============================================================
 
 -- 管理员可管理的组织节点（直接分配；实际权限含其全部下级节点）
+CREATE TABLE IF NOT EXISTS model_ontology (
+  id                   VARCHAR(36) PRIMARY KEY,
+  name                 VARCHAR(200) NOT NULL,
+  description          TEXT,
+  semantic_description TEXT,
+  graph_json           TEXT NOT NULL DEFAULT '{}',
+  enabled              BOOLEAN NOT NULL DEFAULT TRUE,
+  org_id               VARCHAR(36),
+  created_by           VARCHAR(36),
+  created_at           BIGINT NOT NULL,
+  updated_at           BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_ontology_org ON model_ontology(org_id);
+
 CREATE TABLE IF NOT EXISTS admin_org (
   admin_id VARCHAR(36) NOT NULL,
   org_id   VARCHAR(36) NOT NULL,

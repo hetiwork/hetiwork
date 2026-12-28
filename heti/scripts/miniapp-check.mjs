@@ -49,12 +49,14 @@ for (const f of ['pages/index/index.wxml', 'pages/login/login.wxml', 'pages/abou
 }
 ok('加载更多 loading 动画', fs.readFileSync(path.join(ROOT, 'pages/index/index.wxml'), 'utf8').includes('spinner') && fs.readFileSync(path.join(ROOT, 'app.wxss'), 'utf8').includes('@keyframes heti-spin'))
 ok('按压反馈样式', fs.readFileSync(path.join(ROOT, 'app.wxss'), 'utf8').includes(':active'))
-// 关键 PRD 功能关键字
-const chatWxml = fs.readFileSync(path.join(ROOT, 'pages/chat/chat.wxml'), 'utf8')
-// 聊天页按设计精简：不再提供快捷指令/重命名/查看交付物按钮，改为输入框左侧上传
-ok('聊天页已移除快捷指令', !chatWxml.includes('quick-cmds') && !chatWxml.includes('quick-cmd'))
-ok('聊天页已移除任务操作按钮', !chatWxml.includes('onRenameTask') && !chatWxml.includes('onViewArtifacts') && !chatWxml.includes('onRefresh'))
-ok('聊天页输入框左侧上传按钮', chatWxml.includes('onUpload') && chatWxml.includes('attach-btn'))
+// 关键 PRD 功能关键字：小程序仅展示任务卡片与任务详情，不提供创建任务/聊天交互
+ok('已移除小程序聊天页', !appJson.pages.includes('pages/chat/chat'))
+ok('已移除小程序新建任务页', !appJson.pages.includes('pages/new-task/new-task'))
+const taskWxml = fs.readFileSync(path.join(ROOT, 'pages/task/task.wxml'), 'utf8')
+ok('任务详情页展示任务状态', taskWxml.includes('status-badge') && taskWxml.includes('执行状态'))
+ok('任务详情页展示交付物', taskWxml.includes('artifact-card'))
+ok('任务详情页不包含消息输入/上传交互', !taskWxml.includes('textarea') && !taskWxml.includes('onSend') && !taskWxml.includes('onUpload') && !taskWxml.includes('message-list'))
+ok('任务列表页不提供新建任务入口', !fs.readFileSync(path.join(ROOT, 'pages/index/index.wxml'), 'utf8').includes('goNewTask') && !fs.readFileSync(path.join(ROOT, 'components/drawer/drawer.wxml'), 'utf8').includes('new-task'))
 ok('仅手机号登录（无邮箱）', !fs.readFileSync(path.join(ROOT, 'pages/login/login.wxml'), 'utf8').includes('邮箱') || fs.readFileSync(path.join(ROOT, 'pages/login/login.wxml'), 'utf8').includes('不提供邮箱登录'))
 
 console.log(`\n小程序校验：${errors.length === 0 ? '全部通过' : '失败 ' + errors.length + ' 项'}`)

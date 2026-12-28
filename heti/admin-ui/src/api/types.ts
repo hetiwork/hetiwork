@@ -248,7 +248,7 @@ export interface DbAudit {
 export interface SystemSettings {
   siteName?: string
   gatewayBaseUrl?: string
-  smsProvider?: 'mock' | 'aliyun'
+  smsProvider?: 'none' | 'mock' | 'aliyun'
   aliyunSmsKeyId?: string
   aliyunSmsKeySecret?: string
   aliyunSmsSignName?: string
@@ -257,6 +257,7 @@ export interface SystemSettings {
 }
 
 export interface WeChatConfig {
+  enabled?: boolean
   miniProgramAppId?: string
   miniProgramSecret?: string
   serviceAppId?: string
@@ -270,7 +271,9 @@ export interface WeChatConfig {
   qrLoginEnabled?: boolean
   qrRedirectUri?: string
   qrCallbackUrl?: string
+  mpCallbackUrl?: string
   bindUrl?: string
+  entryUrl?: string
   mpBoundUsers?: number
   webBoundUsers?: number
 }
@@ -355,6 +358,129 @@ export interface AppRelease {
   enabled: boolean
   createdAt?: number
   updatedAt?: number
+}
+
+export interface OntologyField {
+  id: string
+  name: string
+  type: string
+  note?: string
+  nullable?: boolean
+  primaryKey?: boolean
+  sample?: string
+  rules?: string
+  enumValues?: string[]
+  min?: string
+  max?: string
+}
+
+export interface OntologyNode {
+  id: string
+  kind: string
+  name: string
+  note?: string
+  sourceId?: string
+  sourceName?: string
+  sourceKind?: string
+  sql?: string
+  method?: string
+  path?: string
+  baseUrl?: string
+  sectionId?: string
+  preview?: string
+  x: number
+  y: number
+  fields?: OntologyField[]
+  sampleValues?: Record<string, string>
+}
+
+export interface OntologyEdge {
+  id: string
+  from: string
+  to: string
+  fromAnchor?: string
+  toAnchor?: string
+  cardinality: '1:1' | '1:N' | 'N:N' | string
+  label?: string
+  description?: string
+}
+
+export interface OntologyGraph {
+  nodes: OntologyNode[]
+  edges: OntologyEdge[]
+}
+
+export interface OntologySummary {
+  id: string
+  name: string
+  description?: string
+  semanticDescription?: string
+  enabled?: boolean
+  orgId?: string | null
+  orgName?: string
+  createdAt?: number
+  updatedAt?: number
+  nodeCount?: number
+  edgeCount?: number
+}
+
+export interface OntologyDetail extends OntologySummary {
+  graph: OntologyGraph
+}
+
+export interface OntologyResourceItem {
+  id: string
+  kind: string
+  name: string
+  note?: string
+  sourceId?: string
+  sourceName?: string
+  sourceKind?: string
+  customSqlId?: string
+  sql?: string
+  method?: string
+  path?: string
+  baseUrl?: string
+  sectionId?: string
+  preview?: string
+  tokens?: number
+  orgName?: string
+  fields?: OntologyField[]
+  relations?: unknown[]
+}
+
+export interface OntologyResourceCenter {
+  databases: OntologyResourceItem[]
+  apis: OntologyResourceItem[]
+  documents: OntologyResourceItem[]
+}
+
+export interface OntologyDbSchemaTable {
+  name: string
+  kind: string
+  columns: OntologyField[]
+}
+
+export interface OntologyDbSchema {
+  templateId: string
+  tables: OntologyDbSchemaTable[]
+  linked?: boolean
+  message?: string
+}
+
+export interface OntologySqlPreviewResult {
+  success?: boolean
+  valid?: boolean
+  columns?: string[]
+  rows?: string[][]
+  fields?: OntologyField[]
+  total?: number | null
+  page?: number
+  size?: number
+  elapsedMs?: number
+  error?: string
+  warning?: string
+  message?: string
 }
 
 export interface DocumentItem {

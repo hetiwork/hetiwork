@@ -57,14 +57,20 @@ private fun hmacSha256Hex(key: String, data: String): String {
 
 // ------------------------------------------------------------------ 短信
 object SmsService {
-    /** 返回 true 表示已通过真实通道发送；false 表示开发模式（验证码固定 123456）。 */
+    fun provider(): String = Db.setting("smsProvider", Cfg.smsProvider).trim().lowercase()
+
+    /** 短信通道是否启用：none 表示不启用；mock / aliyun 表示启用。 */
+    fun enabled(): Boolean = provider() == "mock" || provider() == "aliyun"
+
+    /** 返回 true 表示已通过真实通道发送；false 表示开发模式（验证码固定 123456）或通道未启用。 */
     fun send(phone: String, code: String, templateParam: String = """{"code":"$code"}"""): Boolean {
-        val provider = Db.setting("smsProvider", Cfg.smsProvider)
+        if (!enabled()) return false
+        val providerName = provider()
         val keyId = Db.setting("aliyunSmsKeyId", Cfg.aliSmsKeyId)
         val keySecret = Db.setting("aliyunSmsKeySecret", Cfg.aliSmsKeySecret)
         val sign = Db.setting("aliyunSmsSignName", Cfg.aliSmsSignName)
         val template = Db.setting("aliyunSmsTemplateCode", Cfg.aliSmsTemplateCode)
-        if (provider != "aliyun" || keyId.isBlank() || keySecret.isBlank() || sign.isBlank() || template.isBlank()) {
+        if (providerName != "aliyun" || keyId.isBlank() || keySecret.isBlank() || sign.isBlank() || template.isBlank()) {
             log.info("[开发模式] 短信验证码 phone={} code={}（未配置阿里云通道）", phone, code)
             return false
         }
@@ -107,8 +113,14 @@ object SmsService {
 object WeChatService {
     @Volatile private var cachedToken: String? = null
     @Volatile private var tokenExpiresAt: Long = 0
+    @Volatile private var cachedMiniToken: String? = null
+    @Volatile private var miniTokenExpiresAt: Long = 0
+    @Volatile private var cachedEntryScheme: String? = null
 
     private fun cfg(key: String, env: String): String = Db.setting(key, env)
+
+    /** 微信生态总体开关：关闭后扫码登录、服务号推送、服务号菜单/网页授权入口全部停用。 */
+    fun enabled(): Boolean = cfg("wechat.enabled", Cfg.wxEnabled).trim().lowercase() != "false"
 
     fun miniAppId() = cfg("wechat.miniProgramAppId", Cfg.wxMiniAppId)
     fun miniSecret() = cfg("wechat.miniProgramSecret", Cfg.wxMiniSecret)
@@ -118,17 +130,24 @@ object WeChatService {
     fun openAppId() = cfg("wechat.openAppId", Cfg.wxOpenAppId)
     fun openAppSecret() = cfg("wechat.openAppSecret", Cfg.wxOpenSecret)
 
-    /** 微信扫码登录是否可用：开关打开且已配置开放平台网站应用。 */
+    fun gatewayBaseUrl(): String =
+        Db.setting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}").trim().trimEnd('/')
+
+    fun mpCallbackUrl(): String = "${gatewayBaseUrl()}/wechat/mp"
+
+    fun entryUrl(): String = "${gatewayBaseUrl()}/wechat/enter"
+
+    /** 微信扫码登录是否可用：总开关与扫码开关打开且已配置开放平台网站应用。 */
     fun qrLoginEnabled(): Boolean =
-        Db.setting("wechat.qrLoginEnabled", "true") != "false" &&
+        enabled() &&
+            Db.setting("wechat.qrLoginEnabled", "true") != "false" &&
             openAppId().isNotBlank() && openAppSecret().isNotBlank()
 
     /** 微信开放平台网站应用授权回调地址；可在后台覆盖。 */
     fun qrRedirectUri(): String {
         val configured = Db.setting("wechat.qrRedirectUri").trim()
         if (configured.isNotBlank()) return configured
-        val base = Db.setting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}").trimEnd('/')
-        return "$base/wechat/qr/callback"
+        return "${gatewayBaseUrl()}/wechat/qr/callback"
     }
 
     /** 网站应用扫码登录地址（qrconnect）。 */
@@ -201,6 +220,59 @@ object WeChatService {
             tokenExpiresAt = now + (o["expires_in"]?.jsonPrimitive?.longOrNull ?: 7200) * 1000
             token
         } catch (_: Exception) { null }
+    }
+
+    private fun miniAccessToken(forceRefresh: Boolean = false): String? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedMiniToken?.let { if (now < miniTokenExpiresAt - 60_000) return it }
+        }
+        val appId = miniAppId()
+        val secret = miniSecret()
+        if (appId.isBlank() || secret.isBlank()) return null
+        val body = get("https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=$appId&secret=$secret") ?: return null
+        return try {
+            val o = J.parseToJsonElement(body).jsonObject
+            val token = o.str("access_token") ?: return null
+            cachedMiniToken = token
+            miniTokenExpiresAt = now + (o["expires_in"]?.jsonPrimitive?.longOrNull ?: 7200) * 1000
+            token
+        } catch (_: Exception) { null }
+    }
+
+    /** 生成进入小程序的 URL Scheme，供服务号菜单 URL `/wechat/enter` 跳转使用。 */
+    fun miniEntryScheme(): String? {
+        if (!enabled()) return null
+        cachedEntryScheme?.let { return it }
+        if (miniAppId().isBlank() || miniSecret().isBlank()) return null
+        val reqBody = buildJsonObject {
+            put("jump_wxa", buildJsonObject {
+                put("path", "pages/index/index")
+                put("query", "")
+            })
+            put("is_expire", false)
+        }.toString()
+        fun request(token: String): Pair<String?, Int> {
+            val body = postJson("https://api.weixin.qq.com/wxa/generatescheme?access_token=$token", reqBody) ?: return null to -1
+            return try {
+                val o = J.parseToJsonElement(body).jsonObject
+                o.str("openlink") to (o["errcode"]?.jsonPrimitive?.intOrNull ?: 0)
+            } catch (_: Exception) { null to -1 }
+        }
+        var token = miniAccessToken() ?: return null
+        var (link, errcode) = request(token)
+        if (link == null && (errcode == 40001 || errcode == 42001)) {
+            token = miniAccessToken(forceRefresh = true) ?: return null
+            val retried = request(token)
+            link = retried.first
+            errcode = retried.second
+        }
+        if (link == null) {
+            log.warn("生成小程序 URL Scheme 失败 errcode={}", errcode)
+            return null
+        }
+        cachedEntryScheme = link
+        return link
     }
 
     // ---------------------------------------------------------------- 服务号 OAuth（网页授权，获取服务号 openid）
@@ -322,7 +394,7 @@ object WeChatService {
         url: String? = null,
         miniPagePath: String? = null
     ): Boolean {
-        if (templateId.isBlank()) return false
+        if (!enabled() || templateId.isBlank()) return false
         val payload = buildJsonObject {
             put("touser", openid)
             put("template_id", templateId)
@@ -381,6 +453,7 @@ object WeChatService {
      * 返回状态：sent / no_mp_openid / no_template / disabled / failed
      */
     fun notify(userId: String, event: String, title: String, content: String, taskId: String? = null): String {
+        if (!enabled()) return "wechat_disabled"
         if (!notifyEnabled(userId, event)) return "disabled"
         val openid = mpOpenidOf(userId) ?: return "no_mp_openid"
         val templateId = when (event) {
@@ -390,7 +463,7 @@ object WeChatService {
             else -> ""
         }
         if (templateId.isBlank()) return "no_template"
-        val page = if (taskId != null) "pages/chat/chat?id=$taskId" else "pages/index/index"
+        val page = if (taskId != null) "pages/task/task?id=$taskId" else "pages/index/index"
         val data = linkedMapOf(
             "thing1" to title,
             "thing2" to content,
@@ -401,10 +474,7 @@ object WeChatService {
         return if (sendTemplate(openid, templateId, data, null, page)) "sent" else "failed"
     }
 
-    fun bindUrl(): String {
-        val base = Db.setting("gatewayBaseUrl", "http://127.0.0.1:${Cfg.port}").trimEnd('/')
-        return "$base/wechat/oauth"
-    }
+    fun bindUrl(): String = "${gatewayBaseUrl()}/wechat/oauth"
 }
 
 // ------------------------------------------------------------------ 站内通知

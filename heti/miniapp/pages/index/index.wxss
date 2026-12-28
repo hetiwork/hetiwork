@@ -168,6 +168,19 @@
   overflow: hidden;
   word-break: break-all;
 }
+.task-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 12rpx;
+}
+.task-tag {
+  font-size: 22rpx;
+  color: #576B95;
+  background: rgba(87, 107, 149, 0.08);
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+}
 .task-meta {
   margin-top: 16rpx;
   display: flex;

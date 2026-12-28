@@ -38,8 +38,7 @@
     <view wx:if="{{!loading && tasks.length === 0}}" class="empty-state">
       <view class="empty-icon">☰</view>
       <view class="empty-title">还没有任务</view>
-      <view class="empty-desc">点击右上角“+”创建一个新任务，或在电脑端开始后在此查看进展。</view>
-      <view class="empty-action" bindtap="goNewTask">新建任务</view>
+      <view class="empty-desc">请在电脑端客户端创建任务，此处将以任务卡片展示执行状态。</view>
     </view>
 
     <view
@@ -53,7 +52,10 @@
         <view class="task-title">{{item.title || item.prompt || '未命名任务'}}</view>
         <status-badge status="{{item.status}}"></status-badge>
       </view>
-      <view class="task-summary">{{item.summary || item.lastMessage || item.prompt || '暂无消息摘要'}}</view>
+      <view class="task-summary">{{item.summary || '暂无任务描述'}}</view>
+      <view wx:if="{{item.artifactTags && item.artifactTags.length}}" class="task-tags">
+        <text wx:for="{{item.artifactTags}}" wx:key="*this" class="task-tag">{{item}}</text>
+      </view>
       <view class="task-meta">
         <view class="task-meta-left">
           <text class="meta-device">{{item.deviceName || item.device_name || '未指定客户端'}}</text>

@@ -7,7 +7,8 @@ Page({
   data: {
     user: null,
     maskedPhone: '',
-    wechatBound: false
+    wechatBound: false,
+    wechatEnabled: true
   },
 
   onShow() {
@@ -16,6 +17,10 @@ Page({
       return;
     }
     this.refreshUser();
+    api.authConfig().then((res) => {
+      const cfg = (res && (res.data || res)) || {};
+      this.setData({ wechatEnabled: cfg.wechatEnabled !== false });
+    }).catch(() => {});
   },
 
   refreshUser() {
@@ -52,6 +57,10 @@ Page({
   },
 
   onWechatBind() {
+    if (!this.data.wechatEnabled) {
+      wx.showToast({ title: '微信生态当前已关闭', icon: 'none' });
+      return;
+    }
     if (this.data.wechatBound) {
       wx.showModal({
         title: '微信通知已绑定',

@@ -1,0 +1,58 @@
+<view class="page">
+  <view wx:if="{{loading && !task.id}}" class="loading-wrap loading-inline">
+    <view class="spinner"></view>
+    <text>正在加载任务详情…</text>
+  </view>
+
+  <block wx:else>
+    <view class="task-header">
+      <view class="task-header-top">
+        <view class="task-title">{{task.title || '未命名任务'}}</view>
+        <status-badge status="{{task.status}}"></status-badge>
+      </view>
+      <view class="task-sub">
+        <text>{{task.deviceName || '未指定客户端'}}</text>
+        <text class="sub-dot">·</text>
+        <text>{{task.model || '默认模型'}}</text>
+      </view>
+    </view>
+
+    <view class="section-title">任务信息</view>
+    <view class="card info-card">
+      <view class="info-row">
+        <text class="label">执行状态</text>
+        <text class="value">{{task.statusText || '未知'}}</text>
+      </view>
+      <view class="divider"></view>
+      <view class="info-row">
+        <text class="label">任务描述</text>
+        <text class="value desc">{{task.prompt || '暂无任务描述'}}</text>
+      </view>
+      <view class="divider"></view>
+      <view class="info-row">
+        <text class="label">最近更新</text>
+        <text class="value">{{task.updatedDisplay || '-'}}</text>
+      </view>
+      <view class="divider"></view>
+      <view class="info-row" bindtap="onCopyId">
+        <text class="label">任务 ID</text>
+        <text class="value id">{{task.id || '-'}}<text class="copy-hint">复制</text></text>
+      </view>
+    </view>
+
+    <view class="section-title">交付物（{{artifacts.length}}）</view>
+    <view wx:if="{{artifacts.length === 0}}" class="card empty-card">
+      <text class="muted">当前任务暂无交付物</text>
+    </view>
+    <view wx:else class="card artifacts-card">
+      <artifact-card wx:for="{{artifacts}}" wx:for-item="art" wx:key="id" artifact="{{art}}" />
+    </view>
+
+    <view class="actions safe-bottom">
+      <view class="action-btn" bindtap="onRefresh">刷新状态</view>
+      <view class="action-btn" bindtap="onRenameTask">重命名</view>
+      <view wx:if="{{task.canStop}}" class="action-btn warn" bindtap="onStopTask">停止任务</view>
+    </view>
+    <view class="detail-tip">仅展示任务状态、任务信息与交付物，不展示交互消息；如需继续对话请在电脑端客户端操作。</view>
+  </block>
+</view>

@@ -176,6 +176,11 @@ pub async fn reset_password(state: State<'_, AppState>, phone: String, code: Str
 }
 
 #[tauri::command]
+pub async fn change_password(state: State<'_, AppState>, old_password: String, new_password: String) -> Result<(), String> {
+    gateway::change_password(&state, &old_password, &new_password).await
+}
+
+#[tauri::command]
 pub fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     secrets::clear_session();
     *state.session.write().unwrap() = None;
@@ -368,6 +373,9 @@ pub async fn create_task(
         if let Some(catalog) = crate::capabilities::knowledge::catalog_prompt().await {
             parts.push(json!({ "type": "text", "text": catalog, "synthetic": true }));
         }
+        if let Some(ontology) = crate::capabilities::ontology::context_prompt() {
+            parts.push(json!({ "type": "text", "text": ontology, "synthetic": true }));
+        }
         if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&prompt) {
             parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
         }
@@ -435,6 +443,9 @@ pub async fn send_message(
     }
     let model = opencode::model_ref_for(&state, preset_id.as_deref());
     let mut parts: Vec<serde_json::Value> = Vec::new();
+    if let Some(ontology) = crate::capabilities::ontology::context_prompt() {
+        parts.push(json!({ "type": "text", "text": ontology, "synthetic": true }));
+    }
     if let Some(guide) = crate::capabilities::knowledge::brand_faq_prompt(&text) {
         parts.push(json!({ "type": "text", "text": guide, "synthetic": true }));
     }
@@ -1712,10 +1723,11 @@ pub fn get_capabilities_status(state: State<'_, AppState>) -> Result<Capabilitie
     })
 }
 
-const TOOLS: [&str; 15] = [
+const TOOLS: [&str; 16] = [
     "heti_db_list_connections",
     "heti_db_catalog",
     "heti_api_catalog",
+    "heti_ontology_catalog",
     "heti_knowledge_catalog",
     "heti_knowledge_search",
     "heti_knowledge_read",

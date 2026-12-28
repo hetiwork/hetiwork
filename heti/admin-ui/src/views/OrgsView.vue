@@ -99,6 +99,7 @@
           <div class="member-toolbar">
             <span class="member-toolbar-tip">用户、组织成员与「组织架构」口径一致，可直接调整成员所属组织与账号状态</span>
             <div class="member-toolbar-right">
+              <el-button size="small" type="primary" :icon="Plus" @click="openCreateUser">创建用户</el-button>
               <el-pagination
                 v-model:current-page="page"
                 v-model:page-size="pageSize"
@@ -161,9 +162,10 @@
               <el-table-column label="最后登录" width="150">
                 <template #default="{ row }">{{ formatDateTime(row.lastLoginAt) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="130" fixed="right">
+              <el-table-column label="操作" width="220" fixed="right">
                 <template #default="{ row }">
                   <el-button link type="primary" @click="openEditUser(row)">编辑</el-button>
+                  <el-button link type="primary" @click="openResetPassword(row)">重置密码</el-button>
                   <el-button
                     link
                     :type="row.status === 'disabled' ? 'success' : 'warning'"
@@ -198,6 +200,55 @@
       <template #footer>
         <el-button size="small" @click="dialogVisible = false">取消</el-button>
         <el-button size="small" type="primary" :loading="saving" @click="saveOrg">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 创建用户 -->
+    <el-dialog v-model="userCreateVisible" title="创建用户" width="460px" :close-on-click-modal="false">
+      <el-form ref="userCreateFormRef" :model="userCreateForm" :rules="userCreateRules" label-width="90px">
+        <el-form-item label="手机号" prop="phone">
+          <el-input v-model="userCreateForm.phone" maxlength="11" placeholder="请输入 11 位手机号" />
+        </el-form-item>
+        <el-form-item label="姓名" prop="name">
+          <el-input v-model="userCreateForm.name" maxlength="30" show-word-limit placeholder="请输入姓名" />
+        </el-form-item>
+        <el-form-item label="初始密码" prop="password">
+          <el-input v-model="userCreateForm.password" type="password" show-password placeholder="至少 6 位，用于账号密码登录" />
+        </el-form-item>
+        <el-form-item label="所属组织" prop="orgId">
+          <el-select v-model="userCreateForm.orgId" clearable placeholder="未分配组织" style="width: 100%">
+            <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="状态" prop="status">
+          <el-radio-group v-model="userCreateForm.status">
+            <el-radio value="active">启用</el-radio>
+            <el-radio value="disabled">停用</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="userCreateVisible = false">取消</el-button>
+        <el-button type="primary" :loading="userCreateSaving" @click="saveCreateUser">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 重置密码 -->
+    <el-dialog v-model="resetDialogVisible" title="重置密码" width="420px" :close-on-click-modal="false">
+      <el-form ref="resetFormRef" :model="resetForm" :rules="resetRules" label-width="90px">
+        <el-form-item label="用户">
+          <span>{{ resetTarget ? (resetTarget.name || resetTarget.nickname || resetTarget.phone) + '（' + resetTarget.phone + '）' : '-' }}</span>
+        </el-form-item>
+        <el-form-item label="新密码" prop="password">
+          <el-input v-model="resetForm.password" type="password" show-password placeholder="至少 6 位" />
+        </el-form-item>
+        <el-form-item label="确认密码" prop="confirm">
+          <el-input v-model="resetForm.confirm" type="password" show-password placeholder="请再次输入新密码" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="resetDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="resetSaving" @click="saveResetPassword">确认重置</el-button>
       </template>
     </el-dialog>
 
@@ -357,6 +408,102 @@ async function toggleUserStatus(row: UserItem) {
   await usersApi.update(row.id, { status: next, nickname: row.nickname })
   ElMessage.success(next === 'disabled' ? '已停用' : '已启用')
   await reloadAll()
+}
+
+// 创建用户
+const userCreateVisible = ref(false)
+const userCreateSaving = ref(false)
+const userCreateFormRef = ref<FormInstance>()
+const userCreateForm = reactive({
+  phone: '',
+  name: '',
+  password: '',
+  orgId: '',
+  status: 'active' as 'active' | 'disabled',
+})
+const userCreateRules: FormRules = {
+  phone: [
+    { required: true, message: '请输入手机号', trigger: 'blur' },
+    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' },
+  ],
+  name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
+  password: [
+    { required: true, message: '请输入初始密码', trigger: 'blur' },
+    { min: 6, message: '密码至少 6 位', trigger: 'blur' },
+  ],
+  status: [{ required: true, message: '请选择状态', trigger: 'change' }],
+}
+
+function openCreateUser() {
+  userCreateForm.phone = ''
+  userCreateForm.name = ''
+  userCreateForm.password = ''
+  userCreateForm.orgId = selectedId.value || ''
+  userCreateForm.status = 'active'
+  userCreateVisible.value = true
+}
+
+async function saveCreateUser() {
+  if (!userCreateFormRef.value) return
+  await userCreateFormRef.value.validate()
+  userCreateSaving.value = true
+  try {
+    await usersApi.create({
+      phone: userCreateForm.phone.trim(),
+      name: userCreateForm.name.trim(),
+      password: userCreateForm.password,
+      orgId: userCreateForm.orgId || '',
+      status: userCreateForm.status,
+    })
+    ElMessage.success('用户已创建')
+    userCreateVisible.value = false
+    await reloadAll()
+  } finally {
+    userCreateSaving.value = false
+  }
+}
+
+// 重置密码
+const resetDialogVisible = ref(false)
+const resetSaving = ref(false)
+const resetTarget = ref<UserItem | null>(null)
+const resetFormRef = ref<FormInstance>()
+const resetForm = reactive({ password: '', confirm: '' })
+const resetRules: FormRules = {
+  password: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 6, message: '密码至少 6 位', trigger: 'blur' },
+  ],
+  confirm: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_r, v, cb) => {
+        if (v !== resetForm.password) cb(new Error('两次输入的新密码不一致'))
+        else cb()
+      },
+      trigger: 'blur',
+    },
+  ],
+}
+
+function openResetPassword(row: UserItem) {
+  resetTarget.value = row
+  resetForm.password = ''
+  resetForm.confirm = ''
+  resetDialogVisible.value = true
+}
+
+async function saveResetPassword() {
+  if (!resetFormRef.value || !resetTarget.value) return
+  await resetFormRef.value.validate()
+  resetSaving.value = true
+  try {
+    await usersApi.resetPassword(resetTarget.value.id, resetForm.password)
+    ElMessage.success(`已重置「${resetTarget.value.name || resetTarget.value.nickname || resetTarget.value.phone}」的密码`)
+    resetDialogVisible.value = false
+  } finally {
+    resetSaving.value = false
+  }
 }
 
 // 用户编辑

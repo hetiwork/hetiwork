@@ -5,6 +5,7 @@ const app = getApp();
 Page({
   data: {
     mode: 'code', // code | password
+    smsEnabled: true,
     phone: '',
     code: '',
     password: '',
@@ -19,8 +20,19 @@ Page({
       wx.switchTab ? wx.switchTab({ url: '/pages/index/index' }) : wx.redirectTo({ url: '/pages/index/index' });
       return;
     }
+    this.loadAuthConfig();
     // 已绑定微信：静默登录，无需手机号/验证码（主动退出后不自动登录）
     if (!auth.isLogoutMarked()) this.trySilentLogin();
+  },
+
+  loadAuthConfig() {
+    api.authConfig().then((res) => {
+      const cfg = (res && (res.data || res)) || {};
+      const smsEnabled = cfg.smsEnabled !== false;
+      const patch = { smsEnabled };
+      if (!smsEnabled) patch.mode = 'password';
+      this.setData(patch);
+    }).catch(() => {});
   },
 
   trySilentLogin() {
@@ -48,6 +60,7 @@ Page({
 
   switchMode(e) {
     const mode = e.currentTarget.dataset.mode;
+    if (mode === 'code' && !this.data.smsEnabled) return;
     if (mode) this.setData({ mode, devCode: '' });
   },
 
@@ -101,40 +114,80 @@ Page({
     }
   },
 
+  handleLoginResult(res) {
+    this.setData({ loading: false });
+    const result = (res && (res.data || res)) || {};
+    if (!result.token && res && res.token) {
+      app.setSession(res);
+    } else {
+      app.setSession(result.token ? result : (res || {}));
+    }
+    wx.showToast({ title: '登录成功', icon: 'success' });
+    setTimeout(() => {
+      wx.reLaunch({ url: '/pages/index/index' });
+    }, 300);
+  },
+
+  loginByPasswordOnly(phone, password) {
+    api.login({ phone: phone, password: password }).then((res) => {
+      this.handleLoginResult(res);
+    }).catch(() => {
+      this.setData({ loading: false });
+    });
+  },
+
+  // 短信通道未启用：账号密码登录同时绑定小程序 OpenID
+  loginByPasswordWithOpenid(phone, password) {
+    wx.login({
+      success: (loginRes) => {
+        const wxCode = loginRes && loginRes.code;
+        if (!wxCode) {
+          this.loginByPasswordOnly(phone, password);
+          return;
+        }
+        api.bindWechat({ code: wxCode, phone: phone, password: password }, { silent: true }).then((res) => {
+          this.handleLoginResult(res);
+        }).catch(() => {
+          // 微信生态关闭或绑定失败时回退到账号密码登录，保证仍可进入小程序
+          this.loginByPasswordOnly(phone, password);
+        });
+      },
+      fail: () => {
+        this.loginByPasswordOnly(phone, password);
+      }
+    });
+  },
+
   onLogin() {
     const phone = this.validatePhone();
     if (!phone) return;
     const mode = this.data.mode;
-    const payload = { phone };
     if (mode === 'code') {
       const code = (this.data.code || '').trim();
       if (!code) {
         wx.showToast({ title: '请输入验证码', icon: 'none' });
         return;
       }
-      payload.code = code;
-    } else {
-      const password = (this.data.password || '').trim();
-      if (!password) {
-        wx.showToast({ title: '请输入密码', icon: 'none' });
-        return;
-      }
-      payload.password = password;
+      this.setData({ loading: true });
+      api.login({ phone: phone, code: code }).then((res) => {
+        this.handleLoginResult(res);
+      }).catch(() => {
+        this.setData({ loading: false });
+      });
+      return;
     }
-
+    const password = (this.data.password || '').trim();
+    if (!password) {
+      wx.showToast({ title: '请输入密码', icon: 'none' });
+      return;
+    }
     this.setData({ loading: true });
-    api.login(payload).then((res) => {
-      this.setData({ loading: false });
-      const result = (res && (res.data || res)) || {};
-      if (!result.token && res && res.token) {
-        app.setSession(res);
-      } else {
-        app.setSession(result.token ? result : (res || {}));
-      }
-      wx.showToast({ title: '登录成功', icon: 'success' });
-      setTimeout(() => {
-        wx.reLaunch({ url: '/pages/index/index' });
-      }, 300);
+    if (!this.data.smsEnabled) {
+      this.loginByPasswordWithOpenid(phone, password);
+      return;
+    }
+    api.login({ phone: phone, password: password }).then((res) => {
+      this.handleLoginResult(res);
     }).catch(() => {
       this.setData({ loading: false });
     });

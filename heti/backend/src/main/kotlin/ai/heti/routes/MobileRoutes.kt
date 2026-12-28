@@ -71,6 +71,7 @@ private fun normalizeTaskStatus(value: String?): String = when (value?.trim()?.l
 }
 
 private fun verifySms(phone: String, code: String, purpose: String): Boolean {
+    if (!SmsService.enabled()) return false
     val row = Db.one(
         "SELECT id FROM sms_code WHERE phone=? AND code=? AND purpose=? AND used=FALSE AND expires_at>? ORDER BY created_at DESC",
         phone, code, purpose, Db.now()
@@ -103,12 +104,22 @@ private fun resolveUser(phone: String): Triple<String, String, String> =
 
 fun Route.mobileRoutes() {
     route("/mobile") {
+        ontologyMobileRoutes()
 
         get("/auth/config") {
-            call.respond(obj("wechatQrEnabled" to WeChatService.qrLoginEnabled()))
+            call.respond(
+                obj(
+                    "smsEnabled" to SmsService.enabled(),
+                    "wechatEnabled" to WeChatService.enabled(),
+                    "wechatQrEnabled" to WeChatService.qrLoginEnabled()
+                )
+            )
         }
 
         post("/auth/sms/send") {
+            if (!SmsService.enabled()) {
+                return@post call.respond(HttpStatusCode.BadRequest, obj("error" to "sms_disabled", "message" to "短信通道未启用，请使用账号密码登录"))
+            }
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val phone = b.str("phone")?.trim().orEmpty()
             val purpose = b.str("purpose") ?: "login"
@@ -148,6 +159,7 @@ fun Route.mobileRoutes() {
             }
 
             if (!code.isNullOrEmpty()) {
+                if (!SmsService.enabled()) return@post call.badRequest("短信通道未启用，请使用账号密码登录")
                 if (!verifySms(phone, code, "login")) return@post call.badRequest("验证码错误或已过期")
             } else if (!password.isNullOrEmpty()) {
                 if (user == null || user[3] == null || !Security.check(password, user[3]!!)) {
@@ -164,6 +176,9 @@ fun Route.mobileRoutes() {
         }
 
         post("/auth/password/reset") {
+            if (!SmsService.enabled()) {
+                return@post call.respond(HttpStatusCode.BadRequest, obj("error" to "sms_disabled", "message" to "短信通道未启用，请联系管理员重置密码"))
+            }
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val phone = b.str("phone")?.trim().orEmpty()
             val code = b.str("code")?.trim().orEmpty()
@@ -192,7 +207,28 @@ fun Route.mobileRoutes() {
             )
         }
 
+        post("/auth/password") {
+            val uid = call.requireUser() ?: return@post
+            val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val oldPassword = b.str("oldPassword").orEmpty()
+            val newPassword = b.str("newPassword").orEmpty()
+            if (oldPassword.isEmpty()) return@post call.badRequest("请输入原密码")
+            if (newPassword.length < 6) return@post call.badRequest("新密码至少 6 位")
+            val hash = Db.one("SELECT password_hash FROM app_user WHERE id=?", uid) { it.getString(1) }
+            if (hash.isNullOrBlank() || !Security.check(oldPassword, hash)) {
+                return@post call.badRequest("原密码不正确")
+            }
+            Db.exec("UPDATE app_user SET password_hash=? WHERE id=?", Security.hash(newPassword), uid)
+            call.ok("message" to "密码修改成功")
+        }
+
         post("/auth/bind-wechat") {
+            if (!WeChatService.enabled()) {
+                return@post call.respond(
+                    HttpStatusCode.Forbidden,
+                    obj("error" to "wechat_disabled", "message" to "微信生态功能当前已关闭，请使用手机号登录")
+                )
+            }
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val code = b.str("code")?.trim().orEmpty()
             if (code.isEmpty()) return@post call.badRequest("缺少微信登录 code")
@@ -221,14 +257,35 @@ fun Route.mobileRoutes() {
             }
             val phone = b.str("phone")?.trim().orEmpty()
             val smsCode = b.str("smsCode")?.trim().orEmpty()
+            val password = b.str("password").orEmpty()
             if (!phoneRegex.matches(phone)) {
                 return@post call.respond(
                     HttpStatusCode.BadRequest,
                     obj("error" to "bind_required", "message" to "首次微信登录需要绑定手机号")
                 )
             }
-            if (!verifySms(phone, smsCode, "bind")) return@post call.badRequest("验证码错误或已过期")
-            val user = resolveUser(phone)
+            val existingAccount = Db.one(
+                "SELECT id,phone,nickname,password_hash,status FROM app_user WHERE phone=?", phone
+            ) {
+                listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5))
+            }
+            val user: Triple<String, String, String>
+            if (password.isNotEmpty()) {
+                // 小程序首次登录：通过账号密码绑定微信 openid
+                if (existingAccount == null || existingAccount[3] == null || !Security.check(password, existingAccount[3]!!)) {
+                    return@post call.respond(HttpStatusCode.Unauthorized, obj("error" to "invalid_credentials", "message" to "手机号或密码错误"))
+                }
+                if (existingAccount[4] == "disabled") {
+                    return@post call.respond(HttpStatusCode.Forbidden, obj("error" to "disabled", "message" to "账号已停用"))
+                }
+                user = Triple(existingAccount[0], existingAccount[1], existingAccount[2])
+            } else {
+                if (!SmsService.enabled()) {
+                    return@post call.respond(HttpStatusCode.BadRequest, obj("error" to "sms_disabled", "message" to "短信通道未启用，请使用账号密码登录绑定"))
+                }
+                if (!verifySms(phone, smsCode, "bind")) return@post call.badRequest("验证码错误或已过期")
+                user = resolveUser(phone)
+            }
             // 复用该用户已有绑定行（可能来自服务号绑定），补齐小程序 openid
             val existing = Db.one("SELECT id FROM wechat_binding WHERE user_id=? ORDER BY created_at ASC LIMIT 1", user.first) { it.getString(1) }
             if (existing != null) {
@@ -245,6 +302,12 @@ fun Route.mobileRoutes() {
 
         // ------------------------------------------------------ 微信开放平台扫码登录
         post("/auth/wechat/qr/start") {
+            if (!WeChatService.enabled()) {
+                return@post call.respond(
+                    HttpStatusCode.Forbidden,
+                    obj("error" to "wechat_disabled", "message" to "微信生态功能当前已关闭")
+                )
+            }
             val started = WeChatQrService.start()
                 ?: return@post call.respond(
                     HttpStatusCode.BadRequest,
@@ -263,6 +326,9 @@ fun Route.mobileRoutes() {
         }
 
         get("/auth/wechat/qr/poll") {
+            if (!WeChatService.enabled()) {
+                return@get call.respond(HttpStatusCode.Forbidden, obj("error" to "wechat_disabled", "message" to "微信生态功能当前已关闭"))
+            }
             val state = call.q("state")
             if (state.isBlank()) return@get call.badRequest("缺少登录状态")
             val session = WeChatQrService.get(state)
@@ -305,6 +371,9 @@ fun Route.mobileRoutes() {
         }
 
         post("/auth/wechat/qr/bind") {
+            if (!WeChatService.enabled()) {
+                return@post call.respond(HttpStatusCode.Forbidden, obj("error" to "wechat_disabled", "message" to "微信生态功能当前已关闭"))
+            }
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val state = b.str("state")?.trim().orEmpty()
             val bindTicket = b.str("bindTicket")?.trim().orEmpty()

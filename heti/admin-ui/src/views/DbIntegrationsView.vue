@@ -3,8 +3,9 @@
 
     <el-dialog v-model="semanticVisible" title="数据库语义目录" width="760px" :close-on-click-modal="false">
       <div class="field-hint">
-        为表/视图、字段、主外键关系补充语义描述，客户端 AI 会优先依据该目录选表与写查询。
-        可先“自动生成草稿”（支持 PostgreSQL / MySQL），再人工补充描述。
+        为表/视图、字段、主外键关系补充语义描述，客户端 AI 会优先依据该目录选表与写查询；可在 customSql 数组中维护自定义 SQL 资源，例如
+        {"tables":[...],"customSql":[{"name":"客户欠款汇总","sql":"SELECT ...","description":"说明","fields":[{"name":"customer_name","type":"varchar","description":"客户名称"}]}]}。
+        可先“自动生成草稿”（支持 PostgreSQL / MySQL），再人工补充描述；已保存数据库密码时，模型本体资源中心会自动遍历真实表与视图。
       </div>
       <div class="semantic-actions">
         <span class="muted">{{ semanticRow?.name }} · {{ semanticRow ? formatConn(semanticRow) : '' }}</span>
@@ -19,19 +20,22 @@
   <div class="page page-fill">
     <div class="page-header">
       <div>
-        <h1 class="page-title">数据库集成</h1>
-        <p class="page-desc">管理数据库连接模板（只读优先）与语义目录；审计记录请前往「用户审计 - 数据库操作」查看</p>
+        <h1 class="page-title">数据库集成资源</h1>
+        <p class="page-desc">管理数据库连接模板（只读优先）与语义目录；模型本体资源中心会自动遍历已保存密码的数据库表/视图</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openCreate">新增模板</el-button>
     </div>
 
     <div class="page-card list-fill">
-      <div class="card-header">
-        <div>
-          <div class="card-title-plain">数据库连接模板</div>
-          <div class="card-sub">模板仅保存连接元信息，密码不在列表中回显</div>
-        </div>
-        <div class="header-actions">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <el-input
+            v-model="keyword"
+            placeholder="搜索名称 / 主机 / 数据库"
+            clearable
+            style="width: 240px"
+            :prefix-icon="Search"
+          />
           <el-select
             v-model="orgFilter"
             clearable
@@ -43,13 +47,15 @@
             <el-option label="公共资源" value="none" />
             <el-option v-for="o in orgOptions" :key="o.id" :label="o.label" :value="o.id" />
           </el-select>
+        </div>
+        <div class="toolbar-right">
           <el-button :icon="Refresh" @click="loadTemplates" :loading="loading">刷新</el-button>
         </div>
       </div>
 
       <div class="list-scroll">
       <div v-loading="loading" class="entity-grid">
-        <div v-for="row in rows" :key="row.id" class="entity-card">
+        <div v-for="row in filteredRows" :key="row.id" class="entity-card">
           <div class="entity-head">
             <div>
               <div class="entity-title">{{ row.name || '未命名模板' }}</div>
@@ -101,7 +107,7 @@
         </div>
       </div>
 
-      <el-empty v-if="!loading && rows.length === 0" description="暂无数据库模板" />
+      <el-empty v-if="!loading && filteredRows.length === 0" description="暂无数据库模板" />
       </div>
     </div>
 
@@ -247,7 +253,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Plus, Refresh, Promotion, View } from '@element-plus/icons-vue'
+import { Plus, Refresh, Promotion, View, Search } from '@element-plus/icons-vue'
 import { dbTemplatesApi, orgsApi } from '@/api'
 import type { DbTemplate, OrgNode } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
@@ -260,6 +266,7 @@ const auth = useAuthStore()
 const loading = ref(false)
 const saving = ref(false)
 const rows = ref<DbTemplate[]>([])
+const keyword = ref('')
 /** 所属组织筛选：'none' 表示仅公共资源 */
 const orgFilter = ref<string>('')
 const orgTree = ref<OrgNode[]>([])
@@ -299,6 +306,15 @@ function formatConn(row: DbTemplate) {
   const db = row.databaseName ? `/${row.databaseName}` : ''
   return `${host}${port}${db}`
 }
+
+const filteredRows = computed(() => {
+  const k = keyword.value.trim().toLowerCase()
+  if (!k) return rows.value
+  return rows.value.filter((r) =>
+    [r.name, r.host, r.databaseName, r.description, r.note, r.dbType]
+      .some((x) => String(x || '').toLowerCase().includes(k)),
+  )
+})
 
 async function loadTemplates() {
   loading.value = true

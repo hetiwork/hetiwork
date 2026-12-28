@@ -31,9 +31,11 @@
 
             <el-form-item label="短信服务商" prop="smsProvider">
               <el-radio-group v-model="form.smsProvider">
+                <el-radio value="none">不启用</el-radio>
                 <el-radio value="mock">Mock（开发模式）</el-radio>
                 <el-radio value="aliyun">阿里云短信</el-radio>
               </el-radio-group>
+              <div class="field-hint">不启用时：客户端默认采用账号密码登录并隐藏短信验证码登录；小程序首次登录通过账号密码绑定微信 OpenID。</div>
             </el-form-item>
 
             <template v-if="form.smsProvider === 'aliyun'">
@@ -58,11 +60,19 @@
             </template>
 
             <el-alert
-              v-else
+              v-else-if="form.smsProvider === 'mock'"
               type="info"
               :closable="false"
               show-icon
               title="Mock 模式下验证码将由后端按开发规则处理（例如返回固定码），仅用于联调测试。"
+              class="mock-alert"
+            />
+            <el-alert
+              v-else
+              type="warning"
+              :closable="false"
+              show-icon
+              title="短信通道未启用：客户端默认采用账号密码登录并隐藏短信验证码登录；小程序首次登录通过账号密码绑定微信 OpenID。"
               class="mock-alert"
             />
           </el-form>
@@ -81,14 +91,27 @@
           </div>
 
           <el-form ref="wechatFormRef" :model="wechatForm" label-width="160px" class="wechat-form" v-loading="wechatLoading">
+            <el-form-item label="微信生态总开关">
+              <el-switch v-model="wechatForm.enabled" active-text="启用" inactive-text="关闭" />
+              <div class="field-hint">关闭后：客户端隐藏「微信扫码」登录选项卡；停止服务号模板消息推送；服务号菜单与微信授权入口不可进入小程序。</div>
+            </el-form-item>
+            <el-alert
+              v-if="!wechatForm.enabled"
+              type="warning"
+              :closable="false"
+              show-icon
+              title="微信生态当前已关闭，保存后以下各入口将全部停用。"
+              class="mock-alert"
+            />
+
             <el-divider content-position="left">小程序</el-divider>
             <el-row :gutter="20">
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="小程序 AppID">
                   <el-input v-model="wechatForm.miniProgramAppId" placeholder="wx..." />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="小程序 Secret">
                   <el-input v-model="wechatForm.miniProgramSecret" type="password" show-password placeholder="留空表示不修改" />
                 </el-form-item>
@@ -97,42 +120,60 @@
 
             <el-divider content-position="left">服务号</el-divider>
             <el-row :gutter="20">
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="服务号 AppID">
                   <el-input v-model="wechatForm.serviceAppId" placeholder="wx..." />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="服务号 Secret">
                   <el-input v-model="wechatForm.serviceAppSecret" type="password" show-password placeholder="留空表示不修改" />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="服务号 Token">
                   <el-input v-model="wechatForm.serviceToken" type="password" show-password placeholder="留空表示不修改" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="24">
+                <el-form-item label="服务器回调 URL">
+                  <el-input :model-value="wechatForm.mpCallbackUrl || ''" readonly />
+                  <div class="field-hint">填到服务号「设置与开发 → 基本配置 → 服务器配置 → URL」；Token 填上方服务号 Token，消息加解密方式选「明文模式」。</div>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="24">
+                <el-form-item label="绑定账号菜单 URL">
+                  <el-input :model-value="wechatForm.bindUrl || ''" readonly />
+                  <div class="field-hint">服务号自定义菜单「绑定账号」指向此 URL；绑定服务号 openid 后才能接收模板消息。</div>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="24">
+                <el-form-item label="任务中心菜单 URL">
+                  <el-input :model-value="wechatForm.entryUrl || ''" readonly />
+                  <div class="field-hint">服务号自定义菜单「任务中心」指向此 URL，开启总开关后跳转小程序任务列表；关闭后不可进入。</div>
                 </el-form-item>
               </el-col>
             </el-row>
 
             <el-divider content-position="left">微信开放平台 · 客户端扫码登录</el-divider>
             <el-row :gutter="20">
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="网站应用 AppID">
                   <el-input v-model="wechatForm.openAppId" placeholder="wx..." />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="网站应用 Secret">
                   <el-input v-model="wechatForm.openAppSecret" type="password" show-password placeholder="留空表示不修改" />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="启用扫码登录">
                   <el-switch v-model="wechatForm.qrLoginEnabled" active-text="启用" inactive-text="停用" />
                   <div class="field-hint">关闭后客户端不再展示微信扫码登录入口。</div>
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="授权回调地址">
                   <el-input v-model="wechatForm.qrRedirectUri" placeholder="留空自动使用网关地址" />
                   <div class="field-hint">当前生效：{{ wechatForm.qrCallbackUrl || '—' }}；需与微信开放平台网站应用的回调域一致。</div>
@@ -149,17 +190,17 @@
 
             <el-divider content-position="left">模板消息 ID</el-divider>
             <el-row :gutter="20">
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="任务完成模板">
                   <el-input v-model="wechatForm.templateTaskDone" placeholder="模板 ID" />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="审批提醒模板">
                   <el-input v-model="wechatForm.templateApproval" placeholder="模板 ID" />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col :xs="24" :md="24">
                 <el-form-item label="异常告警模板">
                   <el-input v-model="wechatForm.templateFailed" placeholder="模板 ID" />
                 </el-form-item>
@@ -194,7 +235,7 @@ const formRef = ref<FormInstance>()
 const form = reactive<SystemSettings>({
   siteName: '',
   gatewayBaseUrl: '',
-  smsProvider: 'mock',
+  smsProvider: 'none',
   aliyunSmsKeyId: '',
   aliyunSmsKeySecret: '',
   aliyunSmsSignName: '',
@@ -247,7 +288,7 @@ async function load() {
     originalSettings.value = { ...(data || {}) }
     form.siteName = data.siteName || ''
     form.gatewayBaseUrl = data.gatewayBaseUrl || ''
-    form.smsProvider = (data.smsProvider as 'mock' | 'aliyun') || 'mock'
+    form.smsProvider = (data.smsProvider as 'none' | 'mock' | 'aliyun') || 'none'
     form.aliyunSmsKeyId = data.aliyunSmsKeyId || ''
     form.aliyunSmsKeySecret = data.aliyunSmsKeySecret || ''
     form.aliyunSmsSignName = data.aliyunSmsSignName || ''
@@ -296,6 +337,7 @@ const wechatLoading = ref(false)
 const wechatSaving = ref(false)
 const wechatFormRef = ref<FormInstance>()
 const wechatForm = reactive<WeChatConfig>({
+  enabled: true,
   miniProgramAppId: '',
   miniProgramSecret: '',
   serviceAppId: '',
@@ -309,12 +351,16 @@ const wechatForm = reactive<WeChatConfig>({
   qrLoginEnabled: true,
   qrRedirectUri: '',
   qrCallbackUrl: '',
+  mpCallbackUrl: '',
+  bindUrl: '',
+  entryUrl: '',
 })
 
 async function loadWechat() {
   wechatLoading.value = true
   try {
     const data = await wechatApi.get()
+    wechatForm.enabled = data.enabled !== false
     wechatForm.miniProgramAppId = data.miniProgramAppId || ''
     wechatForm.miniProgramSecret = data.miniProgramSecret || ''
     wechatForm.serviceAppId = data.serviceAppId || ''
@@ -328,6 +374,9 @@ async function loadWechat() {
     wechatForm.qrLoginEnabled = data.qrLoginEnabled !== false
     wechatForm.qrRedirectUri = data.qrRedirectUri || ''
     wechatForm.qrCallbackUrl = data.qrCallbackUrl || ''
+    wechatForm.mpCallbackUrl = data.mpCallbackUrl || ''
+    wechatForm.bindUrl = data.bindUrl || ''
+    wechatForm.entryUrl = data.entryUrl || ''
   } finally {
     wechatLoading.value = false
   }
@@ -343,6 +392,7 @@ async function saveWechat() {
   wechatSaving.value = true
   try {
     const payload: WeChatConfig = {
+      enabled: wechatForm.enabled,
       miniProgramAppId: wechatForm.miniProgramAppId?.trim(),
       serviceAppId: wechatForm.serviceAppId?.trim(),
       templateTaskDone: wechatForm.templateTaskDone?.trim(),
@@ -427,9 +477,13 @@ onMounted(() => {
 .header-actions { display: flex; gap: 10px; }
 .card-title-plain { font-size: 15px; font-weight: 600; color: var(--text-primary); }
 .card-sub { font-size: 12px; color: var(--text-secondary); margin-top: 4px; margin-bottom: 20px; }
-.settings-form { max-width: 760px; }
+.settings-form,
+.wechat-form { width: 100%; }
+.settings-form :deep(.el-form-item),
+.wechat-form :deep(.el-form-item) { width: 100%; }
+.settings-form :deep(.el-input),
+.wechat-form :deep(.el-input) { width: 100%; }
 .wechat-card { margin-top: 16px; }
-.wechat-form { max-width: 760px; }
 .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .field-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
 .mock-alert { margin-top: 8px; }

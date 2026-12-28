@@ -1,6 +1,6 @@
 <view class="page">
   <view class="top-hint">
-    <text>已绑定的电脑客户端会显示在这里。你可以在小程序中新建任务时选择客户端执行。</text>
+    <text>已绑定的电脑客户端会显示在这里。任务请在电脑端创建，小程序用于查看任务执行状态与详情。</text>
   </view>
 
   <view wx:if="{{loading && devices.length === 0}}" class="loading-wrap">加载中...</view>

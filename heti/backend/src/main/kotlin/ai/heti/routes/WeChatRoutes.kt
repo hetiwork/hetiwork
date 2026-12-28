@@ -71,6 +71,26 @@ private fun errorPage(message: String): String = page(
     """<p class="err">${htmlEscape(message)}</p><p class="tip">请返回微信重试，或联系管理员。</p>"""
 )
 
+private fun disabledPage(): String = page(
+    "微信生态已关闭",
+    """<p class="err">微信生态功能当前已关闭。</p><p class="tip">请联系管理员在管理后台「系统设置 → 微信生态配置」中开启微信生态总开关。</p>"""
+)
+
+private fun enterMiniPage(openlink: String): String {
+    val href = htmlEscape(openlink)
+    val jsLink = openlink.replace("\\", "\\\\").replace("'", "\\'").replace("</", "<\\/")
+    return page(
+        "进入核体 - HeTi 小程序",
+        """
+<div class="ok">✓</div>
+<p>即将进入「核体 - HeTi」小程序查看任务执行状态与任务详情。</p>
+<p style="margin-top:18px"><a class="btn" style="display:block;text-decoration:none" href="$href">打开小程序</a></p>
+<p class="tip">如未自动跳转，请点击上方按钮进入小程序。</p>
+<script>setTimeout(function(){ window.location.href = '$jsLink'; }, 300);</script>
+"""
+    )
+}
+
 private fun qrSuccessPage(nickname: String): String = page(
     "扫码成功",
     """
@@ -136,6 +156,7 @@ private fun bindFormPage(token: String, mpOpenidHint: String): String = page(
 )
 
 private fun verifyBindSms(phone: String, code: String): Boolean {
+    if (!SmsService.enabled()) return false
     val row = Db.one(
         "SELECT id FROM sms_code WHERE phone=? AND code=? AND purpose='bind' AND used=FALSE AND expires_at>? ORDER BY created_at DESC",
         phone, code, Db.now()
@@ -166,6 +187,10 @@ private fun resolveUser(phone: String): Triple<String, String, String> {
 
 fun Route.wechatRoutes() {
     get("/mp") {
+        if (!WeChatService.enabled()) {
+            call.respond(HttpStatusCode.Forbidden, "wechat disabled")
+            return@get
+        }
         val q = call.request.queryParameters
         val signature = q["signature"].orEmpty()
         val timestamp = q["timestamp"].orEmpty()
@@ -180,6 +205,10 @@ fun Route.wechatRoutes() {
     }
 
     post("/mp") {
+        if (!WeChatService.enabled()) {
+            call.respond(HttpStatusCode.Forbidden, "wechat disabled")
+            return@post
+        }
         val q = call.request.queryParameters
         if (!WeChatService.verifySignature(q["signature"].orEmpty(), q["timestamp"].orEmpty(), q["nonce"].orEmpty())) {
             call.respond(HttpStatusCode.Forbidden, "invalid signature")
@@ -191,8 +220,29 @@ fun Route.wechatRoutes() {
         call.respondText("success", ContentType.Text.Plain)
     }
 
+    // ------------------------------------------------------------ 服务号菜单 URL：进入小程序（受总开关控制）
+    get("/enter") {
+        if (!WeChatService.enabled()) {
+            call.respondText(disabledPage(), ContentType.Text.Html)
+            return@get
+        }
+        val openlink = WeChatService.miniEntryScheme()
+        if (openlink == null) {
+            call.respondText(
+                errorPage("小程序入口暂不可用，请在管理后台确认已配置小程序 AppID / Secret。"),
+                ContentType.Text.Html
+            )
+            return@get
+        }
+        call.respondText(enterMiniPage(openlink), ContentType.Text.Html)
+    }
+
     // ------------------------------------------------------------ 微信开放平台扫码登录回调
     get("/qr/callback") {
+        if (!WeChatService.enabled()) {
+            call.respondText(disabledPage(), ContentType.Text.Html)
+            return@get
+        }
         val state = call.request.queryParameters["state"].orEmpty()
         val code = call.request.queryParameters["code"].orEmpty()
         if (state.isBlank()) {
@@ -215,6 +265,10 @@ fun Route.wechatRoutes() {
 
     // ------------------------------------------------------------ 服务号网页授权绑定
     get("/oauth") {
+        if (!WeChatService.enabled()) {
+            call.respondText(disabledPage(), ContentType.Text.Html)
+            return@get
+        }
         val redirectUri = WeChatService.bindUrl() + "/callback"
         val authorize = WeChatService.oauthAuthorizeUrl(redirectUri)
         if (authorize == null) {
@@ -231,6 +285,10 @@ fun Route.wechatRoutes() {
     }
 
     get("/oauth/callback") {
+        if (!WeChatService.enabled()) {
+            call.respondText(disabledPage(), ContentType.Text.Html)
+            return@get
+        }
         val code = call.request.queryParameters["code"].orEmpty()
         if (code.isBlank()) {
             call.respondText(errorPage("缺少微信授权 code"), ContentType.Text.Html)
@@ -262,6 +320,14 @@ fun Route.wechatRoutes() {
     }
 
     post("/oauth/sms") {
+        if (!WeChatService.enabled()) {
+            call.respond(HttpStatusCode.Forbidden, obj("error" to "wechat_disabled", "message" to "微信生态功能当前已关闭"))
+            return@post
+        }
+        if (!SmsService.enabled()) {
+            call.respond(HttpStatusCode.BadRequest, obj("error" to "sms_disabled", "message" to "短信通道未启用，请先在小程序使用账号密码绑定微信"))
+            return@post
+        }
         val p = call.receiveParameters()
         val phone = p["phone"]?.trim().orEmpty()
         val token = p["token"]?.trim().orEmpty()
@@ -295,6 +361,10 @@ fun Route.wechatRoutes() {
     }
 
     post("/oauth/bind") {
+        if (!WeChatService.enabled()) {
+            call.respondText(disabledPage(), ContentType.Text.Html)
+            return@post
+        }
         val p = call.receiveParameters()
         val token = p["token"]?.trim().orEmpty()
         val phone = p["phone"]?.trim().orEmpty()

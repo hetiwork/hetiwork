@@ -16,10 +16,8 @@ export const MENU_ITEMS: MenuItem[] = [
   { path: '/devices', title: '智能体客户端', icon: 'Monitor', module: 'devices' },
   { path: '/tasks', title: '任务管理', icon: 'List', module: 'tasks' },
   { path: '/notifications', title: '通知管理', icon: 'Bell', module: 'notifications' },
-  { path: '/documents', title: '文档中心', icon: 'FolderOpened', module: 'documents' },
+  { path: '/ontology', title: '数据模型本体', icon: 'Share', module: 'ontology' },
   { path: '/models', title: '模型预设', icon: 'Cpu', module: 'models' },
-  { path: '/api-integrations', title: 'API 集成', icon: 'Connection', module: 'api' },
-  { path: '/db-integrations', title: '数据库集成', icon: 'Coin', module: 'db' },
   { path: '/app-releases', title: '版本升级', icon: 'UploadFilled', module: 'releases' },
   { path: '/audit', title: '用户审计', icon: 'DataAnalysis', module: 'audit' },
   { path: '/settings', title: '系统设置', icon: 'Setting', module: 'settings' },
@@ -36,6 +34,9 @@ export function moduleAllowed(user: AdminUser | null | undefined, module?: strin
   const list = user.modules
   if (!Array.isArray(list)) return true
   if (list.length === 0) return module === 'dashboard'
+  if (module === 'ontology') {
+    return list.includes('ontology') || list.some((m) => ['documents', 'api', 'db'].includes(m))
+  }
   return list.includes(module)
 }
 

@@ -1,0 +1,124 @@
+.page {
+  min-height: 100vh;
+  background: #F5F5F5;
+  padding-bottom: 24rpx;
+}
+
+.loading-wrap {
+  padding: 80rpx 0;
+  text-align: center;
+}
+
+.task-header {
+  background: #FFFFFF;
+  padding: 22rpx;
+  border-bottom: 1rpx solid #F0F0F0;
+}
+
+.task-header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.task-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #191919;
+  flex: 1;
+  word-break: break-all;
+  line-height: 1.4;
+}
+
+.task-sub {
+  font-size: 24rpx;
+  color: #888888;
+  margin-top: 10rpx;
+}
+
+.sub-dot {
+  margin: 0 8rpx;
+  color: #C8C8C8;
+}
+
+.info-card {
+  padding: 4rpx 18rpx;
+}
+
+.info-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24rpx;
+  padding: 20rpx 0;
+  font-size: 28rpx;
+}
+
+.info-row .label {
+  color: #888888;
+  flex-shrink: 0;
+  width: 150rpx;
+}
+
+.info-row .value {
+  color: #191919;
+  flex: 1;
+  text-align: right;
+  word-break: break-all;
+}
+
+.info-row .value.desc {
+  text-align: left;
+  color: #444444;
+  line-height: 1.65;
+}
+
+.info-row .value.id {
+  font-size: 24rpx;
+  color: #666666;
+}
+
+.copy-hint {
+  margin-left: 12rpx;
+  color: #07C160;
+  font-size: 24rpx;
+}
+
+.empty-card {
+  padding: 34rpx 18rpx;
+  text-align: center;
+}
+
+.artifacts-card {
+  padding: 14rpx;
+}
+
+.actions {
+  display: flex;
+  gap: 14rpx;
+  padding: 24rpx 18rpx 12rpx;
+}
+
+.action-btn {
+  flex: 1;
+  text-align: center;
+  padding: 18rpx 0;
+  background: #FFFFFF;
+  color: #576B95;
+  border: 1rpx solid #E5E5E5;
+  border-radius: 14rpx;
+  font-size: 28rpx;
+}
+
+.action-btn.warn {
+  color: #FA5151;
+}
+
+.detail-tip {
+  padding: 8rpx 24rpx 28rpx;
+  font-size: 22rpx;
+  color: #999999;
+  line-height: 1.6;
+  text-align: center;
+}

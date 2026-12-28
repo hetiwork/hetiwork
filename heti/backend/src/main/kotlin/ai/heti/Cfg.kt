@@ -13,13 +13,14 @@ object Cfg {
     val jwtHours: Long = env("HETI_JWT_HOURS", "72").toLong()
 
     // 阿里云短信（未配置时自动降级为开发模式：固定验证码 123456）
-    val smsProvider: String = env("HETI_SMS_PROVIDER", "mock")
+    val smsProvider: String = env("HETI_SMS_PROVIDER", "none")
     val aliSmsKeyId: String = env("HETI_ALIYUN_SMS_KEY_ID", "")
     val aliSmsKeySecret: String = env("HETI_ALIYUN_SMS_KEY_SECRET", "")
     val aliSmsSignName: String = env("HETI_ALIYUN_SMS_SIGN", "")
     val aliSmsTemplateCode: String = env("HETI_ALIYUN_SMS_TEMPLATE", "")
 
     // 微信
+    val wxEnabled: String = env("HETI_WX_ENABLED", "true")
     val wxMiniAppId: String = env("HETI_WX_MINI_APPID", "")
     val wxMiniSecret: String = env("HETI_WX_MINI_SECRET", "")
     val wxServiceAppId: String = env("HETI_WX_SERVICE_APPID", "")

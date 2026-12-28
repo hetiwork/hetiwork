@@ -13,6 +13,8 @@ import type {
   Artifact,
   ArtifactPreview as ArtifactPreviewData,
   ChatMessage,
+  ClientOntology,
+  ClientOntologyNode,
   StagedAttachment,
   TaskMeta,
 } from "../types";
@@ -122,6 +124,7 @@ interface RenderPart {
   title: string;
   status: string;
   raw: string;
+  input: string;
 }
 
 function parsePart(part: Record<string, unknown>): RenderPart {
@@ -135,6 +138,7 @@ function parsePart(part: Record<string, unknown>): RenderPart {
       title: "",
       status: "",
       raw: "",
+      input: "",
     };
   }
   if (type === "tool") {
@@ -147,7 +151,20 @@ function parsePart(part: Record<string, unknown>): RenderPart {
         : state.output
           ? JSON.stringify(state.output)
           : "";
-    return { kind: "tool", html: "", title, status, raw: output.slice(0, 4000) };
+    const input =
+      typeof state.input === "string"
+        ? state.input
+        : state.input
+          ? JSON.stringify(state.input)
+          : "";
+    return {
+      kind: "tool",
+      html: "",
+      title,
+      status,
+      raw: output.slice(0, 4000),
+      input: input.slice(0, 4000),
+    };
   }
   return {
     kind: "other",
@@ -155,6 +172,7 @@ function parsePart(part: Record<string, unknown>): RenderPart {
     title: type,
     status: "",
     raw: JSON.stringify(part).slice(0, 2000),
+    input: "",
   };
 }
 
@@ -290,6 +308,88 @@ function citationsOf(m: ChatMessage): string[] {
     }
   }
   return Array.from(set);
+}
+
+// ---------------------------------------------------------------------------
+// 模型本体引用提示（加载的模型本体 + 当前回复实际命中的资源）
+// ---------------------------------------------------------------------------
+const loadedOntologies = computed<ClientOntology[]>(() => store.settings?.ontologies ?? []);
+
+interface OntologyRef {
+  ontologyId: string;
+  ontologyName: string;
+  kind: string;
+  name: string;
+  sourceName?: string;
+}
+
+interface OntologyRefSummary {
+  ontologies: { id: string; name: string }[];
+  resources: OntologyRef[];
+}
+
+function ontologyKindLabel(kind: string): string {
+  if (kind.startsWith("db_view")) return "数据库视图";
+  if (kind.startsWith("db_sql")) return "自定义 SQL";
+  if (kind.startsWith("db")) return "数据库表";
+  if (kind.startsWith("api")) return "API 接口";
+  if (kind.startsWith("doc")) return "文档分片";
+  return "资源";
+}
+
+function nodeUsedByMessage(node: ClientOntologyNode, m: ChatMessage, tools: RenderPart[], text: string): boolean {
+  const kind = node.kind || "";
+  const toolText = tools.map((t) => `${t.title} ${t.input} ${t.raw}`).join("\n");
+  const lowerToolText = toolText.toLowerCase();
+  const sourceId = node.sourceId || "";
+  const sectionId = node.sectionId || "";
+  if (kind.startsWith("db")) {
+    if (!sourceId || !toolText.includes(sourceId)) return false;
+    const name = (node.name || "").toLowerCase();
+    return !name || lowerToolText.includes(name) || text.toLowerCase().includes(name);
+  }
+  if (kind.startsWith("api")) {
+    const hasConnector = !!sourceId && (toolText.includes(sourceId) || (!!node.sourceName && toolText.includes(node.sourceName)));
+    const callsApi = tools.some((t) => t.title === "heti_api_call" && t.input.includes(node.name || ""));
+    const mentionsEndpoint = lowerToolText.includes((node.name || "").toLowerCase());
+    return (hasConnector && mentionsEndpoint) || callsApi || text.includes(node.name || "");
+  }
+  if (kind.startsWith("doc")) {
+    if (sectionId && toolText.includes(sectionId)) return true;
+    if (node.name && node.name.length >= 4 && toolText.includes(node.name)) return true;
+    if (node.sourceName && text.includes(node.sourceName)) return true;
+    return false;
+  }
+  return false;
+}
+
+function ontologyRefsForMessage(m: ChatMessage): OntologyRefSummary {
+  const empty: OntologyRefSummary = { ontologies: [], resources: [] };
+  if (m.role !== "assistant") return empty;
+  const tools = toolParts(m);
+  const text = textParts(m)
+    .map((p) => p.html.replace(/<[^>]+>/g, " "))
+    .join("\n");
+  const ontologyMap = new Map<string, { id: string; name: string }>();
+  const resources: OntologyRef[] = [];
+  for (const onto of loadedOntologies.value) {
+    const nodes = onto.graph?.nodes ?? [];
+    const usedNodes: ClientOntologyNode[] = nodes.filter((node) => nodeUsedByMessage(node, m, tools, text));
+    const nameHit = !!onto.name && text.includes(onto.name);
+    if (usedNodes.length || nameHit) {
+      ontologyMap.set(onto.id, { id: onto.id, name: onto.name });
+      for (const node of usedNodes) {
+        resources.push({
+          ontologyId: onto.id,
+          ontologyName: onto.name,
+          kind: node.kind || "",
+          name: node.name || "未命名资源",
+          sourceName: node.sourceName,
+        });
+      }
+    }
+  }
+  return { ontologies: Array.from(ontologyMap.values()), resources };
 }
 
 function isImageArtifact(a: Artifact): boolean {
@@ -859,6 +959,13 @@ function closePreview() {
       </Transition>
 
       <div ref="messageList" class="message-list" @scroll="onScroll" @click="onMessageListClick">
+        <div v-if="loadedOntologies.length" class="ontology-context-bar">
+          <span class="ocb-label">当前已加载模型本体</span>
+          <span v-for="onto in loadedOntologies" :key="onto.id" class="ontology-context-tag" :title="onto.semanticDescription || onto.description || onto.name">
+            {{ onto.name }}
+          </span>
+          <span class="ocb-tip">AI 将依据其语义与资源回答</span>
+        </div>
         <div v-if="hasMoreMessages" class="load-more-hint">
           {{ loadingOlder ? "加载更早消息…" : "上滑加载更早消息" }}
         </div>
@@ -920,6 +1027,29 @@ function closePreview() {
             </div>
             <div v-if="citationsOf(m).length" class="citations">
               <span v-for="c in citationsOf(m)" :key="c" class="citation-chip">📄 引用：{{ c }}</span>
+            </div>
+            <div
+              v-if="ontologyRefsForMessage(m).ontologies.length || ontologyRefsForMessage(m).resources.length"
+              class="ontology-refs"
+            >
+              <div class="ontology-refs-title">本回复引用模型本体</div>
+              <div class="ontology-refs-tags">
+                <span
+                  v-for="o in ontologyRefsForMessage(m).ontologies"
+                  :key="'onto-' + o.id"
+                  class="ontology-ref-tag ontology"
+                >
+                  模型本体 · {{ o.name }}
+                </span>
+                <span
+                  v-for="(r, ri) in ontologyRefsForMessage(m).resources"
+                  :key="'res-' + r.ontologyId + '-' + r.name + '-' + ri"
+                  class="ontology-ref-tag resource"
+                  :title="`所属模型本体：${r.ontologyName}${r.sourceName ? ' · 来源：' + r.sourceName : ''}`"
+                >
+                  {{ ontologyKindLabel(r.kind) }} · {{ r.name }}
+                </span>
+              </div>
             </div>
             <div v-if="m.error" class="msg-error">
               <div class="msg-error-title">模型调用失败</div>
@@ -1901,6 +2031,66 @@ html[data-theme="dark"] .md :deep(.md-code) {
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 2px 10px;
+}
+.ontology-context-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(7, 193, 96, 0.35);
+  background: var(--brand-soft, rgba(7, 193, 96, 0.08));
+  font-size: 11px;
+  color: var(--text-sub);
+}
+.ocb-label {
+  font-weight: 600;
+  color: var(--text);
+}
+.ontology-context-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11px;
+}
+.ocb-tip {
+  color: var(--text-sub);
+}
+.ontology-refs {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--sidebar);
+}
+.ontology-refs-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 5px;
+}
+.ontology-refs-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ontology-ref-tag {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-sub);
+}
+.ontology-ref-tag.ontology {
+  color: var(--brand);
+  border-color: rgba(7, 193, 96, 0.4);
+  background: var(--brand-soft, rgba(7, 193, 96, 0.08));
+  font-weight: 500;
 }
 .msg-error {
   margin-top: 8px;

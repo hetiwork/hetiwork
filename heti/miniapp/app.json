@@ -1,8 +1,7 @@
 {
   "pages": [
     "pages/index/index",
-    "pages/chat/chat",
-    "pages/new-task/new-task",
+    "pages/task/task",
     "pages/login/login",
     "pages/devices/devices",
     "pages/notify/notify",

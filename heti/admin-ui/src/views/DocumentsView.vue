@@ -2,8 +2,8 @@
   <div class="page page-fill">
     <div class="page-header">
       <div>
-        <h1 class="page-title">文档中心</h1>
-        <p class="page-desc">管理员维护的标准文档：上传后自动转 Markdown、按标题切片、生成摘要，发布后供 AI 检索引用</p>
+        <h1 class="page-title">文档库资源</h1>
+        <p class="page-desc">上传后自动转 Markdown、逐段分片并生成段落摘要，发布后供模型本体与客户端召回引用</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openUpload">上传文档</el-button>
     </div>
@@ -11,7 +11,7 @@
     <div class="page-card list-fill">
       <div class="toolbar">
         <div class="toolbar-left">
-          <el-input v-model="keyword" placeholder="搜索标题 / 摘要 / 标签" clearable style="width: 260px" :prefix-icon="Search" />
+          <el-input v-model="keyword" placeholder="搜索标题 / 摘要 / 标签" clearable style="width: 240px" :prefix-icon="Search" />
           <el-select
             v-model="tagFilter"
             multiple
@@ -20,7 +20,7 @@
             collapse-tags
             collapse-tags-tooltip
             placeholder="按标签筛选（可多选）"
-            style="width: 260px"
+            style="width: 240px"
           >
             <el-option v-for="t in allTags" :key="t" :label="t" :value="t" />
           </el-select>
@@ -187,7 +187,7 @@
               <span class="section-heading">{{ s.headingPath }}</span>
               <span class="muted">{{ s.tokens || 0 }} tokens</span>
             </div>
-            <div class="section-preview">{{ s.preview || s.summary }}</div>
+            <div class="section-preview">{{ s.summary || s.preview }}</div>
           </div>
         </div>
       </div>

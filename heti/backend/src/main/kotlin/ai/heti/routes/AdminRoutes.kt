@@ -42,6 +42,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val log = LoggerFactory.getLogger("HeTi.Admin")
+private val userPhoneRegex = Regex("^1[3-9]\\d{9}$")
 
 private fun artifactsOf(json: String?): JsonArray =
     try {
@@ -105,6 +106,7 @@ private fun resourceVisible(table: String, id: String, scope: Set<String>?): Boo
 fun Route.adminRoutes() {
     route("/admin") {
         adminAuditRoutes()
+        ontologyAdminRoutes()
 
         // ---------------------------------------------------------- 认证
         post("/auth/login") {
@@ -308,6 +310,57 @@ fun Route.adminRoutes() {
                 Db.exec("UPDATE app_user SET org_id=? WHERE id=?", orgId, id)
             }
             call.ok("message" to "已更新")
+        }
+
+        post("/users") {
+            val adminId = call.requireAdmin("orgs") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
+            val body = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val phone = body.str("phone")?.trim().orEmpty()
+            val name = (body.str("name") ?: body.str("nickname"))?.trim().orEmpty()
+            val password = (body.str("password") ?: body.str("newPassword")).orEmpty()
+            val orgId = body.str("orgId")?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "none" }
+            val status = body.str("status")?.trim()?.takeIf { it in setOf("active", "disabled") } ?: "active"
+            if (!userPhoneRegex.matches(phone)) return@post call.badRequest("手机号格式不正确")
+            if (name.isEmpty()) return@post call.badRequest("姓名不能为空")
+            if (password.length < 6) return@post call.badRequest("初始密码至少 6 位")
+            if (Db.count("SELECT COUNT(*) FROM app_user WHERE phone=?", phone) > 0L) {
+                return@post call.badRequest("手机号已存在")
+            }
+            if (orgId != null) {
+                if (Db.count("SELECT COUNT(*) FROM org_node WHERE id=?", orgId) == 0L) {
+                    return@post call.badRequest("组织不存在")
+                }
+                if (scope != null && orgId !in scope) {
+                    return@post call.forbidden("只能在自己管理的组织节点下创建用户")
+                }
+            } else if (scope != null) {
+                return@post call.forbidden("请选择自己管理的组织节点")
+            }
+            val id = Db.uuid()
+            Db.exec(
+                "INSERT INTO app_user(id,phone,password_hash,nickname,status,org_id,created_at) VALUES(?,?,?,?,?,?,?)",
+                id, phone, Security.hash(password), name.take(64), status, orgId, Db.now()
+            )
+            call.respond(HttpStatusCode.Created, obj("id" to id, "message" to "用户已创建"))
+        }
+
+        post("/users/{id}/reset-password") {
+            val adminId = call.requireAdmin("orgs") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
+            val id = call.parameters["id"] ?: return@post call.badRequest("缺少用户 ID")
+            val body = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
+            val password = (body.str("password") ?: body.str("newPassword")).orEmpty()
+            if (password.length < 6) return@post call.badRequest("新密码至少 6 位")
+            if (Db.count("SELECT COUNT(*) FROM app_user WHERE id=?", id) == 0L) {
+                return@post call.notFound("用户不存在")
+            }
+            val orgId = Db.one("SELECT org_id FROM app_user WHERE id=?", id) { it.getString(1) }
+            if (scope != null && (orgId.isNullOrBlank() || orgId !in scope)) {
+                return@post call.forbidden("只能重置自己管理范围内的用户密码")
+            }
+            Db.exec("UPDATE app_user SET password_hash=? WHERE id=?", Security.hash(password), id)
+            call.ok("message" to "密码已重置")
         }
 
         // ---------------------------------------------------------- 管理员管理（增删改仅超管）
@@ -1251,7 +1304,8 @@ fun Route.adminRoutes() {
                 "wechat.miniProgramAppId", "wechat.miniProgramSecret",
                 "wechat.serviceAppId", "wechat.serviceAppSecret", "wechat.serviceToken",
                 "wechat.templateTaskDone", "wechat.templateApproval", "wechat.templateFailed",
-                "wechat.openAppId", "wechat.openAppSecret", "wechat.qrLoginEnabled", "wechat.qrRedirectUri"
+                "wechat.enabled", "wechat.openAppId", "wechat.openAppSecret",
+                "wechat.qrLoginEnabled", "wechat.qrRedirectUri"
             )
             val secretKeys = setOf(
                 "aliyunSmsKeySecret", "wechat.miniProgramSecret", "wechat.serviceAppSecret",
@@ -1274,6 +1328,7 @@ fun Route.adminRoutes() {
             call.requireAdmin("settings") ?: return@get
             call.respond(
                 obj(
+                    "enabled" to WeChatService.enabled(),
                     "miniProgramAppId" to Db.setting("wechat.miniProgramAppId"),
                     "miniProgramSecret" to maskSecret(Db.setting("wechat.miniProgramSecret")),
                     "serviceAppId" to Db.setting("wechat.serviceAppId"),
@@ -1287,7 +1342,9 @@ fun Route.adminRoutes() {
                     "qrLoginEnabled" to (Db.setting("wechat.qrLoginEnabled", "true") != "false"),
                     "qrRedirectUri" to Db.setting("wechat.qrRedirectUri"),
                     "qrCallbackUrl" to WeChatService.qrRedirectUri(),
+                    "mpCallbackUrl" to WeChatService.mpCallbackUrl(),
                     "bindUrl" to WeChatService.bindUrl(),
+                    "entryUrl" to WeChatService.entryUrl(),
                     "mpBoundUsers" to Db.count("SELECT COUNT(*) FROM wechat_binding WHERE mp_openid IS NOT NULL"),
                     "webBoundUsers" to Db.count("SELECT COUNT(*) FROM wechat_binding WHERE web_openid IS NOT NULL")
                 )
@@ -1318,6 +1375,8 @@ fun Route.adminRoutes() {
                     }
                 }
             }
+            val enabled = b.bool("enabled") ?: b.str("enabled")?.toBooleanStrictOrNull()
+            if (enabled != null) Db.putSetting("wechat.enabled", enabled.toString())
             val qrEnabled = b.bool("qrLoginEnabled") ?: b.str("qrLoginEnabled")?.toBooleanStrictOrNull()
             if (qrEnabled != null) Db.putSetting("wechat.qrLoginEnabled", qrEnabled.toString())
             call.ok("message" to "微信生态配置已保存")
@@ -1341,6 +1400,7 @@ fun Route.adminRoutes() {
             val mpOpenid = WeChatService.mpOpenidOf(uid)
             val hint = when (result) {
                 "sent" -> "测试消息已发送"
+                "wechat_disabled" -> "微信生态总开关已关闭，服务号消息不会推送"
                 "no_mp_openid" -> "该用户尚未绑定服务号（请打开绑定链接完成绑定）"
                 "no_template" -> "未配置任务完成模板 ID"
                 "disabled" -> "该用户已关闭任务完成通知"
@@ -1595,13 +1655,18 @@ fun Route.adminRoutes() {
 
         post("/wechat/push-test") {
             call.requireAdmin("settings") ?: return@post
+            val enabled = WeChatService.enabled()
             val configured = Db.setting("wechat.serviceAppId").isNotBlank() &&
                 Db.setting("wechat.serviceAppSecret").isNotBlank()
             call.respond(
                 obj(
+                    "enabled" to enabled,
                     "configured" to configured,
-                    "message" to if (configured) "服务号已配置，事件发生时将自动推送模板消息"
-                    else "未配置服务号 AppID/Secret，当前推送将静默跳过（开发模式）"
+                    "message" to when {
+                        !enabled -> "微信生态总开关已关闭，服务号消息不会推送"
+                        !configured -> "未配置服务号 AppID/Secret，当前推送将静默跳过（开发模式）"
+                        else -> "服务号已配置，事件发生时将自动推送模板消息"
+                    }
                 )
             )
         }

@@ -831,6 +831,11 @@ button:focus-visible {
   margin-top: 16px;
 }
 
+.thumb-row-3 {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
 .shot-thumb {
   padding: 0;
   overflow: hidden;

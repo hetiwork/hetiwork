@@ -86,6 +86,9 @@ const api = {
   me() {
     return request({ url: '/api/mobile/auth/me', method: 'GET' });
   },
+  authConfig() {
+    return request({ url: '/api/mobile/auth/config', method: 'GET', authRequired: false, silent: true });
+  },
 
   // Devices
   listDevices() {
@@ -105,22 +108,11 @@ const api = {
     const qs = q.length ? ('?' + q.join('&')) : '';
     return request({ url: '/api/mobile/tasks' + qs, method: 'GET' });
   },
-  createTask(data) {
-    return request({ url: '/api/mobile/tasks', method: 'POST', data });
-  },
   getTask(id) {
     return request({ url: '/api/mobile/tasks/' + id, method: 'GET' });
   },
-  sendTaskMessage(id, content, attachments) {
-    const payload = { content: content || '' };
-    if (attachments && attachments.length) payload.attachments = attachments;
-    return request({ url: '/api/mobile/tasks/' + id + '/messages', method: 'POST', data: payload });
-  },
   stopTask(id) {
     return request({ url: '/api/mobile/tasks/' + id + '/stop', method: 'POST', data: {} });
-  },
-  approveTask(id, permissionId, allow) {
-    return request({ url: '/api/mobile/tasks/' + id + '/approval', method: 'POST', data: { permissionId: permissionId, allow: !!allow } });
   },
   renameTask(id, title) {
     return request({ url: '/api/mobile/tasks/' + id + '/rename', method: 'POST', data: { title } });

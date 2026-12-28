@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useAppStore } from "../stores/app";
 import AppLogo from "./AppLogo.vue";
+import * as api from "../api";
 import type { TaskMeta } from "../types";
 
 const props = defineProps<{ collapsed: boolean }>();
@@ -22,6 +23,12 @@ const menuOpenId = ref<string | null>(null);
 const userMenuOpen = ref(false);
 const renameId = ref<string | null>(null);
 const renameTitle = ref("");
+const passwordDialogOpen = ref(false);
+const oldPassword = ref("");
+const newPassword = ref("");
+const confirmPassword = ref("");
+const passwordSaving = ref(false);
+const passwordError = ref("");
 const showCreate = ref(false);
 const createTitle = ref("");
 const createPrompt = ref("");
@@ -68,6 +75,41 @@ async function reloadLogin() {
     }
   } finally {
     reloading.value = false;
+  }
+}
+
+function openPasswordDialog() {
+  userMenuOpen.value = false;
+  oldPassword.value = "";
+  newPassword.value = "";
+  confirmPassword.value = "";
+  passwordError.value = "";
+  passwordDialogOpen.value = true;
+}
+
+async function submitPasswordChange() {
+  passwordError.value = "";
+  if (!oldPassword.value) {
+    passwordError.value = "请输入原密码";
+    return;
+  }
+  if (newPassword.value.length < 6) {
+    passwordError.value = "新密码至少 6 位";
+    return;
+  }
+  if (newPassword.value !== confirmPassword.value) {
+    passwordError.value = "两次输入的新密码不一致";
+    return;
+  }
+  passwordSaving.value = true;
+  try {
+    await api.changePassword(oldPassword.value, newPassword.value);
+    passwordDialogOpen.value = false;
+    store.showToast("密码修改成功");
+  } catch (e) {
+    passwordError.value = String(e ?? "密码修改失败");
+  } finally {
+    passwordSaving.value = false;
   }
 }
 
@@ -399,6 +441,7 @@ async function createTask() {
         <button class="icon-btn" title="更多" @click.stop="userMenuOpen = !userMenuOpen">⋯</button>
         <button class="icon-btn" title="折叠侧栏" @click="emit('toggle')">«</button>
         <div v-if="userMenuOpen" class="user-menu" @click.stop>
+          <button @click="openPasswordDialog">修改密码</button>
           <button @click="userMenuOpen = false; emit('about')">关于核体 - HeTi</button>
           <button @click="userMenuOpen = false; emit('settings')">系统设置</button>
           <button class="danger" @click="userMenuOpen = false; store.logout()">退出登录</button>
@@ -456,6 +499,33 @@ async function createTask() {
         <div v-if="!filtered.length" class="task-empty">暂无任务<br />点击 ＋ 新建</div>
       </div>
     </template>
+
+    <div v-if="passwordDialogOpen" class="heti-dialog-mask" @click.self="!passwordSaving && (passwordDialogOpen = false)">
+      <div class="heti-dialog">
+        <div class="heti-dialog-title">修改密码</div>
+        <div class="heti-dialog-body create-form">
+          <div class="field-label">原密码</div>
+          <input v-model="oldPassword" type="password" autocomplete="current-password" placeholder="请输入原密码" />
+          <div class="field-label">新密码（至少 6 位）</div>
+          <input v-model="newPassword" type="password" autocomplete="new-password" placeholder="请输入新密码" />
+          <div class="field-label">确认新密码</div>
+          <input
+            v-model="confirmPassword"
+            type="password"
+            autocomplete="new-password"
+            placeholder="请再次输入新密码"
+            @keyup.enter="submitPasswordChange"
+          />
+          <div v-if="passwordError" class="form-error">{{ passwordError }}</div>
+        </div>
+        <div class="heti-dialog-footer">
+          <button class="btn btn-plain" :disabled="passwordSaving" @click="passwordDialogOpen = false">取消</button>
+          <button class="btn btn-primary" :disabled="passwordSaving" @click="submitPasswordChange">
+            {{ passwordSaving ? "保存中…" : "确认修改" }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="renameId" class="heti-dialog-mask" @click.self="renameId = null">
       <div class="heti-dialog">
@@ -870,6 +940,11 @@ async function createTask() {
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--card);
+}
+.form-error {
+  font-size: 12px;
+  color: var(--danger);
+  line-height: 1.5;
 }
 .seg-row {
   display: flex;

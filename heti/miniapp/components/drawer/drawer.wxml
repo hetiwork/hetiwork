@@ -22,16 +22,6 @@
         <text class="menu-text">任务列表</text>
       </view>
 
-      <view class="menu-item {{active === 'new-task' ? 'active' : ''}}" data-page="new-task" bindtap="go">
-        <view class="menu-icon">
-          <view class="icon-plus">
-            <view class="icon-plus-h"></view>
-            <view class="icon-plus-v"></view>
-          </view>
-        </view>
-        <text class="menu-text">新建任务</text>
-      </view>
-
       <view class="menu-item {{active === 'devices' ? 'active' : ''}}" data-page="devices" bindtap="go">
         <view class="menu-icon">
           <view class="icon-device">
