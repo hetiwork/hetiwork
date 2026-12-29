@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">智能体客户端</h1>
-        <p class="page-desc">管理已注册的桌面智能体客户端，支持改名、启停与删除</p>
       </div>
     </div>
 

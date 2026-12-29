@@ -309,7 +309,7 @@ pub async fn sync_integrations(app: &AppHandle, state: &AppState) -> Result<(), 
     }
     let root: Value = serde_json::from_str(&text).map_err(|e| format!("解析集成配置失败: {e}"))?;
 
-    // 同步当前用户有权限使用的数据模型本体（启动/登录加载，供大模型理解数据资源深层关系）
+    // 同步当前用户有权限使用的业务模型本体（启动/登录加载，供大模型理解数据资源深层关系）
     let ontology_url = format!("{}/api/mobile/ontology", gateway_url(state));
     let ontology_items: Vec<Value> = match client.get(&ontology_url).bearer_auth(&token).send().await {
         Ok(resp) if resp.status().is_success() => resp

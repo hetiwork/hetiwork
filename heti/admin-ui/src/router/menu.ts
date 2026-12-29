@@ -16,7 +16,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { path: '/devices', title: '智能体客户端', icon: 'Monitor', module: 'devices' },
   { path: '/tasks', title: '任务管理', icon: 'List', module: 'tasks' },
   { path: '/notifications', title: '通知管理', icon: 'Bell', module: 'notifications' },
-  { path: '/ontology', title: '数据模型本体', icon: 'Share', module: 'ontology' },
+  { path: '/ontology', title: '业务模型本体', icon: 'Share', module: 'ontology' },
   { path: '/models', title: '模型预设', icon: 'Cpu', module: 'models' },
   { path: '/app-releases', title: '版本升级', icon: 'UploadFilled', module: 'releases' },
   { path: '/audit', title: '用户审计', icon: 'DataAnalysis', module: 'audit' },

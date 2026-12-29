@@ -1,20 +1,10 @@
 <template>
   <div class="page page-fill">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">组织架构</h1>
-        <p class="page-desc">维护组织树（新增 / 删除 / 修改）；点击左侧组织节点即可查看并管理该节点下的用户，支持包含下级组织</p>
-      </div>
-    </div>
 
     <el-row :gutter="10" class="org-row">
       <el-col :xs="24" :md="6" class="org-col">
         <div class="page-card">
           <div class="card-header">
-            <div>
-              <div class="card-title-plain">组织树</div>
-              <div class="card-sub">点击组织节点查看该节点用户</div>
-            </div>
             <div class="header-actions">
               <el-button size="small" type="primary" :icon="Plus" @click="openCreate(null)">新增根组织</el-button>
               <el-button size="small" :icon="Refresh" :loading="treeLoading" @click="reloadAll">刷新</el-button>
@@ -97,7 +87,6 @@
           </div>
 
           <div class="member-toolbar">
-            <span class="member-toolbar-tip">用户、组织成员与「组织架构」口径一致，可直接调整成员所属组织与账号状态</span>
             <div class="member-toolbar-right">
               <el-button size="small" type="primary" :icon="Plus" @click="openCreateUser">创建用户</el-button>
               <el-pagination

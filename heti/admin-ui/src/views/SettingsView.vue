@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">系统设置</h1>
-        <p class="page-desc">配置站点信息、网关地址、短信通道与微信生态参数</p>
       </div>
       <div class="header-actions">
         <el-button :icon="Refresh" @click="load" :loading="loading">重新加载</el-button>
@@ -15,8 +14,7 @@
       <el-col :xs="24" :lg="24">
         <div class="page-card">
           <div class="card-title-plain">基础配置</div>
-          <div class="card-sub">影响后台展示与移动端/智能体客户端接入的基础参数</div>
-
+          
           <el-form ref="formRef" :model="form" :rules="rules" label-width="140px" class="settings-form" v-loading="loading">
             <el-form-item label="站点名称" prop="siteName">
               <el-input v-model="form.siteName" placeholder="例如：核体 - HeTi" maxlength="50" show-word-limit />
@@ -82,7 +80,6 @@
           <div class="card-header">
             <div>
               <div class="card-title-plain">微信生态配置</div>
-              <div class="card-sub">统一配置微信小程序、服务号、开放平台扫码登录与模板消息。密钥字段留空表示不修改。</div>
             </div>
             <div class="header-actions">
               <el-button :icon="Refresh" @click="loadWechat" :loading="wechatLoading">重新加载</el-button>

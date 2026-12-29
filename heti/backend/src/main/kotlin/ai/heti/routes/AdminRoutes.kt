@@ -107,6 +107,7 @@ fun Route.adminRoutes() {
     route("/admin") {
         adminAuditRoutes()
         ontologyAdminRoutes()
+        ontologyGovernanceAdminRoutes()
 
         // ---------------------------------------------------------- 认证
         post("/auth/login") {
@@ -1566,14 +1567,28 @@ fun Route.adminRoutes() {
 
         // ---------------------------------------------------------- 外部 API 在线测试
         post("/api-connectors/test") {
-            call.requireAdmin("api") ?: return@post
+            val adminId = call.requireAdmin("api") ?: return@post
+            val scope = adminScopeOrgIds(adminId)
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
-            val baseUrl = b.str("baseUrl")?.trim().orEmpty()
+            val connectorId = b.str("connectorId")?.trim().orEmpty()
+            var baseUrl = b.str("baseUrl")?.trim().orEmpty()
+            var authType = b.str("authType")?.trim().orEmpty().ifEmpty { "none" }
+            var authConfig = b.str("authConfig").orEmpty()
+            if (connectorId.isNotEmpty()) {
+                if (!resourceVisible("api_connector", connectorId, scope)) return@post call.forbidden("无权访问该 API 连接器")
+                val saved = Db.one(
+                    "SELECT base_url,auth_type,auth_config_enc FROM api_connector WHERE id=?", connectorId
+                ) { Triple(it.getString(1) ?: "", it.getString(2) ?: "none", it.getString(3)) }
+                    ?: return@post call.notFound("API 连接器不存在")
+                if (baseUrl.isEmpty()) baseUrl = saved.first
+                if (b.str("authType").isNullOrBlank()) authType = saved.second.ifBlank { "none" }
+                if (authConfig.isBlank()) {
+                    authConfig = Crypto.decrypt(saved.third) ?: saved.third?.takeIf { it.trim().startsWith("{") } ?: ""
+                }
+            }
             if (baseUrl.isEmpty()) return@post call.badRequest("Base URL 不能为空")
             val path = b.str("path")?.trim().orEmpty().ifEmpty { "/" }
             val method = (b.str("method") ?: "GET").uppercase()
-            val authType = b.str("authType") ?: "none"
-            val authConfig = b.str("authConfig").orEmpty()
             val url = baseUrl.trimEnd('/') + "/" + path.trimStart('/')
             val start = System.currentTimeMillis()
             try {
@@ -1606,13 +1621,20 @@ fun Route.adminRoutes() {
                 }
                 val res = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
                 val elapsed = System.currentTimeMillis() - start
+                val body = res.body() ?: ""
+                val snapshot = extractApiDataSnapshot(body, b.str("rootPath"))
                 call.respond(
                     obj(
                         "success" to (res.statusCode() in 200..399),
                         "status" to res.statusCode(),
                         "elapsedMs" to elapsed,
-                        "bodyPreview" to res.body().take(800),
-                        "url" to url
+                        "bodyPreview" to body.take(8000),
+                        "url" to url,
+                        "rootPath" to snapshot.str("rootPath"),
+                        "dataKind" to snapshot.str("kind"),
+                        "dataFields" to (snapshot["fields"] ?: arr(emptyList<Any?>())),
+                        "dataPreview" to (snapshot["preview"] ?: JsonNull),
+                        "dataError" to snapshot.str("error")
                     )
                 )
             } catch (e: Exception) {

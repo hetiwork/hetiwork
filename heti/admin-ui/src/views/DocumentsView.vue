@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">文档库资源</h1>
-        <p class="page-desc">上传后自动转 Markdown、逐段分片并生成段落摘要，发布后供模型本体与客户端召回引用</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openUpload">上传文档</el-button>
     </div>

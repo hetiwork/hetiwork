@@ -1723,7 +1723,7 @@ pub fn get_capabilities_status(state: State<'_, AppState>) -> Result<Capabilitie
     })
 }
 
-const TOOLS: [&str; 16] = [
+const TOOLS: [&str; 27] = [
     "heti_db_list_connections",
     "heti_db_catalog",
     "heti_api_catalog",
@@ -1740,6 +1740,17 @@ const TOOLS: [&str; 16] = [
     "heti_document_generate",
     "heti_image_ocr",
     "heti_image_generate",
+    "heti_ontology_search",
+    "heti_ontology_describe",
+    "heti_ontology_relations",
+    "heti_ontology_metrics",
+    "heti_ontology_read",
+    "heti_ontology_query",
+    "heti_ontology_action_preview",
+    "heti_ontology_action_request",
+    "heti_ontology_action_status",
+    "heti_ontology_action_execute",
+    "heti_ontology_feedback",
 ];
 
 #[tauri::command]

@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">用户审计</h1>
-        <p class="page-desc">按时间范围汇总用户使用智能体客户端、任务指令、上传文件、外部 API、数据库 SQL、交付物查看/下载与大模型 Token 消耗</p>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="reloadAll">刷新</el-button>
     </div>

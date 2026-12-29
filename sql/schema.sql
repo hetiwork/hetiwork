@@ -293,9 +293,85 @@ CREATE TABLE IF NOT EXISTS model_ontology (
   org_id               VARCHAR(36),
   created_by           VARCHAR(36),
   created_at           BIGINT NOT NULL,
-  updated_at           BIGINT NOT NULL
+  updated_at           BIGINT NOT NULL,
+  owner                VARCHAR(128),
+  version              VARCHAR(32) NOT NULL DEFAULT 'v1.0',
+  status               VARCHAR(20) NOT NULL DEFAULT 'published',
+  published_at         BIGINT,
+  reviewed_at          BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_model_ontology_org ON model_ontology(org_id);
+
+-- 业务模型本体版本快照（发布时留存，支持变更评审与回滚参考）
+CREATE TABLE IF NOT EXISTS ontology_version (
+  id           VARCHAR(36) PRIMARY KEY,
+  ontology_id  VARCHAR(36) NOT NULL,
+  version      VARCHAR(32) NOT NULL,
+  graph_json   TEXT NOT NULL DEFAULT '{}',
+  note         TEXT,
+  published_by VARCHAR(36),
+  published_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ontology_version_onto ON ontology_version(ontology_id, published_at);
+
+-- 业务模型本体 Action 草稿 / 审批 / 执行记录（外部动作仅通过 API 执行）
+CREATE TABLE IF NOT EXISTS ontology_action_request (
+  id             VARCHAR(36) PRIMARY KEY,
+  ontology_id    VARCHAR(36) NOT NULL,
+  action_node_id VARCHAR(64),
+  action_key     VARCHAR(128) NOT NULL,
+  action_name    VARCHAR(200),
+  risk_level     VARCHAR(20) NOT NULL DEFAULT 'external',
+  connector_id   VARCHAR(64),
+  endpoint_name  VARCHAR(128),
+  method         VARCHAR(16),
+  path           TEXT,
+  args_json      TEXT NOT NULL DEFAULT '{}',
+  reason         TEXT,
+  status         VARCHAR(20) NOT NULL DEFAULT 'pending',
+  requester_id   VARCHAR(36),
+  approver_id    VARCHAR(36),
+  approval_note  TEXT,
+  idempotency_key VARCHAR(200),
+  result_json    TEXT,
+  error          TEXT,
+  created_at     BIGINT NOT NULL,
+  updated_at     BIGINT NOT NULL,
+  approved_at    BIGINT,
+  executed_at    BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_ontology_action_req_onto ON ontology_action_request(ontology_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ontology_action_req_status ON ontology_action_request(status, created_at);
+
+-- Action 全链路审计日志（申请/审批/拒绝/执行/失败）
+CREATE TABLE IF NOT EXISTS ontology_action_audit (
+  id         VARCHAR(36) PRIMARY KEY,
+  request_id VARCHAR(36) NOT NULL,
+  ontology_id VARCHAR(36),
+  action_key VARCHAR(128),
+  event      VARCHAR(40) NOT NULL,
+  actor_id   VARCHAR(36),
+  actor_type VARCHAR(20) NOT NULL DEFAULT 'user',
+  detail     TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ontology_action_audit_req ON ontology_action_audit(request_id, created_at);
+
+-- 业务模型本体治理反馈（AI 使用中的纠正/缺口/建议，供管理员整改）
+CREATE TABLE IF NOT EXISTS ontology_feedback (
+  id          VARCHAR(36) PRIMARY KEY,
+  ontology_id VARCHAR(36) NOT NULL,
+  entity_name VARCHAR(200),
+  action_key  VARCHAR(128),
+  kind        VARCHAR(32) NOT NULL DEFAULT 'suggestion',
+  content     TEXT NOT NULL,
+  status      VARCHAR(20) NOT NULL DEFAULT 'open',
+  created_by  VARCHAR(36),
+  created_at  BIGINT NOT NULL,
+  resolved_at BIGINT,
+  resolution  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ontology_feedback_onto ON ontology_feedback(ontology_id, created_at);
 
 CREATE TABLE IF NOT EXISTS admin_org (
   admin_id VARCHAR(36) NOT NULL,

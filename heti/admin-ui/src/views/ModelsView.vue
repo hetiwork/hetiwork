@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">模型预设</h1>
-        <p class="page-desc">管理可供桌面端与网关使用的模型提供商与默认模型配置</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openCreate">新增预设</el-button>
     </div>

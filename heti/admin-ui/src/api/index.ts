@@ -271,8 +271,29 @@ export const apiConnectorsApi = {
   remove(id: string) {
     return http.delete(`/api/admin/api-connectors/${id}`).then((r) => r.data)
   },
-  test(payload: { baseUrl: string; authType: string; authConfig: string; method?: string; path?: string; body?: string }) {
-    return http.post('/api/admin/api-connectors/test', payload).then((r) => r.data)
+  test(payload: {
+    connectorId?: string
+    baseUrl: string
+    authType: string
+    authConfig: string
+    method?: string
+    path?: string
+    body?: string
+    rootPath?: string
+  }) {
+    return http.post<{
+      success: boolean
+      status?: number
+      elapsedMs?: number
+      bodyPreview?: string
+      error?: string
+      url?: string
+      rootPath?: string
+      dataKind?: string
+      dataFields?: { name: string; type: string; sample: string }[]
+      dataPreview?: unknown
+      dataError?: string
+    }>('/api/admin/api-connectors/test', payload).then((r) => r.data)
   },
 }
 
@@ -442,6 +463,77 @@ export const ontologyApi = {
   },
   previewCustomSql(payload: { templateId: string; sql: string; page: number; size: number }) {
     return http.post<OntologySqlPreviewResult>('/api/admin/ontology/custom-sql/preview', payload).then((r) => r.data)
+  },
+  governance(id: string) {
+    return http.get<import('./types').OntologyGovernanceReport>(`/api/admin/ontologies/${id}/governance`).then((r) => r.data)
+  },
+  governanceReportMarkdown(id: string) {
+    return http.get<{ report: import('./types').OntologyGovernanceReport; markdown: string }>(`/api/admin/ontologies/${id}/governance/report`).then((r) => r.data)
+  },
+  publish(id: string, payload: { version?: string; note?: string } = {}) {
+    return http.post<{ message: string; status: string; version: string; publishedAt: number }>(`/api/admin/ontologies/${id}/publish`, payload).then((r) => r.data)
+  },
+  review(id: string) {
+    return http.post<{ message: string; reviewedAt: number }>(`/api/admin/ontologies/${id}/review`, {}).then((r) => r.data)
+  },
+  versions(id: string) {
+    return http.get<{
+      items: { id: string; version: string; note?: string; publishedBy?: string; publishedAt?: number; active?: boolean; nodeCount?: number; edgeCount?: number }[]
+      count: number
+      activeVersion?: string
+    }>(`/api/admin/ontologies/${id}/versions`).then((r) => r.data)
+  },
+  rollbackVersion(id: string, versionId: string) {
+    return http.post<{ message: string; version: string; publishedAt: number }>(`/api/admin/ontologies/${id}/versions/${versionId}/rollback`, {}).then((r) => r.data)
+  },
+  apiTest(payload: { connectorId: string; endpointName: string; args?: Record<string, unknown>; rootPath?: string }) {
+    return http.post<{
+      success: boolean
+      statusCode?: number
+      elapsedMs?: number
+      bodyPreview?: string
+      error?: string
+      url?: string
+      method?: string
+      connectorName?: string
+      endpointName?: string
+      rootPath?: string
+      dataKind?: string
+      dataFields?: { name: string; type: string; sample: string }[]
+      dataPreview?: unknown
+      dataRowCount?: number
+      dataError?: string
+    }>('/api/admin/ontology/api-test', payload).then((r) => r.data)
+  },
+  templates() {
+    return http.get<{ templates: import('./types').OntologyTemplateItem[] }>('/api/admin/ontology/templates').then((r) => r.data)
+  },
+  createFromTemplate(key: string, payload: { name?: string; orgId?: string; owner?: string }) {
+    return http.post<{ id: string; message: string }>(`/api/admin/ontology/templates/${key}/create`, payload).then((r) => r.data)
+  },
+  governanceOverview() {
+    return http.get<import('./types').OntologyGovernanceOverview>('/api/admin/ontology/governance-overview').then((r) => r.data)
+  },
+  actionRequests(params?: { status?: string; ontologyId?: string; page?: number; size?: number }) {
+    return http.get<PageResult<import('./types').OntologyActionRequest>>('/api/admin/ontology/action-requests', { params }).then((r) => r.data)
+  },
+  actionRequestAudit(id: string) {
+    return http.get<{ items: import('./types').OntologyActionAudit[]; count: number }>(`/api/admin/ontology/action-requests/${id}/audit`).then((r) => r.data)
+  },
+  approveAction(id: string, note = '') {
+    return http.post<{ message: string; status: string }>(`/api/admin/ontology/action-requests/${id}/approve`, { note }).then((r) => r.data)
+  },
+  rejectAction(id: string, note = '') {
+    return http.post<{ message: string; status: string }>(`/api/admin/ontology/action-requests/${id}/reject`, { note }).then((r) => r.data)
+  },
+  executeAction(id: string) {
+    return http.post<{ success: boolean; status: string; message: string; result?: unknown }>(`/api/admin/ontology/action-requests/${id}/execute`, {}).then((r) => r.data)
+  },
+  feedback(params?: { status?: string; ontologyId?: string }) {
+    return http.get<{ items: import('./types').OntologyFeedbackItem[]; count: number }>('/api/admin/ontology/feedback', { params }).then((r) => r.data)
+  },
+  resolveFeedback(id: string, resolution = '') {
+    return http.post<{ message: string }>(`/api/admin/ontology/feedback/${id}/resolve`, { resolution }).then((r) => r.data)
   },
 }
 

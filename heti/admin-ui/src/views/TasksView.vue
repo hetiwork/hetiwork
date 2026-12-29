@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">任务管理</h1>
-        <p class="page-desc">查看任务执行情况，支持详情查看与下发停止指令</p>
       </div>
     </div>
 

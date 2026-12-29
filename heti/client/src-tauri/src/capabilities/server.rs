@@ -185,7 +185,47 @@ fn tools_json() -> Value {
             "title": { "type": "string" }, "format": { "type": "string" },
             "lines": { "type": "array", "items": { "type": "string" } }
         }), &["title", "format", "lines"]),
-        tool("heti_ontology_catalog", "获取当前用户有权限的数据模型本体目录：模型本体语义描述、对象、字段、样例值与关联关系（执行模型本体相关业务时优先使用）。", json!({}), &[]),
+        tool("heti_ontology_catalog", "获取当前用户有权限的业务模型本体目录：业务实体、来源绑定、关系连接条件、指标口径与 API Action（先查目录再按需 describe/read/query）。", json!({}), &[]),
+        tool("heti_ontology_search", "在业务模型本体中按关键词检索业务实体、指标、Action 与文档规则资源。", json!({
+            "query": { "type": "string" }
+        }), &["query"]),
+        tool("heti_ontology_describe", "查看指定业务实体的语义、字段、同义词、来源绑定（DB/API/文档）、业务关系与关联文档规则；可指定 ontology 缩小范围。", json!({
+            "entity": { "type": "string" }, "ontology": { "type": "string" }
+        }), &["entity"]),
+        tool("heti_ontology_relations", "查询业务实体之间的可计算关联关系（含连接字段、基数、跨源 ID 对齐），可按深度多跳推导。", json!({
+            "entity": { "type": "string" }, "depth": { "type": "integer" }, "ontology": { "type": "string" }
+        }), &["entity"]),
+        tool("heti_ontology_metrics", "列出业务模型本体中定义的指标与口径（公式、单位、来源实体），汇总分析时遵循统一口径。", json!({}), &[]),
+        tool("heti_ontology_read", "按业务实体读取真实数据：执行器依据来源绑定自动选择受控只读数据库/API 端点/文档，返回统一记录、字段映射与证据来源。", json!({
+            "entity": { "type": "string" }, "ontology": { "type": "string" },
+            "filters": { "type": "object" }, "fields": { "type": "array", "items": { "type": "string" } },
+            "limit": { "type": "integer" }, "sourcePreference": { "type": "string" }
+        }), &["entity"]),
+        tool("heti_ontology_query", "多源聚合查询：按取数计划读取多个业务实体（DB/API/文档），按本体关系或指定字段做确定性 join，并支持分组聚合。", json!({
+            "ontology": { "type": "string" },
+            "entities": { "type": "array", "items": { "type": "object" } },
+            "joins": { "type": "array", "items": { "type": "object" } },
+            "aggregate": { "type": "object" },
+            "limit": { "type": "integer" }
+        }), &["entities"]),
+        tool("heti_ontology_action_preview", "预览业务模型本体定义的 API Action：校验参数、生成将调用的端点/URL/风险等级/审批与幂等要求（不实际调用外部 API）。", json!({
+            "action": { "type": "string" }, "ontology": { "type": "string" },
+            "arguments": { "type": "object" }
+        }), &["action"]),
+        tool("heti_ontology_action_request", "创建 Action 执行草稿，提交管理员人工审批（指定风险等级、幂等键校验与全链路审计）。", json!({
+            "action": { "type": "string" }, "ontology": { "type": "string" },
+            "arguments": { "type": "object" }, "reason": { "type": "string" }
+        }), &["action"]),
+        tool("heti_ontology_action_status", "查询当前用户的 Action 草稿/审批/执行状态与回执。", json!({
+            "status": { "type": "string" }
+        }), &[]),
+        tool("heti_ontology_action_execute", "执行已获管理员审批通过的 Action 请求：仅已审批请求可执行，经 API 调用外部系统并写入审计日志。", json!({
+            "requestId": { "type": "string" }
+        }), &["requestId"]),
+        tool("heti_ontology_feedback", "提交业务模型本体使用反馈（字段纠正/口径建议/数据缺口），供管理员在治理中心跟进。", json!({
+            "ontology": { "type": "string" }, "entity": { "type": "string" },
+            "actionKey": { "type": "string" }, "kind": { "type": "string" }, "content": { "type": "string" }
+        }), &["content"]),
         tool("heti_knowledge_catalog", "获取内部知识库目录：分类、文档标题、摘要与版本（用户问及制度/手册/模板/策略时优先使用）。", json!({}), &[]),
         tool("heti_knowledge_search", "在已发布的内部知识库中检索相关章节，返回文档、版本、章节路径与片段；可按一个或多个标签（逗号分隔）过滤。", json!({
             "query": { "type": "string" }, "limit": { "type": "integer" }, "tags": { "type": "string" }
@@ -253,6 +293,95 @@ async fn call_tool(name: &str, args: &Value) -> Result<String, String> {
             api_tools::call(&cid, &endpoint, &arguments).await
         }
         "heti_ontology_catalog" => ontology::catalog().await,
+        "heti_ontology_search" => {
+            let q = arg_str("query").ok_or("缺少 query")?;
+            ontology::search(&q).await
+        }
+        "heti_ontology_describe" => {
+            let entity = arg_str("entity").ok_or("缺少 entity")?;
+            ontology::describe(&entity, arg_str("ontology").as_deref()).await
+        }
+        "heti_ontology_relations" => {
+            let entity = arg_str("entity").ok_or("缺少 entity")?;
+            let depth = arg_i64("depth", 2).clamp(1, 4) as usize;
+            ontology::relations(&entity, depth, arg_str("ontology").as_deref()).await
+        }
+        "heti_ontology_metrics" => ontology::metrics().await,
+        "heti_ontology_read" => {
+            let entity = arg_str("entity").ok_or("缺少 entity")?;
+            let mut body = serde_json::Map::new();
+            body.insert("entity".into(), json!(entity));
+            if let Some(ontology) = arg_str("ontology") {
+                body.insert("ontology".into(), json!(ontology));
+            }
+            if let Some(filters) = args.get("filters") {
+                body.insert("filters".into(), filters.clone());
+            }
+            if let Some(fields) = args.get("fields") {
+                body.insert("fields".into(), fields.clone());
+            }
+            if let Some(limit) = args.get("limit") {
+                body.insert("limit".into(), limit.clone());
+            }
+            if let Some(pref) = arg_str("sourcePreference") {
+                body.insert("sourcePreference".into(), json!(pref));
+            }
+            ontology::read(Value::Object(body)).await
+        }
+        "heti_ontology_query" => {
+            let body = args.clone();
+            ontology::query(body).await
+        }
+        "heti_ontology_action_preview" => {
+            let action = arg_str("action").ok_or("缺少 action")?;
+            let mut body = serde_json::Map::new();
+            body.insert("action".into(), json!(action));
+            if let Some(ontology) = arg_str("ontology") {
+                body.insert("ontology".into(), json!(ontology));
+            }
+            if let Some(arguments) = args.get("arguments") {
+                body.insert("arguments".into(), arguments.clone());
+            }
+            ontology::action_preview(Value::Object(body)).await
+        }
+        "heti_ontology_action_request" => {
+            let action = arg_str("action").ok_or("缺少 action")?;
+            let mut body = serde_json::Map::new();
+            body.insert("action".into(), json!(action));
+            if let Some(ontology) = arg_str("ontology") {
+                body.insert("ontology".into(), json!(ontology));
+            }
+            if let Some(arguments) = args.get("arguments") {
+                body.insert("arguments".into(), arguments.clone());
+            }
+            if let Some(reason) = arg_str("reason") {
+                body.insert("reason".into(), json!(reason));
+            }
+            ontology::action_request(Value::Object(body)).await
+        }
+        "heti_ontology_action_status" => ontology::action_requests(arg_str("status").as_deref()).await,
+        "heti_ontology_action_execute" => {
+            let id = arg_str("requestId").ok_or("缺少 requestId")?;
+            ontology::action_execute(&id).await
+        }
+        "heti_ontology_feedback" => {
+            let content = arg_str("content").ok_or("缺少 content")?;
+            let mut body = serde_json::Map::new();
+            body.insert("content".into(), json!(content));
+            if let Some(ontology) = arg_str("ontology") {
+                body.insert("ontology".into(), json!(ontology));
+            }
+            if let Some(entity) = arg_str("entity") {
+                body.insert("entity".into(), json!(entity));
+            }
+            if let Some(action_key) = arg_str("actionKey") {
+                body.insert("actionKey".into(), json!(action_key));
+            }
+            if let Some(kind) = arg_str("kind") {
+                body.insert("kind".into(), json!(kind));
+            }
+            ontology::feedback(Value::Object(body)).await
+        }
         "heti_knowledge_catalog" => knowledge::catalog().await,
         "heti_knowledge_search" => {
             let q = arg_str("query").ok_or("缺少 query")?;

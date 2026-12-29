@@ -90,6 +90,10 @@ export interface ClientOntologyField {
   enumValues?: string[];
   min?: string;
   max?: string;
+  synonym?: string;
+  unit?: string;
+  sensitive?: boolean;
+  sourceField?: string;
 }
 
 export interface ClientOntologyNode {
@@ -106,6 +110,20 @@ export interface ClientOntologyNode {
   baseUrl?: string;
   sql?: string;
   preview?: string;
+  entityCode?: string;
+  synonyms?: string[];
+  owner?: string;
+  sensitivity?: string;
+  actionKey?: string;
+  riskLevel?: string;
+  requiresApproval?: boolean;
+  idempotencyKey?: string;
+  endpointName?: string;
+  metricKey?: string;
+  formula?: string;
+  unit?: string;
+  rulesText?: string;
+  rulesReviewed?: boolean;
   fields?: ClientOntologyField[];
 }
 
@@ -116,6 +134,11 @@ export interface ClientOntologyEdge {
   cardinality?: string;
   label?: string;
   description?: string;
+  relationType?: string;
+  fromField?: string;
+  toField?: string;
+  joinType?: string;
+  idAlignment?: string;
 }
 
 export interface ClientOntology {
@@ -123,6 +146,8 @@ export interface ClientOntology {
   name: string;
   description?: string;
   semanticDescription?: string;
+  owner?: string;
+  version?: string;
   updatedAt?: number;
   graph?: {
     nodes: ClientOntologyNode[];

@@ -311,7 +311,7 @@ function citationsOf(m: ChatMessage): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// 模型本体引用提示（加载的模型本体 + 当前回复实际命中的资源）
+// 业务模型本体引用提示（加载的业务模型本体 + 当前回复实际命中的资源）
 // ---------------------------------------------------------------------------
 const loadedOntologies = computed<ClientOntology[]>(() => store.settings?.ontologies ?? []);
 
@@ -329,6 +329,9 @@ interface OntologyRefSummary {
 }
 
 function ontologyKindLabel(kind: string): string {
+  if (kind === "entity") return "业务实体";
+  if (kind === "action") return "API Action";
+  if (kind === "metric") return "指标口径";
   if (kind.startsWith("db_view")) return "数据库视图";
   if (kind.startsWith("db_sql")) return "自定义 SQL";
   if (kind.startsWith("db")) return "数据库表";
@@ -359,6 +362,19 @@ function nodeUsedByMessage(node: ClientOntologyNode, m: ChatMessage, tools: Rend
     if (node.name && node.name.length >= 4 && toolText.includes(node.name)) return true;
     if (node.sourceName && text.includes(node.sourceName)) return true;
     return false;
+  }
+  if (kind === "entity") {
+    const keys = [node.name || "", node.entityCode || "", ...(node.synonyms || [])].filter(Boolean);
+    return keys.some((k) => toolText.includes(k) || text.includes(k));
+  }
+  if (kind === "action") {
+    const keys = [node.name || "", node.actionKey || ""].filter(Boolean);
+    const hit = keys.some((k) => toolText.includes(k) || text.includes(k));
+    return hit && (tools.some((t) => t.title.includes("ontology_action")) || text.includes("Action") || text.includes("审批"));
+  }
+  if (kind === "metric") {
+    const keys = [node.name || "", node.metricKey || ""].filter(Boolean);
+    return keys.some((k) => toolText.includes(k) || text.includes(k));
   }
   return false;
 }
@@ -960,7 +976,7 @@ function closePreview() {
 
       <div ref="messageList" class="message-list" @scroll="onScroll" @click="onMessageListClick">
         <div v-if="loadedOntologies.length" class="ontology-context-bar">
-          <span class="ocb-label">当前已加载模型本体</span>
+          <span class="ocb-label">当前已加载业务模型本体</span>
           <span v-for="onto in loadedOntologies" :key="onto.id" class="ontology-context-tag" :title="onto.semanticDescription || onto.description || onto.name">
             {{ onto.name }}
           </span>
@@ -1032,20 +1048,20 @@ function closePreview() {
               v-if="ontologyRefsForMessage(m).ontologies.length || ontologyRefsForMessage(m).resources.length"
               class="ontology-refs"
             >
-              <div class="ontology-refs-title">本回复引用模型本体</div>
+              <div class="ontology-refs-title">本回复引用业务模型本体</div>
               <div class="ontology-refs-tags">
                 <span
                   v-for="o in ontologyRefsForMessage(m).ontologies"
                   :key="'onto-' + o.id"
                   class="ontology-ref-tag ontology"
                 >
-                  模型本体 · {{ o.name }}
+                  业务模型本体 · {{ o.name }}
                 </span>
                 <span
                   v-for="(r, ri) in ontologyRefsForMessage(m).resources"
                   :key="'res-' + r.ontologyId + '-' + r.name + '-' + ri"
                   class="ontology-ref-tag resource"
-                  :title="`所属模型本体：${r.ontologyName}${r.sourceName ? ' · 来源：' + r.sourceName : ''}`"
+                  :title="`所属业务模型本体：${r.ontologyName}${r.sourceName ? ' · 来源：' + r.sourceName : ''}`"
                 >
                   {{ ontologyKindLabel(r.kind) }} · {{ r.name }}
                 </span>

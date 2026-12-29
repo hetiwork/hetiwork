@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">管理员管理</h1>
-        <p class="page-desc">管理后台账号：创建、编辑、启用/停用、分配可管理的组织节点（含下级）与可操作的功能模块；超级管理员不受组织与模块限制</p>
       </div>
       <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openCreate">新建管理员</el-button>
     </div>

@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">API 集成资源</h1>
-        <p class="page-desc">管理外部 API 连接器与端点，供模型本体编排资源及智能体调用外部系统能力</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openCreate">新增连接器</el-button>
     </div>
@@ -192,6 +191,17 @@
         <el-form-item label="连接器">
           <span class="test-connector-name">{{ testForm.name }}</span>
         </el-form-item>
+        <el-form-item v-if="testEndpoints.length" label="选择端点">
+          <el-select v-model="testForm.endpointIndex" style="width: 100%" placeholder="选择要测试的端点" @change="onTestEndpointChange">
+            <el-option
+              v-for="ep in testEndpoints"
+              :key="ep.index"
+              :label="ep.method + ' ' + ep.path + (ep.name ? ' · ' + ep.name : '')"
+              :value="ep.index"
+            />
+          </el-select>
+          <div class="field-hint">选择已配置端点后自动带入请求方式与路径，也可继续手动修改后测试。</div>
+        </el-form-item>
         <el-form-item label="请求方式">
           <el-select v-model="testForm.method" style="width: 130px">
             <el-option label="GET" value="GET" />
@@ -229,7 +239,13 @@
         <template v-else-if="testForm.authType === 'oauth2'">
           <el-form-item label="Access Token"><el-input v-model="testAuthFields.token" placeholder="OAuth2 Access Token" /></el-form-item>
         </template>
-        <div v-if="testForm.authType !== 'none'" class="field-hint">在线测试需填写真实认证参数（后台不回显已保存的密钥）。</div>
+        <div v-if="testForm.authType !== 'none'" class="field-hint">
+          {{ testHasSavedAuth ? '已保存的认证信息会自动沿用；如需临时覆盖可在上方填写（留空即使用已保存配置）。' : '在线测试需填写真实认证参数（后台不回显已保存的密钥）。' }}
+        </div>
+        <el-form-item label="数据字段路径">
+          <el-input v-model="testRootPath" placeholder="留空自动读取 data 或列表数组字段；可手动指定 data、data.items 等" />
+          <div class="field-hint">默认优先读取返回 JSON 中的 data / 列表数组字段；若结构特殊可手动指定 JSON 路径或字段对应关系。</div>
+        </el-form-item>
         <el-form-item v-if="testForm.method !== 'GET' && testForm.method !== 'DELETE'" label="请求体">
           <el-input v-model="testForm.body" type="textarea" :rows="3" placeholder='{"key":"value"}' class="mono-input" />
         </el-form-item>
@@ -239,7 +255,14 @@
           {{ testResult.success ? '测试成功' : '测试失败' }} · HTTP {{ testResult.status || '-' }} · {{ testResult.elapsedMs }} ms
         </div>
         <div class="test-url mono">{{ testResult.url }}</div>
-        <pre class="test-body mono">{{ testResult.error || testResult.bodyPreview || '(空响应)' }}</pre>
+        <template v-if="testResult.dataPreview !== undefined && testResult.dataPreview !== null">
+          <div class="test-url mono">
+            数据路径：{{ testResult.rootPath || '（顶层）' }} · 类型：{{ testResult.dataKind || '-' }} · 字段 {{ (testResult.dataFields || []).length }} 个
+            <span v-if="testResult.dataFields?.length">（{{ testResult.dataFields.map((f) => f.name).join(', ') }}）</span>
+          </div>
+          <pre class="test-body mono">{{ formatJsonPreview(testResult.dataPreview) }}</pre>
+        </template>
+        <pre v-else class="test-body mono">{{ testResult.error || testResult.dataError || testResult.bodyPreview || '(空响应)' }}</pre>
       </div>
       <template #footer>
         <el-button @click="testVisible = false">关闭</el-button>
@@ -610,14 +633,42 @@ const testForm = reactive({
   authType: 'none',
   authConfig: '',
   body: '',
+  endpointIndex: -1,
 })
+const testRootPath = ref('')
+const testHasSavedAuth = ref(false)
+function formatJsonPreview(v: unknown): string {
+  if (v === null || v === undefined) return ''
+  if (typeof v === 'string') return v
+  try { return JSON.stringify(v, null, 2) } catch { return String(v) }
+}
+interface TestEndpointOption {
+  index: number
+  name: string
+  method: string
+  path: string
+  description: string
+}
+const testEndpoints = ref<TestEndpointOption[]>([])
+function onTestEndpointChange(index: number) {
+  const ep = testEndpoints.value.find((e) => e.index === index)
+  if (!ep) return
+  testForm.method = ep.method
+  testForm.path = ep.path
+  testResult.value = null
+}
 const testResult = ref<{
   success: boolean
-  status: number
-  elapsedMs: number
-  bodyPreview: string
+  status?: number
+  elapsedMs?: number
+  bodyPreview?: string
   error?: string
-  url: string
+  url?: string
+  rootPath?: string
+  dataKind?: string
+  dataFields?: { name: string; type: string; sample: string }[]
+  dataPreview?: unknown
+  dataError?: string
 } | null>(null)
 
 function openTest(row: ApiConnector) {
@@ -630,19 +681,43 @@ function openTest(row: ApiConnector) {
   testForm.authConfig = ''
   resetTestAuthFields()
   testForm.body = ''
+  testForm.endpointIndex = -1
+  testRootPath.value = ''
+  testHasSavedAuth.value = !!(row.hasAuthConfig || row.authMask)
+  testEndpoints.value = []
   try {
-    const parsed = JSON.parse(row.endpoints || '[]')
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const firstItem = parsed[0]
-      const first = typeof firstItem === 'string'
-        ? String(firstItem).trim()
-        : `${String(firstItem?.method || 'GET')} ${String(firstItem?.path || '/')}`
-      const m = first.match(/^(GET|POST|PUT|DELETE|PATCH)\s+(.+)$/i)
-      if (m) {
-        testForm.method = m[1].toUpperCase()
-        testForm.path = m[2]
-      } else if (first.startsWith('/')) {
-        testForm.path = first
+    const parsed: unknown = JSON.parse(row.endpoints || '[]')
+    if (Array.isArray(parsed)) {
+      const opts: TestEndpointOption[] = []
+      parsed.forEach((item: unknown, index: number) => {
+        if (typeof item === 'string') {
+          const text = item.trim()
+          const m = text.match(/^(GET|POST|PUT|DELETE|PATCH)\s+(.+)$/i)
+          opts.push({
+            index,
+            name: '',
+            method: m ? m[1].toUpperCase() : 'GET',
+            path: m ? m[2] : (text.startsWith('/') ? text : '/'),
+            description: '',
+          })
+          return
+        }
+        if (item && typeof item === 'object') {
+          const o = item as Record<string, unknown>
+          opts.push({
+            index,
+            name: String(o.name || ''),
+            method: String(o.method || 'GET').toUpperCase(),
+            path: String(o.path || '/'),
+            description: String(o.description || ''),
+          })
+        }
+      })
+      testEndpoints.value = opts
+      if (opts.length > 0) {
+        testForm.endpointIndex = opts[0].index
+        testForm.method = opts[0].method
+        testForm.path = opts[0].path
       }
     }
   } catch { /* ignore */ }
@@ -664,12 +739,14 @@ async function runTest() {
   testResult.value = null
   try {
     const res = await apiConnectorsApi.test({
+      connectorId: testForm.id || undefined,
       baseUrl,
       authType: testForm.authType,
       authConfig: composeAuthConfig(testForm.authType, testAuthFields),
       method: testForm.method,
       path: testForm.path || '/',
       body: testForm.body,
+      rootPath: testRootPath.value.trim() || undefined,
     })
     testResult.value = res
     if (res.success) ElMessage.success('连接测试成功')

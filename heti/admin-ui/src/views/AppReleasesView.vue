@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">版本升级</h1>
-        <p class="page-desc">维护各平台客户端安装包版本、下载地址与版本说明，客户端「关于」中检查并升级</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openCreate">新增版本</el-button>
     </div>

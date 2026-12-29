@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>核体 HeTi · 企业内部自主可控的智能体平台</title>
-  <meta name="description" content="核体 HeTi 是面向企业的开源智能体平台：桌面客户端本地执行任务，管理后台统一治理，小程序与服务号随时触达。支持私有化部署、组织级权限治理、本地大模型、数据模型本体、文档库、业务数据库与 API 集成。">
+  <meta name="description" content="核体 HeTi 是面向企业的开源智能体平台：桌面客户端本地执行任务，管理后台统一治理，小程序与服务号随时触达。支持私有化部署、组织级权限治理、本地大模型、业务模型本体、文档库、业务数据库与 API 集成。">
   <meta name="theme-color" content="#07C160">
   <meta property="og:title" content="核体 HeTi · 企业内部自主可控的智能体平台">
   <meta property="og:description" content="本地优先的企业智能体工作台：桌面客户端、管理后台、微信小程序与服务号通知一体化。">
@@ -174,7 +174,7 @@
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-doc"/></svg></span>
             <h3>企业知识文档</h3>
-            <p>支持 docx / xlsx / pdf / md / txt 自动转 Markdown、逐段分片与段落摘要，按组织节点隔离，发布后供智能体检索并可拖入模型本体画布。</p>
+            <p>支持 docx / xlsx / pdf / md / txt 自动转 Markdown、逐段分片与段落摘要，按组织节点隔离，发布后供智能体检索并可拖入业务模型本体画布。</p>
           </article>
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-model"/></svg></span>
@@ -188,8 +188,8 @@
           </article>
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-layers"/></svg></span>
-            <h3>数据模型本体</h3>
-            <p>可视化编排模型本体、数据库表/视图/自定义 SQL、API 接口与文档分片资源；资源中心抽屉以图标+数量选项卡切换并支持中英文关键词过滤，配置字段语义、样例值与 1:1/1:N/N:N 锚点关联，按用户权限注入客户端并在回复中展示引用资源。</p>
+            <h3>业务模型本体</h3>
+            <p>以业务实体为中心统一编排数据库表/视图/自定义 SQL、API 接口与文档分片的来源绑定、可计算关系连接条件、指标口径与 API Action；内置治理得分、7 步引导、检查清单、发布门禁、治理报告、模板与版本复核；外部 Action 仅经 API 执行并支持人工审批、幂等与全链路审计；AI 通过本体工具按需理解、多源聚合与确定性关联计算结果，并回传治理反馈。</p>
           </article>
           <article class="feature-card reveal">
             <span class="feature-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
@@ -210,7 +210,7 @@
         <div class="section-head reveal">
           <span class="eyebrow">管理后台</span>
           <h2>11 个模块，覆盖智能体运营全链路</h2>
-          <p>管理员登录后按组织范围与模块授权进入后台；组织架构已整合用户管理，新增「数据模型本体」统一整合模型本体、文档库资源、API 集成资源与数据库集成资源，并按组织隔离；从任务、模型、数据资源到审计与版本发布，统一在一个后台完成治理。点击截图可查看大图。</p>
+          <p>管理员登录后按组织范围与模块授权进入后台；组织架构已整合用户管理，新增「业务模型本体」统一整合业务模型本体、文档库资源、API 集成资源与数据库集成资源，并按组织隔离；从任务、模型、数据资源到审计与版本发布，统一在一个后台完成治理。点击截图可查看大图。</p>
         </div>
         <div class="admin-grid">
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/01-dashboard.png" data-title="平台概览">
@@ -237,25 +237,25 @@
             <span class="shot-media"><img src="assets/screens/admin/06-notifications.png" alt="管理后台通知管理" loading="lazy"></span>
             <span class="shot-body"><strong>通知管理</strong><span>站内通知与微信服务号消息触达</span></span>
           </button>
-          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/07-ontology.png" data-title="数据模型本体">
-            <span class="shot-media"><img src="assets/screens/admin/07-ontology.png" alt="管理后台数据模型本体画布" loading="lazy"></span>
-            <span class="shot-body"><strong>数据模型本体 · 模型本体</strong><span>模型本体卡片列表 + 可视化画布：对象/字段语义、样例值、6 锚点连线与 1:1/1:N/N:N 关联</span></span>
+          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/07-ontology.png" data-title="业务模型本体">
+            <span class="shot-media"><img src="assets/screens/admin/07-ontology.png" alt="管理后台业务模型本体画布" loading="lazy"></span>
+            <span class="shot-body"><strong>业务模型本体 · 业务模型本体</strong><span>业务模型本体卡片列表 + 可视化画布：对象/字段语义、样例值、6 锚点连线与 1:1/1:N/N:N 关联</span></span>
           </button>
-          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/07-ontology-drawer.png" data-title="数据模型本体 · 资源中心">
-            <span class="shot-media"><img src="assets/screens/admin/07-ontology-drawer.png" alt="管理后台数据模型本体资源中心抽屉" loading="lazy"></span>
-            <span class="shot-body"><strong>数据模型本体 · 资源中心抽屉</strong><span>图标 + 数量选项卡（数据库 / API / 文档）、中英文关键词搜索过滤，拖拽资源入画布</span></span>
+          <button class="shot-card reveal" type="button" data-img="assets/screens/admin/07-ontology-drawer.png" data-title="业务模型本体 · 资源中心">
+            <span class="shot-media"><img src="assets/screens/admin/07-ontology-drawer.png" alt="管理后台业务模型本体资源中心抽屉" loading="lazy"></span>
+            <span class="shot-body"><strong>业务模型本体 · 资源中心抽屉</strong><span>图标 + 数量选项卡（数据库 / API / 文档）、中英文关键词搜索过滤，拖拽资源入画布</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/08-ontology-db.png" data-title="数据库集成资源">
             <span class="shot-media"><img src="assets/screens/admin/08-ontology-db.png" alt="管理后台数据库集成资源" loading="lazy"></span>
-            <span class="shot-body"><strong>数据模型本体 · 数据库集成资源</strong><span>连接模板、语义目录、只读 SQL 预览与自定义 SQL 工作台（分页/语法检查/提示/执行预览）</span></span>
+            <span class="shot-body"><strong>业务模型本体 · 数据库集成资源</strong><span>连接模板、语义目录、只读 SQL 预览与自定义 SQL 工作台（分页/语法检查/提示/执行预览）</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/09-ontology-api.png" data-title="API 集成资源">
             <span class="shot-media"><img src="assets/screens/admin/09-ontology-api.png" alt="管理后台 API 集成资源" loading="lazy"></span>
-            <span class="shot-body"><strong>数据模型本体 · API 集成资源</strong><span>业务系统接口连接、认证、在线测试与接口对象资源</span></span>
+            <span class="shot-body"><strong>业务模型本体 · API 集成资源</strong><span>业务系统接口连接、认证、在线测试与接口对象资源</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/10-ontology-docs.png" data-title="文档库资源">
             <span class="shot-media"><img src="assets/screens/admin/10-ontology-docs.png" alt="管理后台文档库资源" loading="lazy"></span>
-            <span class="shot-body"><strong>数据模型本体 · 文档库资源</strong><span>docx/xlsx/pdf/md/txt 转 Markdown、逐段分片与段落摘要、发布，并作为文档分片资源拖入画布</span></span>
+            <span class="shot-body"><strong>业务模型本体 · 文档库资源</strong><span>docx/xlsx/pdf/md/txt 转 Markdown、逐段分片与段落摘要、发布，并作为文档分片资源拖入画布</span></span>
           </button>
           <button class="shot-card reveal" type="button" data-img="assets/screens/admin/11-models.png" data-title="模型预设">
             <span class="shot-media"><img src="assets/screens/admin/11-models.png" alt="管理后台模型预设" loading="lazy"></span>
@@ -299,7 +299,7 @@
             <article class="value-card">
               <span class="value-icon"><svg class="icon"><use href="#i-doc"/></svg></span>
               <h3>资源组织隔离</h3>
-              <p>数据模型本体资源（文档、API、数据库）按组织归属，客户端与小程序只向下取用。</p>
+              <p>业务模型本体资源（文档、API、数据库）按组织归属，客户端与小程序只向下取用。</p>
             </article>
           </div>
         </div>
@@ -326,19 +326,19 @@
               <img src="assets/screens/client/03-login.png" alt="客户端登录页（验证码 / 密码 / 微信扫码）" loading="lazy">
               <span>登录与服务器配置</span>
             </button>
-            <button class="shot-thumb" type="button" data-img="assets/screens/client/04-ontology-refs.png" data-title="模型本体引用">
-              <img src="assets/screens/client/04-ontology-refs.png" alt="客户端模型本体引用与交付物" loading="lazy">
-              <span>模型本体引用</span>
+            <button class="shot-thumb" type="button" data-img="assets/screens/client/04-ontology-refs.png" data-title="业务模型本体引用">
+              <img src="assets/screens/client/04-ontology-refs.png" alt="客户端业务模型本体引用与交付物" loading="lazy">
+              <span>业务模型本体引用</span>
             </button>
           </div>
         </div>
         <div class="split-copy reveal">
           <span class="eyebrow">桌面客户端</span>
           <h2>把智能体放在员工手边</h2>
-          <p>微信电脑端风格的任务工作台：左侧任务、右侧对话，支持折叠任务栏、深浅色主题、附件粘贴、消息右键引用/删除、交付物预览与循环任务。生成 Word / Excel 交付物时默认应用标题、段落、表格与专业排版。内置 OpenCode 运行时只监听本机回环地址，任务真实执行；登录后自动同步模型、模型本体与集成配置，聊天区展示已加载本体及每条回复引用的模型本体与资源对象，进展实时回传后台与小程序。</p>
+          <p>微信电脑端风格的任务工作台：左侧任务、右侧对话，支持折叠任务栏、深浅色主题、附件粘贴、消息右键引用/删除、交付物预览与循环任务。生成 Word / Excel 交付物时默认应用标题、段落、表格与专业排版。内置 OpenCode 运行时只监听本机回环地址，任务真实执行；登录后自动同步模型、业务模型本体与集成配置，聊天区展示已加载本体及每条回复引用的业务模型本体与资源对象，进展实时回传后台与小程序。</p>
           <ul class="check-list">
             <li><svg class="icon"><use href="#i-check"/></svg>本地 OpenCode sidecar，真实工具调用与流式回复</li>
-            <li><svg class="icon"><use href="#i-check"/></svg>自动同步模型本体，回复下方展示引用的本体与文档分片 / 自定义 SQL / 数据库表</li>
+            <li><svg class="icon"><use href="#i-check"/></svg>自动同步业务模型本体，按实体/绑定/关系/指标/API Action 理解并做多源聚合；回复下方展示引用对象，外部动作经草稿—审批—API 执行—审计闭环</li>
             <li><svg class="icon"><use href="#i-check"/></svg>任务栏可折叠，专注当前会话</li>
             <li><svg class="icon"><use href="#i-check"/></svg>图片、文件直接粘贴，交付物在线预览与下载</li>
             <li><svg class="icon"><use href="#i-check"/></svg>聊天消息右键引用到输入框、删除消息</li>
@@ -410,7 +410,7 @@
           <div class="arch-bottom">
             <div class="arch-layer arch-data">
               <div class="arch-layer-head"><span class="arch-dot"></span>PostgreSQL 14+</div>
-              <p>业务数据 · 审计事件 · 企业文档 · 模型本体 · 集成配置</p>
+              <p>业务数据 · 审计事件 · 企业文档 · 业务模型本体 · 集成配置</p>
             </div>
             <div class="arch-layer arch-wechat">
               <div class="arch-layer-head"><span class="arch-dot"></span>微信生态</div>
@@ -605,7 +605,7 @@ npm run tauri:dev</code></pre>
           <div class="experience-card reveal">
             <span class="eyebrow eyebrow-light">在线体验</span>
             <h3>直接打开，立即试用</h3>
-            <p>体验环境已准备演示数据，可查看管理后台、任务、数据模型本体、模型预设与审计等完整功能。</p>
+            <p>体验环境已准备演示数据，可查看管理后台、任务、业务模型本体（治理中心与 Action 审批）、模型预设与审计等完整功能。</p>
             <a class="experience-url" href="https://open.aisense.plus/" target="_blank" rel="noopener">https://open.aisense.plus/<svg class="icon"><use href="#i-arrow"/></svg></a>
             <div class="credential">
               <span>管理员账号</span><code>heti</code>

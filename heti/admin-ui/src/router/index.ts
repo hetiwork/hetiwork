@@ -23,9 +23,9 @@ const router = createRouter({
         { path: 'devices', name: 'Devices', component: () => import('@/views/DevicesView.vue'), meta: { fill: true, title: '智能体客户端', icon: 'Monitor', module: 'devices' } },
         { path: 'tasks', name: 'Tasks', component: () => import('@/views/TasksView.vue'), meta: { fill: true, title: '任务管理', icon: 'List', module: 'tasks' } },
         { path: 'notifications', name: 'Notifications', component: () => import('@/views/NotificationsView.vue'), meta: { fill: true, title: '通知管理', icon: 'Bell', module: 'notifications' } },
-        { path: 'ontology', name: 'Ontology', component: () => import('@/views/OntologyView.vue'), meta: { fill: true, title: '数据模型本体', icon: 'Share', module: 'ontology' } },
+        { path: 'ontology', name: 'Ontology', component: () => import('@/views/OntologyView.vue'), meta: { fill: true, title: '业务模型本体', icon: 'Share', module: 'ontology' } },
         { path: 'models', name: 'Models', component: () => import('@/views/ModelsView.vue'), meta: { fill: true, title: '模型预设', icon: 'Cpu', module: 'models' } },
-        // 原三个资源模块已迁移到「数据模型本体」的选项卡，旧地址保留跳转
+        // 原三个资源模块已迁移到「业务模型本体」的选项卡，旧地址保留跳转
         { path: 'documents', redirect: { path: '/ontology', query: { tab: 'documents' } } },
         { path: 'api-integrations', redirect: { path: '/ontology', query: { tab: 'api' } } },
         { path: 'db-integrations', redirect: { path: '/ontology', query: { tab: 'db' } } },

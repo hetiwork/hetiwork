@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 private data class LiveDbCacheEntry(val expiresAt: Long, val resources: List<JsonObject>)
 private val liveDbCache = ConcurrentHashMap<String, LiveDbCacheEntry>()
 
-private data class DbTemplateRuntime(
+internal data class DbTemplateRuntime(
     val dbType: String,
     val host: String,
     val port: Int,
@@ -129,7 +129,7 @@ private fun liveDbResources(
     return out
 }
 
-private fun ontologyQueryPage(call: ApplicationCall): Pair<Int, Int> =
+internal fun ontologyQueryPage(call: ApplicationCall): Pair<Int, Int> =
     call.qInt("page", 1).coerceAtLeast(1) to call.qInt("size", 12).coerceIn(1, 100)
 
 private data class OntologyOrgDecision(val ok: Boolean, val orgId: String?)
@@ -153,7 +153,7 @@ private fun emptyGraph(): JsonObject = buildJsonObject {
     put("edges", JsonArray(emptyList()))
 }
 
-private fun parseGraph(raw: String?): JsonObject {
+internal fun parseGraph(raw: String?): JsonObject {
     if (raw.isNullOrBlank()) return emptyGraph()
     return runCatching { J.parseToJsonElement(raw).jsonObject }.getOrNull() ?: emptyGraph()
 }
@@ -177,7 +177,7 @@ private fun graphCounts(graph: JsonObject): Pair<Int, Int> {
     return n to e
 }
 
-private fun parseJsonAny(raw: String?): JsonElement? {
+internal fun parseJsonAny(raw: String?): JsonElement? {
     if (raw.isNullOrBlank()) return null
     return runCatching { J.parseToJsonElement(raw) }.getOrNull()
 }
@@ -276,7 +276,7 @@ private fun dbTemplateResources(
     return out
 }
 
-private fun dbConnectionParts(dbType: String, host: String, port: Int, database: String): Pair<String, String>? {
+internal fun dbConnectionParts(dbType: String, host: String, port: Int, database: String): Pair<String, String>? {
     return when (dbType.lowercase()) {
         "postgresql", "postgres" -> "org.postgresql.Driver" to "jdbc:postgresql://$host:$port/$database"
         "mysql", "mariadb" -> "com.mysql.cj.jdbc.Driver" to
@@ -358,7 +358,7 @@ private fun ontologyDbTemplateReadable(id: String, scope: Set<String>?): Boolean
     return orgId.isNullOrBlank() || orgId in scope
 }
 
-private fun loadDbTemplateRuntime(id: String): DbTemplateRuntime? = Db.one(
+internal fun loadDbTemplateRuntime(id: String): DbTemplateRuntime? = Db.one(
     "SELECT db_type,host,port,database_name,username,password_enc,semantic_json FROM db_template WHERE id=?",
     id
 ) {
@@ -451,7 +451,7 @@ private fun validateSqlAgainstDb(tpl: DbTemplateRuntime, password: String, sql: 
     }
 }
 
-private fun isReadOnlyViewSql(sql: String): Boolean {
+internal fun isReadOnlyViewSql(sql: String): Boolean {
     val cleaned = sql.trimStart()
         .replace(Regex("^(--[^\\n]*\\n\\s*|/\\*[\\s\\S]*?\\*/\\s*)+"), "")
         .uppercase()
@@ -692,7 +692,7 @@ private fun filterGraphForUser(graph: JsonObject, dbIds: Set<String>, apiIds: Se
         val allowed = when {
             sourceId.isBlank() -> true
             kind.startsWith("db") -> sourceId in dbIds
-            kind.startsWith("api") -> sourceId in apiIds
+            kind.startsWith("api") || kind == "action" -> sourceId in apiIds
             kind.startsWith("doc") -> sourceId in docIds
             else -> true
         }
@@ -734,18 +734,29 @@ fun Route.ontologyAdminRoutes() {
             }
             val total = Db.count("SELECT COUNT(*) FROM model_ontology o$where", *args.toTypedArray())
             val items = Db.list(
-                "SELECT o.id,o.name,o.description,o.semantic_description,o.enabled,o.org_id,n.name,o.created_at,o.updated_at,o.graph_json" +
+                "SELECT o.id,o.name,o.description,o.semantic_description,o.enabled,o.org_id,n.name,o.created_at,o.updated_at,o.graph_json,o.owner,o.version,o.status,o.published_at,o.reviewed_at" +
                     " FROM model_ontology o LEFT JOIN org_node n ON n.id=o.org_id$where ORDER BY o.updated_at DESC LIMIT ? OFFSET ?",
                 *args.toTypedArray(), size, (page - 1) * size
             ) {
                 val graph = parseGraph(it.getString(10))
                 val (nodeCount, edgeCount) = graphCounts(graph)
+                val summary = ontologyGovernanceSummary(
+                    it.getString(2) ?: "", it.getString(3) ?: "", it.getString(4) ?: "",
+                    it.getString(11) ?: "", graph
+                )
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2),
                     "description" to (it.getString(3) ?: ""), "semanticDescription" to (it.getString(4) ?: ""),
                     "enabled" to it.getBoolean(5), "orgId" to it.getString(6),
                     "orgName" to (it.getString(7) ?: ""), "createdAt" to it.getLong(8),
-                    "updatedAt" to it.getLong(9), "nodeCount" to nodeCount, "edgeCount" to edgeCount
+                    "updatedAt" to it.getLong(9), "nodeCount" to nodeCount, "edgeCount" to edgeCount,
+                    "owner" to (it.getString(11) ?: ""), "version" to (it.getString(12) ?: "v1.0"),
+                    "status" to (it.getString(13) ?: "published"), "publishedAt" to it.getObject(14),
+                    "reviewedAt" to it.getObject(15),
+                    "governanceScore" to summary.str("score"),
+                    "governanceLevel" to summary.str("level"),
+                    "blockerCount" to summary.int("blockerCount"),
+                    "warningCount" to summary.int("warningCount")
                 )
             }
             call.respond(paged(items, total, page, size))
@@ -754,23 +765,32 @@ fun Route.ontologyAdminRoutes() {
         get("/{id}") {
             val adminId = call.requireAdmin("ontology") ?: return@get
             val scope = adminScopeOrgIds(adminId)
-            val id = call.parameters["id"] ?: return@get call.badRequest("缺少模型本体 ID")
+            val id = call.parameters["id"] ?: return@get call.badRequest("缺少业务模型本体 ID")
             if (scope != null) {
                 val orgId = Db.one("SELECT org_id FROM model_ontology WHERE id=?", id) { it.getString(1) }
-                if (orgId.isNullOrBlank() || orgId !in scope) return@get call.respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "无权访问该模型本体"))
+                if (orgId != null && orgId.isNotBlank() && orgId !in scope) return@get call.respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "无权访问该业务模型本体"))
             }
             val row = Db.one(
-                "SELECT o.id,o.name,o.description,o.semantic_description,o.enabled,o.org_id,n.name,o.created_at,o.updated_at,o.graph_json" +
+                "SELECT o.id,o.name,o.description,o.semantic_description,o.enabled,o.org_id,n.name,o.created_at,o.updated_at,o.graph_json,o.owner,o.version,o.status,o.published_at,o.reviewed_at" +
                     " FROM model_ontology o LEFT JOIN org_node n ON n.id=o.org_id WHERE o.id=?", id
             ) {
+                val graph = parseGraph(it.getString(10))
+                val owner = it.getString(11) ?: ""
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2),
                     "description" to (it.getString(3) ?: ""), "semanticDescription" to (it.getString(4) ?: ""),
                     "enabled" to it.getBoolean(5), "orgId" to it.getString(6),
                     "orgName" to (it.getString(7) ?: ""), "createdAt" to it.getLong(8),
-                    "updatedAt" to it.getLong(9), "graph" to parseGraph(it.getString(10))
+                    "updatedAt" to it.getLong(9), "graph" to graph,
+                    "owner" to owner, "version" to (it.getString(12) ?: "v1.0"),
+                    "status" to (it.getString(13) ?: "published"), "publishedAt" to it.getObject(14),
+                    "reviewedAt" to it.getObject(15),
+                    "governance" to ontologyGovernanceReport(
+                        it.getString(1) ?: "", it.getString(2) ?: "", it.getString(3) ?: "",
+                        it.getString(4) ?: "", owner, graph
+                    )
                 )
-            } ?: return@get call.notFound("模型本体不存在")
+            } ?: return@get call.notFound("业务模型本体不存在")
             call.respond(row)
         }
 
@@ -779,28 +799,32 @@ fun Route.ontologyAdminRoutes() {
             val scope = adminScopeOrgIds(adminId)
             val b = call.bodyJson() ?: return@post call.badRequest("请求体格式错误")
             val name = b.str("name")?.trim().orEmpty()
-            if (name.isEmpty()) return@post call.badRequest("模型本体名称不能为空")
+            if (name.isEmpty()) return@post call.badRequest("业务模型本体名称不能为空")
             val decision = ontologyResolveOrg(b.str("orgId"), scope)
             if (!decision.ok) return@post call.badRequest("组织不存在或无权在该组织下维护资源")
             if (scope != null && decision.orgId == null) return@post call.respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "请选择所属组织（公共资源仅超级管理员可维护）"))
             val id = Db.uuid()
             val graph = normalizeGraph(b["graph"])
+            val now = Db.now()
+            val status = if (b.str("status") == "published") "published" else "draft"
             Db.exec(
-                "INSERT INTO model_ontology(id,name,description,semantic_description,graph_json,enabled,org_id,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO model_ontology(id,name,description,semantic_description,graph_json,enabled,org_id,created_by,created_at,updated_at,owner,version,status,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 id, name.take(200), b.str("description").orEmpty(), b.str("semanticDescription").orEmpty(),
-                graph.toString(), b.bool("enabled") ?: true, decision.orgId, adminId, Db.now(), Db.now()
+                graph.toString(), b.bool("enabled") ?: true, decision.orgId, adminId, now, now,
+                b.str("owner").orEmpty().take(128), (b.str("version") ?: "v1.0").take(32), status,
+                if (status == "published") now else null
             )
-            call.respond(HttpStatusCode.Created, obj("id" to id, "message" to "模型本体已创建"))
+            call.respond(HttpStatusCode.Created, obj("id" to id, "message" to "业务模型本体已创建"))
         }
 
         put("/{id}") {
             val adminId = call.requireAdmin("ontology") ?: return@put
             val scope = adminScopeOrgIds(adminId)
-            val id = call.parameters["id"] ?: return@put call.badRequest("缺少模型本体 ID")
-            if (!ontologyWritable(id, scope)) return@put call.respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "无权操作该模型本体"))
+            val id = call.parameters["id"] ?: return@put call.badRequest("缺少业务模型本体 ID")
+            if (!ontologyWritable(id, scope)) return@put call.respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "无权操作该业务模型本体"))
             val b = call.bodyJson() ?: return@put call.badRequest("请求体格式错误")
             val name = b.str("name")?.trim()
-            if (name != null && name.isEmpty()) return@put call.badRequest("模型本体名称不能为空")
+            if (name != null && name.isEmpty()) return@put call.badRequest("业务模型本体名称不能为空")
             if (b.containsKey("orgId")) {
                 val decision = ontologyResolveOrg(b.str("orgId"), scope)
                 if (!decision.ok) return@put call.badRequest("组织不存在或无权在该组织下维护资源")
@@ -813,16 +837,18 @@ fun Route.ontologyAdminRoutes() {
             if (b.containsKey("graph")) {
                 Db.exec("UPDATE model_ontology SET graph_json=? WHERE id=?", normalizeGraph(b["graph"]).toString(), id)
             }
+            b.str("owner")?.let { Db.exec("UPDATE model_ontology SET owner=? WHERE id=?", it.take(128), id) }
+            b.str("version")?.let { Db.exec("UPDATE model_ontology SET version=? WHERE id=?", it.take(32).ifBlank { "v1.0" }, id) }
             b.bool("enabled")?.let { Db.exec("UPDATE model_ontology SET enabled=? WHERE id=?", it, id) }
             Db.exec("UPDATE model_ontology SET updated_at=? WHERE id=?", Db.now(), id)
-            call.ok("message" to "模型本体已保存")
+            call.ok("message" to "业务模型本体已保存")
         }
 
         delete("/{id}") {
             val adminId = call.requireAdmin("ontology") ?: return@delete
             val scope = adminScopeOrgIds(adminId)
-            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少模型本体 ID")
-            if (!ontologyWritable(id, scope)) return@delete call.respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "无权操作该模型本体"))
+            val id = call.parameters["id"] ?: return@delete call.badRequest("缺少业务模型本体 ID")
+            if (!ontologyWritable(id, scope)) return@delete call.respond(HttpStatusCode.Forbidden, obj("error" to "forbidden", "message" to "无权操作该业务模型本体"))
             Db.exec("DELETE FROM model_ontology WHERE id=?", id)
             call.ok("message" to "已删除")
         }
@@ -1081,14 +1107,15 @@ fun Route.ontologyMobileRoutes() {
             val orgIds = userResourceOrgIds(uid)
             val (ontologyClause, ontologyArgs) = orgScopeClause("o.org_id", orgIds)
             val ontologies = Db.list(
-                "SELECT o.id,o.name,o.description,o.semantic_description,o.graph_json,o.updated_at FROM model_ontology o" +
-                    " WHERE o.enabled=TRUE AND $ontologyClause ORDER BY o.updated_at DESC",
+                "SELECT o.id,o.name,o.description,o.semantic_description,o.graph_json,o.updated_at,o.owner,o.version FROM model_ontology o" +
+                    " WHERE o.enabled=TRUE AND o.status='published' AND $ontologyClause ORDER BY o.updated_at DESC",
                 *ontologyArgs.toTypedArray()
             ) {
                 obj(
                     "id" to it.getString(1), "name" to it.getString(2),
                     "description" to (it.getString(3) ?: ""), "semanticDescription" to (it.getString(4) ?: ""),
-                    "updatedAt" to it.getLong(6), "_graph" to parseGraph(it.getString(5))
+                    "updatedAt" to it.getLong(6), "owner" to (it.getString(7) ?: ""),
+                    "version" to (it.getString(8) ?: "v1.0"), "_graph" to parseGraph(it.getString(5))
                 )
             }
 

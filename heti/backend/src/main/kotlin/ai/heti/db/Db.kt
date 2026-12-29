@@ -76,7 +76,12 @@ object Db {
             "CREATE INDEX IF NOT EXISTS idx_wechat_binding_unionid ON wechat_binding(unionid)",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_mp_openid ON wechat_binding(mp_openid) WHERE mp_openid IS NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_wechat_binding_web_openid ON wechat_binding(web_openid) WHERE web_openid IS NOT NULL",
-            "INSERT INTO admin_module(admin_id, module) SELECT DISTINCT admin_id, 'ontology' FROM admin_module WHERE module IN ('documents','api','db') ON CONFLICT DO NOTHING"
+            "INSERT INTO admin_module(admin_id, module) SELECT DISTINCT admin_id, 'ontology' FROM admin_module WHERE module IN ('documents','api','db') ON CONFLICT DO NOTHING",
+            "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS owner VARCHAR(128)",
+            "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS version VARCHAR(32) NOT NULL DEFAULT 'v1.0'",
+            "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'published'",
+            "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS published_at BIGINT",
+            "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS reviewed_at BIGINT"
         )
         ds.connection.use { c ->
             c.createStatement().use { st ->
@@ -345,7 +350,7 @@ object Db {
         if (count("SELECT COUNT(*) FROM db_template WHERE name=?", "运营管理库（只读）") == 0L) {
             exec(
                 "INSERT INTO db_template(id,name,db_type,host,port,database_name,username,read_only,enabled,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                uuid(), "运营管理库（只读）", "postgresql", "192.168.0.14", 5432, "Heti-Agent", "postgres", true, true,
+                uuid(), "运营管理库（只读）", "postgresql", "192.168.0.14", 5432, "Heti-Business", "postgres", true, true,
                 "核体运营平台数据库，可在后台在线预览只读数据", t
             )
         }

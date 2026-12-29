@@ -21,7 +21,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">数据库集成资源</h1>
-        <p class="page-desc">管理数据库连接模板（只读优先）与语义目录；模型本体资源中心会自动遍历已保存密码的数据库表/视图</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openCreate">新增模板</el-button>
     </div>

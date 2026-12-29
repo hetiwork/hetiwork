@@ -199,6 +199,8 @@ export interface ApiConnector {
   baseUrl: string
   authType: 'none' | 'bearer' | 'apiKey' | 'basic' | 'oauth2'
   authConfig?: string
+  authMask?: string
+  hasAuthConfig?: boolean
   endpoints: string
   enabled: boolean
   /** 所属组织；空表示公共资源 */
@@ -372,6 +374,10 @@ export interface OntologyField {
   enumValues?: string[]
   min?: string
   max?: string
+  synonym?: string
+  unit?: string
+  sensitive?: boolean
+  sourceField?: string
 }
 
 export interface OntologyNode {
@@ -388,6 +394,22 @@ export interface OntologyNode {
   baseUrl?: string
   sectionId?: string
   preview?: string
+  entityCode?: string
+  synonyms?: string[]
+  owner?: string
+  sensitivity?: string
+  actionKey?: string
+  riskLevel?: string
+  requiresApproval?: boolean
+  idempotencyKey?: string
+  endpointName?: string
+  auditFields?: string[]
+  metricKey?: string
+  formula?: string
+  unit?: string
+  sourceEntities?: string[]
+  rulesText?: string
+  rulesReviewed?: boolean
   x: number
   y: number
   fields?: OntologyField[]
@@ -403,11 +425,70 @@ export interface OntologyEdge {
   cardinality: '1:1' | '1:N' | 'N:N' | string
   label?: string
   description?: string
+  relationType?: string
+  fromField?: string
+  toField?: string
+  joinType?: string
+  idAlignment?: string
+  offsetX?: number
+  offsetY?: number
 }
 
 export interface OntologyGraph {
   nodes: OntologyNode[]
   edges: OntologyEdge[]
+}
+
+export interface OntologyGovernanceIssue {
+  severity?: 'blocker' | 'warning'
+  code?: string
+  message: string
+  targetType?: string
+  targetId?: string
+  targetName?: string
+}
+
+export interface OntologyGovernanceChecklistItem {
+  key: string
+  label: string
+  done?: boolean
+  hint?: string
+}
+
+export interface OntologyGovernanceMetrics {
+  entityCount?: number
+  entityBoundCount?: number
+  entityBindingRate?: number
+  relationCount?: number
+  relationComputableCount?: number
+  relationComputableRate?: number
+  fieldCount?: number
+  fieldSemanticCount?: number
+  fieldSemanticRate?: number
+  docRuleCount?: number
+  docRuleReviewedCount?: number
+  docRuleRate?: number
+  actionCount?: number
+  actionGovernedCount?: number
+  actionGovernanceRate?: number
+  metricCount?: number
+}
+
+export interface OntologyGovernanceReport {
+  ontologyId: string
+  ontologyName?: string
+  status?: string
+  score?: number
+  maxScore?: number
+  level?: string
+  blockerCount?: number
+  warningCount?: number
+  blockers?: OntologyGovernanceIssue[]
+  warnings?: OntologyGovernanceIssue[]
+  todos?: (OntologyGovernanceIssue & { severity?: 'blocker' | 'warning' })[]
+  metrics?: OntologyGovernanceMetrics
+  checklist?: OntologyGovernanceChecklistItem[]
+  generatedAt?: number
 }
 
 export interface OntologySummary {
@@ -422,10 +503,107 @@ export interface OntologySummary {
   updatedAt?: number
   nodeCount?: number
   edgeCount?: number
+  owner?: string
+  version?: string
+  status?: 'draft' | 'published' | string
+  publishedAt?: number | null
+  reviewedAt?: number | null
+  governanceScore?: number
+  governanceLevel?: string
+  blockerCount?: number
+  warningCount?: number
 }
 
 export interface OntologyDetail extends OntologySummary {
   graph: OntologyGraph
+  governance?: OntologyGovernanceReport
+}
+
+export interface OntologyGovernanceOverviewItem {
+  id: string
+  name: string
+  status?: string
+  version?: string
+  orgName?: string
+  owner?: string
+  score?: number
+  level?: string
+  blockerCount?: number
+  warningCount?: number
+  metrics?: OntologyGovernanceMetrics
+  todos?: OntologyGovernanceIssue[]
+}
+
+export interface OntologyGovernanceOverview {
+  items: OntologyGovernanceOverviewItem[]
+  count: number
+  averageScore: number
+  totalBlockers: number
+  pendingActionRequests: number
+  openFeedback: number
+}
+
+export interface OntologyTemplateItem {
+  key: string
+  name: string
+  description?: string
+  semanticDescription?: string
+  nodeCount?: number
+  edgeCount?: number
+}
+
+export interface OntologyActionRequest {
+  id: string
+  ontologyId?: string
+  ontologyName?: string
+  actionNodeId?: string
+  actionKey?: string
+  actionName?: string
+  riskLevel?: string
+  connectorId?: string
+  endpointName?: string
+  method?: string
+  path?: string
+  args?: Record<string, unknown>
+  reason?: string
+  status?: string
+  requesterId?: string
+  requesterName?: string
+  approverId?: string
+  approvalNote?: string
+  idempotencyKey?: string
+  result?: Record<string, unknown>
+  error?: string
+  createdAt?: number
+  updatedAt?: number
+  approvedAt?: number | null
+  executedAt?: number | null
+  orgId?: string
+}
+
+export interface OntologyActionAudit {
+  id: string
+  event: string
+  actorId?: string
+  actorType?: string
+  detail?: string
+  createdAt?: number
+  actorName?: string
+}
+
+export interface OntologyFeedbackItem {
+  id: string
+  ontologyId?: string
+  ontologyName?: string
+  entityName?: string
+  actionKey?: string
+  kind?: string
+  content?: string
+  status?: string
+  createdAt?: number
+  resolvedAt?: number | null
+  resolution?: string
+  createdByName?: string
 }
 
 export interface OntologyResourceItem {

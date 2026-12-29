@@ -3,7 +3,6 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">通知管理</h1>
-        <p class="page-desc">发送运营通知并查看推送记录</p>
       </div>
       <el-button type="primary" :icon="Plus" @click="openSend">发送运营通知</el-button>
     </div>
@@ -12,7 +11,6 @@
       <div class="card-header">
         <div>
           <div class="card-title-plain">通知记录</div>
-          <div class="card-sub">站内通知与服务号推送记录</div>
         </div>
         <div class="header-actions">
           <el-pagination

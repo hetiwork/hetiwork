@@ -105,6 +105,7 @@ private fun resolveUser(phone: String): Triple<String, String, String> =
 fun Route.mobileRoutes() {
     route("/mobile") {
         ontologyMobileRoutes()
+        ontologyToolMobileRoutes()
 
         get("/auth/config") {
             call.respond(

@@ -79,3 +79,130 @@ fun maskSecret(value: String): String =
         value.length <= 6 -> "******"
         else -> value.take(3) + "****" + value.takeLast(3)
     }
+
+// ---------------------------------------------------------------------------
+// 外部 API 返回值解析：默认读取 data / 列表数组字段，支持手动指定 JSON 路径
+// ---------------------------------------------------------------------------
+
+private val API_DATA_PATH_KEYS = listOf("data", "list", "items", "records", "rows", "result", "results", "content", "payload")
+
+private fun jsonSampleText(el: JsonElement?): String = when (el) {
+    null, is JsonNull -> ""
+    is JsonPrimitive -> el.contentOrNull ?: el.toString()
+    is JsonObject, is JsonArray -> el.toString().take(300)
+}
+
+private fun jsonFieldType(el: JsonElement?): String = when (el) {
+    is JsonObject -> "object"
+    is JsonArray -> "array"
+    is JsonPrimitive -> when {
+        el.isString -> "string"
+        el.booleanOrNull != null -> "boolean"
+        el.doubleOrNull != null || el.longOrNull != null -> "number"
+        else -> "string"
+    }
+    else -> "string"
+}
+
+private fun navigateJsonPath(root: JsonElement, path: String): JsonElement? {
+    var cur: JsonElement = root
+    for (seg in path.split('.').map { it.trim() }.filter { it.isNotEmpty() }) {
+        cur = when (cur) {
+            is JsonObject -> cur[seg] ?: return null
+            is JsonArray -> {
+                val idx = seg.toIntOrNull() ?: return null
+                cur.getOrNull(idx) ?: return null
+            }
+            else -> return null
+        }
+    }
+    return cur
+}
+
+fun extractApiDataSnapshot(rawBody: String, rootPath: String? = null): JsonObject {
+    val trimmed = rawBody.trim()
+    if (trimmed.isEmpty()) return obj("success" to false, "error" to "响应为空", "rootPath" to "", "kind" to "empty", "fields" to arr(emptyList<Any?>()), "preview" to JsonNull, "rowCount" to 0)
+    val parsed = runCatching { J.parseToJsonElement(trimmed) }.getOrNull()
+        ?: return obj("success" to false, "error" to "响应不是合法 JSON", "rootPath" to "", "kind" to "raw", "fields" to arr(emptyList<Any?>()), "preview" to JsonNull, "rowCount" to 0)
+    var target: JsonElement = parsed
+    var path = ""
+    val manual = rootPath?.trim().orEmpty()
+    if (manual.isNotEmpty()) {
+        val found = navigateJsonPath(parsed, manual)
+            ?: return obj("success" to false, "error" to "未找到指定数据路径：$manual", "rootPath" to manual, "kind" to "missing", "fields" to arr(emptyList<Any?>()), "preview" to JsonNull, "rowCount" to 0)
+        target = found
+        path = manual
+    } else if (parsed is JsonObject) {
+        val hit = API_DATA_PATH_KEYS.firstNotNullOfOrNull { k ->
+            parsed[k]?.takeIf { it !is JsonNull }?.let { k to it }
+        }
+        if (hit != null) {
+            path = hit.first
+            target = hit.second
+        }
+        // data 内部若是常见的列表包装（如 data:{items:[...]}），再向下读取一层数组
+        if (target is JsonObject) {
+            val inner = listOf("list", "items", "records", "rows", "results", "result").firstNotNullOfOrNull { k ->
+                target[k]?.takeIf { it is JsonArray && it.isNotEmpty() }?.let { k to it }
+            }
+            if (inner != null) {
+                path = if (path.isEmpty()) inner.first else "$path.${inner.first}"
+                target = inner.second
+            }
+        }
+    }
+    val fields = mutableListOf<JsonObject>()
+    val previewRows = mutableListOf<JsonObject>()
+    when (target) {
+        is JsonArray -> {
+            val objects = target.mapNotNull { it as? JsonObject }
+            if (objects.isEmpty()) {
+                val first = target.firstOrNull()
+                if (first != null) {
+                    fields.add(obj("name" to "value", "type" to jsonFieldType(first), "sample" to jsonSampleText(first)))
+                }
+            } else {
+                val keys = LinkedHashSet<String>()
+                objects.take(20).forEach { keys.addAll(it.keys) }
+                for (key in keys) {
+                    val sampleEl = objects.firstNotNullOfOrNull { it[key] }
+                    fields.add(obj("name" to key, "type" to jsonFieldType(sampleEl), "sample" to jsonSampleText(sampleEl)))
+                }
+                objects.take(20).forEach { item ->
+                    previewRows.add(JsonObject(item.mapValues { (_, v) -> JsonPrimitive(jsonSampleText(v)) }))
+                }
+            }
+        }
+        is JsonObject -> {
+            for ((key, value) in target) {
+                fields.add(obj("name" to key, "type" to jsonFieldType(value), "sample" to jsonSampleText(value)))
+            }
+            previewRows.add(JsonObject(target.mapValues { (_, v) -> JsonPrimitive(jsonSampleText(v)) }))
+        }
+        is JsonPrimitive -> {
+            fields.add(obj("name" to "value", "type" to jsonFieldType(target), "sample" to jsonSampleText(target)))
+            previewRows.add(obj("value" to jsonSampleText(target)))
+        }
+        else -> {}
+    }
+    val preview: JsonElement = when (target) {
+        is JsonArray -> JsonArray(target.take(20))
+        else -> target
+    }
+    val kind = when (target) {
+        is JsonArray -> "array"
+        is JsonObject -> "object"
+        is JsonPrimitive -> "primitive"
+        else -> "unknown"
+    }
+    return obj(
+        "success" to true,
+        "rootPath" to path,
+        "kind" to kind,
+        "fields" to arr(fields),
+        "preview" to preview,
+        "previewRows" to arr(previewRows),
+        "rowCount" to (if (target is JsonArray) target.size else 1),
+        "error" to ""
+    )
+}
