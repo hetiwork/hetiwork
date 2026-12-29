@@ -127,10 +127,18 @@ interface RenderPart {
   input: string;
 }
 
+// 片段解析结果缓存：文本未变化时不再重复跑 brandify 正则与 markdown 渲染
+const partMemo = new WeakMap<
+  Record<string, unknown>,
+  { text: unknown; state: unknown; tool: unknown; result: RenderPart }
+>();
+
 function parsePart(part: Record<string, unknown>): RenderPart {
   const type = String(part.type ?? "text");
+  const cached = partMemo.get(part);
   if (type === "text") {
-    return {
+    if (cached && cached.text === part.text) return cached.result;
+    const result: RenderPart = {
       kind: "text",
       html: renderMarkdown(
         brandify(stripArtifactPaths(String(part.text ?? ""))).replace(/【引用[:：][^】]*】/g, ""),
@@ -140,8 +148,11 @@ function parsePart(part: Record<string, unknown>): RenderPart {
       raw: "",
       input: "",
     };
+    partMemo.set(part, { text: part.text, state: undefined, tool: undefined, result });
+    return result;
   }
   if (type === "tool") {
+    if (cached && cached.state === part.state && cached.tool === part.tool) return cached.result;
     const state = (part.state ?? {}) as Record<string, unknown>;
     const status = String(state.status ?? "unknown");
     const title = String(part.tool ?? "工具调用");
@@ -157,7 +168,7 @@ function parsePart(part: Record<string, unknown>): RenderPart {
         : state.input
           ? JSON.stringify(state.input)
           : "";
-    return {
+    const result: RenderPart = {
       kind: "tool",
       html: "",
       title,
@@ -165,6 +176,8 @@ function parsePart(part: Record<string, unknown>): RenderPart {
       raw: output.slice(0, 4000),
       input: input.slice(0, 4000),
     };
+    partMemo.set(part, { text: undefined, state: part.state, tool: part.tool, result });
+    return result;
   }
   return {
     kind: "other",
@@ -262,12 +275,44 @@ function messageParts(m: ChatMessage): RenderPart[] {
     .filter((p) => p.kind !== "text" || p.html.trim().length > 0);
 }
 
+// 消息级派生结果缓存：模板会对同一消息多次调用这些函数，未变化时直接复用
+const messageMemo = new WeakMap<ChatMessage, Map<string, { deps: unknown[]; value: unknown }>>();
+
+function messageDeps(m: ChatMessage): unknown[] {
+  const deps: unknown[] = [m.role, m.error ?? null];
+  for (const p of m.parts) {
+    deps.push(p, p.type, p.text, p.state, p.synthetic);
+  }
+  return deps;
+}
+
+function memoMessage<T>(m: ChatMessage, key: string, extraDeps: unknown[], compute: () => T): T {
+  let bucket = messageMemo.get(m);
+  if (!bucket) {
+    bucket = new Map();
+    messageMemo.set(m, bucket);
+  }
+  const deps = messageDeps(m);
+  for (const d of extraDeps) deps.push(d);
+  const cached = bucket.get(key);
+  if (
+    cached &&
+    cached.deps.length === deps.length &&
+    cached.deps.every((d, i) => d === deps[i])
+  ) {
+    return cached.value as T;
+  }
+  const value = compute();
+  bucket.set(key, { deps, value });
+  return value;
+}
+
 function textParts(m: ChatMessage): RenderPart[] {
-  return messageParts(m).filter((p) => p.kind === "text");
+  return memoMessage(m, "text", [], () => messageParts(m).filter((p) => p.kind === "text"));
 }
 
 function toolParts(m: ChatMessage): RenderPart[] {
-  return messageParts(m).filter((p) => p.kind === "tool");
+  return memoMessage(m, "tools", [], () => messageParts(m).filter((p) => p.kind === "tool"));
 }
 
 function anyToolRunning(m: ChatMessage): boolean {
@@ -299,15 +344,17 @@ function modelShort(model: string | null): string {
 }
 
 function citationsOf(m: ChatMessage): string[] {
-  const set = new Set<string>();
-  for (const p of m.parts) {
-    if (p.synthetic === true || String(p.type) !== "text") continue;
-    const text = String(p.text ?? "");
-    for (const match of text.matchAll(/【引用[:：]\s*([^】]+)】/g)) {
-      if (match[1]?.trim()) set.add(match[1].trim());
+  return memoMessage(m, "citations", [], () => {
+    const set = new Set<string>();
+    for (const p of m.parts) {
+      if (p.synthetic === true || String(p.type) !== "text") continue;
+      const text = String(p.text ?? "");
+      for (const match of text.matchAll(/【引用[:：]\s*([^】]+)】/g)) {
+        if (match[1]?.trim()) set.add(match[1].trim());
+      }
     }
-  }
-  return Array.from(set);
+    return Array.from(set);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -380,32 +427,34 @@ function nodeUsedByMessage(node: ClientOntologyNode, m: ChatMessage, tools: Rend
 }
 
 function ontologyRefsForMessage(m: ChatMessage): OntologyRefSummary {
-  const empty: OntologyRefSummary = { ontologies: [], resources: [] };
-  if (m.role !== "assistant") return empty;
-  const tools = toolParts(m);
-  const text = textParts(m)
-    .map((p) => p.html.replace(/<[^>]+>/g, " "))
-    .join("\n");
-  const ontologyMap = new Map<string, { id: string; name: string }>();
-  const resources: OntologyRef[] = [];
-  for (const onto of loadedOntologies.value) {
-    const nodes = onto.graph?.nodes ?? [];
-    const usedNodes: ClientOntologyNode[] = nodes.filter((node) => nodeUsedByMessage(node, m, tools, text));
-    const nameHit = !!onto.name && text.includes(onto.name);
-    if (usedNodes.length || nameHit) {
-      ontologyMap.set(onto.id, { id: onto.id, name: onto.name });
-      for (const node of usedNodes) {
-        resources.push({
-          ontologyId: onto.id,
-          ontologyName: onto.name,
-          kind: node.kind || "",
-          name: node.name || "未命名资源",
-          sourceName: node.sourceName,
-        });
+  return memoMessage(m, "ontologyRefs", [loadedOntologies.value], () => {
+    const empty: OntologyRefSummary = { ontologies: [], resources: [] };
+    if (m.role !== "assistant") return empty;
+    const tools = toolParts(m);
+    const text = textParts(m)
+      .map((p) => p.html.replace(/<[^>]+>/g, " "))
+      .join("\n");
+    const ontologyMap = new Map<string, { id: string; name: string }>();
+    const resources: OntologyRef[] = [];
+    for (const onto of loadedOntologies.value) {
+      const nodes = onto.graph?.nodes ?? [];
+      const usedNodes: ClientOntologyNode[] = nodes.filter((node) => nodeUsedByMessage(node, m, tools, text));
+      const nameHit = !!onto.name && text.includes(onto.name);
+      if (usedNodes.length || nameHit) {
+        ontologyMap.set(onto.id, { id: onto.id, name: onto.name });
+        for (const node of usedNodes) {
+          resources.push({
+            ontologyId: onto.id,
+            ontologyName: onto.name,
+            kind: node.kind || "",
+            name: node.name || "未命名资源",
+            sourceName: node.sourceName,
+          });
+        }
       }
     }
-  }
-  return { ontologies: Array.from(ontologyMap.values()), resources };
+    return { ontologies: Array.from(ontologyMap.values()), resources };
+  });
 }
 
 function isImageArtifact(a: Artifact): boolean {
@@ -414,13 +463,15 @@ function isImageArtifact(a: Artifact): boolean {
 
 // 信息流中的交付物：归属到生成它的助手消息（按时间区间）
 function messageArtifacts(m: ChatMessage): Artifact[] {
-  const arts = task.value?.artifacts ?? [];
-  if (m.role !== "assistant" || !arts.length) return [];
-  const idx = store.messages.findIndex((x) => x.id === m.id);
-  const next = store.messages.slice(idx + 1).find((x) => x.role === "assistant");
-  const start = m.createdAt - 500;
-  const end = next ? next.createdAt : Number.MAX_SAFE_INTEGER;
-  return arts.filter((a) => a.createdAt >= start && a.createdAt < end);
+  return memoMessage(m, "artifacts", [task.value?.artifacts, store.messages], () => {
+    const arts = task.value?.artifacts ?? [];
+    if (m.role !== "assistant" || !arts.length) return [];
+    const idx = store.messages.findIndex((x) => x.id === m.id);
+    const next = store.messages.slice(idx + 1).find((x) => x.role === "assistant");
+    const start = m.createdAt - 500;
+    const end = next ? next.createdAt : Number.MAX_SAFE_INTEGER;
+    return arts.filter((a) => a.createdAt >= start && a.createdAt < end);
+  });
 }
 
 function messagePlainText(m: ChatMessage): string {
@@ -542,11 +593,17 @@ function loadOlderMessages() {
   });
 }
 
+let scrollRaf: number | null = null;
 function scrollToBottom() {
-  nextTick(() => {
-    const el = messageList.value;
-    if (el) el.scrollTop = el.scrollHeight;
-    scrolledUp.value = false;
+  scrolledUp.value = false;
+  // 合并同一帧内的多次滚动请求，避免每个增量都强制同步布局
+  if (scrollRaf !== null) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = null;
+    nextTick(() => {
+      const el = messageList.value;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
   });
 }
 
@@ -585,13 +642,19 @@ watch(
   }
 );
 
-watch(
-  () => store.messages[store.messages.length - 1],
-  () => {
-    if (!scrolledUp.value) scrollToBottom();
-  },
-  { deep: true }
-);
+// 用轻量签名替代 last-message 深监听：流式增量只比较文本长度变化，避免深遍历整条消息
+const lastMessageKey = computed(() => {
+  const msgs = store.messages;
+  const m = msgs[msgs.length - 1];
+  if (!m) return "";
+  let total = 0;
+  for (const p of m.parts) total += String(p.text ?? "").length;
+  return `${m.id}:${m.parts.length}:${total}:${m.error ?? ""}`;
+});
+
+watch(lastMessageKey, () => {
+  if (!scrolledUp.value) scrollToBottom();
+});
 
 onMounted(() => {
   if (presets.value.length && !presetId.value) {

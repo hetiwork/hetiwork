@@ -612,6 +612,56 @@ fn message_error_text(info: &Value) -> Option<String> {
     pick(err).or_else(|| Some("模型调用失败，请稍后重试".to_string()))
 }
 
+/// 裁剪 IPC 传输的大字段：图片 base64、超大工具输出、界面不展示的推理/快照片段，
+/// 避免整包 JSON 序列化与前端反序列化阻塞 WebView 主线程
+fn sanitize_parts_for_ipc(parts: &mut [serde_json::Value]) {
+    fn truncate_value(v: &mut serde_json::Value, max: usize) {
+        if let Some(s) = v.as_str() {
+            if s.chars().count() > max {
+                *v = serde_json::Value::String(format!("{}…（已截断）", s.chars().take(max).collect::<String>()));
+            }
+        } else if let Some(obj) = v.as_object_mut() {
+            for (_, child) in obj.iter_mut() {
+                truncate_value(child, max / 2);
+            }
+        } else if let Some(arr) = v.as_array_mut() {
+            for child in arr.iter_mut() {
+                truncate_value(child, max / 2);
+            }
+        }
+    }
+    for part in parts.iter_mut() {
+        let ptype = part.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        match ptype.as_str() {
+            "file" => {
+                if let Some(obj) = part.as_object_mut() {
+                    if let Some(url) = obj.get("url").and_then(|u| u.as_str()) {
+                        if url.starts_with("data:") || url.len() > 512 {
+                            obj.remove("url");
+                            obj.insert("urlOmitted".to_string(), serde_json::Value::Bool(true));
+                        }
+                    }
+                }
+            }
+            "reasoning" | "snapshot" | "patch" => {
+                if let Some(obj) = part.as_object_mut() {
+                    obj.remove("text");
+                }
+            }
+            "tool" => {
+                if let Some(st) = part.get_mut("state").and_then(|s| s.as_object_mut()) {
+                    for key in ["output", "input", "title"] {
+                        if let Some(v) = st.get_mut(key) {
+                            truncate_value(v, 20000);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result<Vec<ChatMessage>, String> {
     require_sidecar(&state)?;
@@ -636,6 +686,8 @@ pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result
         .iter()
         .filter_map(|m| {
             let info = m.get("info")?;
+            let mut parts = m.get("parts").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            sanitize_parts_for_ipc(&mut parts);
             Some(ChatMessage {
                 id: info.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 role: info
@@ -643,7 +695,7 @@ pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result
                     .and_then(|v| v.as_str())
                     .unwrap_or("assistant")
                     .to_string(),
-                parts: m.get("parts").and_then(|v| v.as_array()).cloned().unwrap_or_default(),
+                parts,
                 created_at: info
                     .pointer("/time/created")
                     .and_then(|v| v.as_i64())
@@ -654,17 +706,19 @@ pub async fn get_messages(state: State<'_, AppState>, task_id: String) -> Result
             })
         })
         .collect();
-    // 合并从服务器拉取的历史消息（按角色+内容去重）
+    // 合并从服务器拉取的历史消息（按角色+内容去重，HashSet 避免 O(n²) 扫描）
     let imported = state.imported_of(&task_id);
     if !imported.is_empty() {
+        let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        for m in &messages {
+            for p in &m.parts {
+                if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
+                    seen.insert((m.role.clone(), t.to_string()));
+                }
+            }
+        }
         for im in imported {
-            let duplicate = messages.iter().any(|m| {
-                m.role == im.role
-                    && m.parts.iter().any(|p| {
-                        p.get("text").and_then(|v| v.as_str()) == Some(im.content.as_str())
-                    })
-            });
-            if duplicate {
+            if !seen.insert((im.role.clone(), im.content.clone())) {
                 continue;
             }
             messages.push(ChatMessage {

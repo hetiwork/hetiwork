@@ -10,6 +10,7 @@ use crate::{secrets, settings as st};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -1271,56 +1272,58 @@ pub fn spawn_sync_consumer(app: AppHandle) {
         guard.take()
     };
     let Some(mut rx) = rx else { return };
+    // 每个任务独立的同步 worker（tokio 任务）：一个任务的同步/文件上传不会阻塞其他任务
+    // 也不占用 WebView 主线程；同一任务内通过 dirty 标记合并期间的多次变更
+    let active: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let dirty: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     tauri::async_runtime::spawn(async move {
-        let mut failures: HashMap<String, u32> = HashMap::new();
-        loop {
-            let Some(first) = rx.recv().await else {
-                tokio::time::sleep(Duration::from_millis(500)).await;
+        while let Some(session_id) = rx.recv().await {
+            {
+                let st = app.state::<AppState>();
+                st.sync_pending.lock().unwrap().remove(&session_id);
+            }
+            // 该任务已有 worker 在执行：只标记 dirty，本轮结束后合并再同步一次
+            if active.lock().unwrap().contains(&session_id) {
+                dirty.lock().unwrap().insert(session_id);
                 continue;
-            };
-            // 防抖：合并短时间内的重复同步请求
-            let mut pending: Vec<String> = vec![first];
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(900);
-            loop {
-                let now = tokio::time::Instant::now();
-                if now >= deadline {
-                    break;
-                }
-                match tokio::time::timeout(deadline - now, rx.recv()).await {
-                    Ok(Some(id)) => {
-                        if !pending.contains(&id) {
-                            pending.push(id);
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(_) => break,
-                }
             }
-            for session_id in pending {
-                let state = app.state::<AppState>();
-                match sync_session(&app, &state, &session_id).await {
-                    Ok(()) => {
-                        failures.remove(&session_id);
-                    }
-                    Err(e) => {
-                        // 网络/网关短暂不可用：延迟重试（最多 5 次），避免数据只在本地
-                        let count = failures.entry(session_id.clone()).or_insert(0);
-                        *count += 1;
-                        if *count <= 5 {
-                            let sid = session_id.clone();
-                            let app_retry = app.clone();
-                            tauri::async_runtime::spawn(async move {
+            active.lock().unwrap().insert(session_id.clone());
+            let app_worker = app.clone();
+            let active_worker = active.clone();
+            let dirty_worker = dirty.clone();
+            tauri::async_runtime::spawn(async move {
+                let sid = session_id;
+                let mut failures: u32 = 0;
+                loop {
+                    // 尾随防抖：流式输出期间把短时间内的多次变更合并为一次同步
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    let state = app_worker.state::<AppState>();
+                    match sync_session(&app_worker, &state, &sid).await {
+                        Ok(()) => {
+                            failures = 0;
+                        }
+                        Err(e) => {
+                            // 网络/网关短暂不可用：延迟重试（最多 5 次），避免数据只在本地
+                            failures += 1;
+                            if failures <= 5 {
+                                dirty_worker.lock().unwrap().remove(&sid);
                                 tokio::time::sleep(Duration::from_secs(10)).await;
-                                let st = app_retry.state::<AppState>();
-                                st.queue_sync(&sid);
-                            });
-                        } else {
-                            failures.remove(&session_id);
-                            let _ = app.emit("notify", json!({ "message": format!("任务同步失败：{e}") }));
+                                continue;
+                            }
+                            failures = 0;
+                            let _ = app_worker.emit(
+                                "notify",
+                                json!({ "message": format!("任务同步失败：{e}") }),
+                            );
                         }
                     }
+                    // 同步期间又有新事件：再合并跑一轮；否则释放该任务 worker
+                    if !dirty_worker.lock().unwrap().remove(&sid) {
+                        active_worker.lock().unwrap().remove(&sid);
+                        break;
+                    }
                 }
-            }
+            });
         }
     });
 }
@@ -1438,13 +1441,29 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
         let _ = app.emit("tasks:changed", ());
     }
 
-    // 交付物上传（真实文件）
+    // 交付物上传（真实文件）：按 mtime+大小 缓存，文件未变化时不重复读盘/Base64/上传
     for artifact in state.artifacts_of(session_id) {
         if let Some(path) = &artifact.path {
             if let Ok(meta) = std::fs::metadata(path) {
                 if meta.is_file() {
                     let size = meta.len();
                     if (1..=(30 * 1024 * 1024)).contains(&size) {
+                        let mtime_ms = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        let cache_key = format!("{}::{}", session_id, path);
+                        let cached = state
+                            .artifact_uploads
+                            .lock()
+                            .unwrap()
+                            .get(&cache_key)
+                            .copied();
+                        if cached == Some((mtime_ms, size)) {
+                            continue;
+                        }
                         if let Ok(bytes) = std::fs::read(path) {
                             let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
                             let body = json!({
@@ -1452,13 +1471,21 @@ pub async fn sync_session(app: &AppHandle, state: &AppState, session_id: &str) -
                                 "mime": mime,
                                 "contentBase64": STANDARD.encode(bytes),
                             });
-                            let _ = device_request(
+                            if device_request(
                                 state,
                                 reqwest::Method::POST,
                                 &format!("/api/gateway/tasks/{}/artifacts/upload", path_escape(&backend_id)),
                                 Some(body),
                             )
-                            .await;
+                            .await
+                            .is_ok()
+                            {
+                                state
+                                    .artifact_uploads
+                                    .lock()
+                                    .unwrap()
+                                    .insert(cache_key, (mtime_ms, size));
+                            }
                         }
                     }
                 }

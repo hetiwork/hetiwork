@@ -35,6 +35,10 @@ pub struct AppState {
     pub backend_to_session: Mutex<HashMap<String, String>>,
     pub sync_tx: OnceLock<UnboundedSender<String>>,
     pub sync_rx: Mutex<Option<UnboundedReceiver<String>>>,
+    /// 待同步会话去重集合：流式输出期间同一会话只入队一次，避免无界队列膨胀
+    pub sync_pending: Mutex<HashSet<String>>,
+    /// 已上传交付物指纹：路径 key -> (mtime 毫秒, 文件大小)，未变化不重复读盘/编码/上传
+    pub artifact_uploads: Mutex<HashMap<String, (i64, u64)>>,
     /// SSE 事件循环 / 网关 WS 循环单例标记（避免重复 spawn）
     pub event_loop_running: AtomicBool,
     pub ws_loop_running: AtomicBool,
@@ -59,6 +63,8 @@ impl AppState {
             backend_to_session: Mutex::new(st::load_task_map()),
             sync_tx: OnceLock::new(),
             sync_rx: Mutex::new(Some(rx)),
+            sync_pending: Mutex::new(HashSet::new()),
+            artifact_uploads: Mutex::new(HashMap::new()),
             event_loop_running: AtomicBool::new(false),
             ws_loop_running: AtomicBool::new(false),
         };
@@ -334,8 +340,16 @@ impl AppState {
     }
 
     pub fn queue_sync(&self, session_id: &str) {
+        // 同一会话已在待处理集合中则跳过，避免每个事件都往队列里塞一份
+        if !self.sync_pending.lock().unwrap().insert(session_id.to_string()) {
+            return;
+        }
         if let Some(tx) = self.sync_tx.get() {
-            let _ = tx.send(session_id.to_string());
+            if tx.send(session_id.to_string()).is_err() {
+                self.sync_pending.lock().unwrap().remove(session_id);
+            }
+        } else {
+            self.sync_pending.lock().unwrap().remove(session_id);
         }
     }
 }

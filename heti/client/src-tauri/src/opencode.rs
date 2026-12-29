@@ -542,20 +542,43 @@ pub fn spawn_event_loop(app: AppHandle) {
     }
     tauri::async_runtime::spawn(async move {
         let mut backoff = 2u64;
+        let mut failures = 0u32;
         loop {
             let state = app.state::<AppState>();
             // sidecar 未启动（未登录/已退出）：静默等待，不产生任何提示
             if state.sidecar.read().unwrap().is_none() {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 backoff = 2;
+                failures = 0;
                 continue;
             }
-            match consume_events(&app, &state).await {
-                Ok(()) => backoff = 2,
-                Err(e) => {
+            // 事件循环内部 panic 也不能让循环永久死亡：捕获后按重连处理
+            let outcome = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
+                consume_events(&app, &state, failures > 0),
+            ))
+            .await;
+            match outcome {
+                Ok(Ok(())) => {
+                    backoff = 2;
+                    failures = 0;
+                }
+                Ok(Err(e)) => {
+                    failures += 1;
+                    // 连续失败多次再提示，避免 sidecar 重启/短暂抖动时连续弹“无法连接”
+                    if failures == 3 {
+                        let _ = app.emit(
+                            "notify",
+                            json!({ "message": format!("AI 引擎事件流中断，正在重连：{e}") }),
+                        );
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+                    backoff = (backoff * 2).min(15);
+                }
+                Err(_) => {
+                    failures += 1;
                     let _ = app.emit(
                         "notify",
-                        json!({ "message": format!("AI 引擎事件流中断，正在重连：{e}") }),
+                        json!({ "message": "AI 引擎事件流异常，正在自动恢复".to_string() }),
                     );
                     tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
                     backoff = (backoff * 2).min(15);
@@ -565,14 +588,15 @@ pub fn spawn_event_loop(app: AppHandle) {
     });
 }
 
-async fn consume_events(app: &AppHandle, state: &AppState) -> Result<(), String> {
+async fn consume_events(app: &AppHandle, state: &AppState, reconnecting: bool) -> Result<(), String> {
     let (base, password) = {
         let guard = state.sidecar.read().unwrap();
         let handle = guard.as_ref().ok_or("sidecar 未启动")?;
         (handle.base_url(), handle.password.clone())
     };
+    // 不设总超时（否则长任务必然在固定时间被断开），只设连接超时；读取空闲由下方 watchdog 控制
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(600))
+        .connect_timeout(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| e.to_string())?;
     let resp = client
@@ -586,16 +610,24 @@ async fn consume_events(app: &AppHandle, state: &AppState) -> Result<(), String>
     if !resp.status().is_success() {
         return Err(format!("事件流连接失败 HTTP {}", resp.status()));
     }
+    // 连接成功：通知前端补齐断线期间丢失的事件（消息/任务/授权状态）
+    let _ = app.emit("engine:reconnected", json!({ "reconnected": reconnecting }));
+    if reconnecting {
+        let _ = app.emit("notify", json!({ "message": "AI 引擎事件流已恢复" }));
+    }
     let mut stream = resp.bytes_stream();
-    let mut buf = String::new();
+    // 按字节缓冲，遇到完整换行再解码，避免多字节中文被 TCP 分块截断成乱码
+    let mut buf: Vec<u8> = Vec::new();
+    const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
     loop {
-        let chunk = futures_util::StreamExt::next(&mut stream)
+        let next = tokio::time::timeout(IDLE_TIMEOUT, futures_util::StreamExt::next(&mut stream))
             .await
-            .ok_or("事件流关闭")?
-            .map_err(|e| format!("{e}"))?;
-        buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(pos) = buf.find('\n') {
-            let line: String = buf.drain(..pos + 1).collect();
+            .map_err(|_| "事件流空闲超时".to_string())?;
+        let chunk = next.ok_or("事件流关闭")?.map_err(|e| format!("{e}"))?;
+        buf.extend_from_slice(&chunk);
+        while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+            let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
             let line = line.trim_end_matches(['\r', '\n']);
             if let Some(data) = line.strip_prefix("data:") {
                 let data = data.trim();
@@ -694,7 +726,48 @@ fn handle_event(app: &AppHandle, state: &AppState, data: &str) {
                 let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
             }
         }
-        "message.part.updated" | "message.part.removed" | "message.part.delta" => {
+        "message.part.delta" => {
+            let session_id = props
+                .get("sessionID")
+                .or_else(|| props.get("part").and_then(|p| p.get("sessionID")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if session_id.is_empty() {
+                return;
+            }
+            let message_id = props
+                .get("messageID")
+                .or_else(|| props.get("part").and_then(|p| p.get("messageID")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let part_id = props
+                .get("partID")
+                .or_else(|| props.get("part").and_then(|p| p.get("id")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let delta = props.get("delta").and_then(|v| v.as_str()).unwrap_or("");
+            let field = props.get("field").and_then(|v| v.as_str()).unwrap_or("text");
+            if !message_id.is_empty() && !part_id.is_empty() {
+                // 流式增量直接推给前端 patch，不再触发全量重拉
+                let _ = app.emit(
+                    "chat:delta",
+                    json!({
+                        "taskId": session_id,
+                        "messageId": message_id,
+                        "partId": part_id,
+                        "field": field,
+                        "delta": delta,
+                    }),
+                );
+            } else {
+                state.queue_sync(&session_id);
+                let _ = app.emit("chat:changed", json!({ "taskId": session_id }));
+            }
+        }
+        "message.part.updated" | "message.part.removed" => {
             let session_id = props
                 .get("part")
                 .and_then(|p| p.get("sessionID"))

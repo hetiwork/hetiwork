@@ -13,6 +13,22 @@ import type {
   TaskMeta,
 } from "../types";
 
+interface ChatDeltaPayload {
+  taskId: string;
+  messageId: string;
+  partId: string;
+  field: string;
+  delta: string;
+}
+
+// chat/tasks 刷新节流状态（模块级）：流式输出时合并高频事件，避免每个 token 全量重拉
+const CHAT_REFRESH_DELAY = 300;
+let chatRefreshTimer: number | null = null;
+let chatRefreshInFlight = false;
+let chatRefreshPending = false;
+let chatRefreshSeq = 0;
+let tasksRefreshTimer: number | null = null;
+
 interface AppState {
   settings: Settings | null;
   session: AuthSession | null;
@@ -98,17 +114,30 @@ export const useAppStore = defineStore("app", {
         ],
         [
           "tasks:changed",
-          async () => {
-            this.tasks = await api.listTasks();
+          () => {
+            this.scheduleTasksRefresh();
           },
         ],
         [
           "chat:changed",
-          async (e) => {
+          (e) => {
             const p = e.payload as { taskId: string };
             if (p.taskId === this.currentTaskId) {
-              this.messages = await api.getMessages(p.taskId);
+              this.scheduleChatRefresh();
             }
+          },
+        ],
+        [
+          "chat:delta",
+          (e) => {
+            this.applyChatDelta(e.payload as ChatDeltaPayload);
+          },
+        ],
+        [
+          "engine:reconnected",
+          () => {
+            this.scheduleTasksRefresh();
+            if (this.currentTaskId) this.scheduleChatRefresh();
           },
         ],
         [
@@ -130,6 +159,64 @@ export const useAppStore = defineStore("app", {
           window.addEventListener("beforeunload", () => un());
         });
       }
+    },
+
+    scheduleTasksRefresh() {
+      if (tasksRefreshTimer !== null) return;
+      tasksRefreshTimer = window.setTimeout(() => {
+        tasksRefreshTimer = null;
+        void api.listTasks().then((tasks) => {
+          this.tasks = tasks;
+        }).catch(() => {});
+      }, CHAT_REFRESH_DELAY);
+    },
+
+    scheduleChatRefresh() {
+      if (!this.currentTaskId) return;
+      chatRefreshPending = true;
+      if (chatRefreshInFlight || chatRefreshTimer !== null) return;
+      chatRefreshTimer = window.setTimeout(() => {
+        chatRefreshTimer = null;
+        void this.flushChatRefresh();
+      }, CHAT_REFRESH_DELAY);
+    },
+
+    async flushChatRefresh() {
+      const taskId = this.currentTaskId;
+      if (!taskId || chatRefreshInFlight) return;
+      chatRefreshPending = false;
+      chatRefreshInFlight = true;
+      const seq = ++chatRefreshSeq;
+      try {
+        const messages = await api.getMessages(taskId);
+        // 丢弃过期响应：期间切换了任务或有更新的请求
+        if (seq === chatRefreshSeq && this.currentTaskId === taskId) {
+          this.messages = messages;
+        }
+      } catch {
+        // 单次拉取失败不阻塞后续刷新
+      } finally {
+        chatRefreshInFlight = false;
+        if (chatRefreshPending && this.currentTaskId) {
+          this.scheduleChatRefresh();
+        }
+      }
+    },
+
+    // 流式增量直接 patch 到本地消息，避免每个 token 都走一次完整 IPC + 全量重渲染
+    applyChatDelta(p: ChatDeltaPayload) {
+      if (p.taskId !== this.currentTaskId) return;
+      const message = this.messages.find((m) => m.id === p.messageId);
+      if (!message) {
+        this.scheduleChatRefresh();
+        return;
+      }
+      const part = message.parts.find((x) => String(x.id ?? "") === p.partId);
+      if (!part || p.field !== "text" || (part.text !== undefined && typeof part.text !== "string")) {
+        this.scheduleChatRefresh();
+        return;
+      }
+      part.text = String(part.text ?? "") + p.delta;
     },
 
     showToast(message: string) {
