@@ -211,11 +211,22 @@ object WeChatService {
         }
         val appId = serviceAppId()
         val secret = serviceSecret()
-        if (appId.isBlank() || secret.isBlank()) return null
-        val body = get("https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=$appId&secret=$secret") ?: return null
+        if (appId.isBlank() || secret.isBlank()) {
+            log.warn("获取服务号 access_token 失败: 未配置服务号 AppID/Secret")
+            return null
+        }
+        val body = get("https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=$appId&secret=$secret")
+        if (body == null) {
+            log.warn("获取服务号 access_token 失败: 请求微信接口无响应")
+            return null
+        }
         return try {
             val o = J.parseToJsonElement(body).jsonObject
-            val token = o.str("access_token") ?: return null
+            val token = o.str("access_token")
+            if (token == null) {
+                log.warn("获取服务号 access_token 失败: {}", body.take(300))
+                return null
+            }
             cachedToken = token
             tokenExpiresAt = now + (o["expires_in"]?.jsonPrimitive?.longOrNull ?: 7200) * 1000
             token
@@ -394,7 +405,14 @@ object WeChatService {
         url: String? = null,
         miniPagePath: String? = null
     ): Boolean {
-        if (!enabled() || templateId.isBlank()) return false
+        if (!enabled()) {
+            log.warn("模板消息未发送: 微信生态总开关已关闭")
+            return false
+        }
+        if (templateId.isBlank()) {
+            log.warn("模板消息未发送: 模板 ID 为空")
+            return false
+        }
         val payload = buildJsonObject {
             put("touser", openid)
             put("template_id", templateId)
@@ -413,9 +431,15 @@ object WeChatService {
                 }
             })
         }
-        var token = accessToken() ?: return false
+        var token = accessToken() ?: run {
+            log.warn("模板消息未发送: 未取得 access_token")
+            return false
+        }
         var body = postJson("https://api.weixin.qq.com/cgi-bin/message/template/send?access_token=$token", payload.toString())
-            ?: return false
+        if (body == null) {
+            log.warn("模板消息未发送: 调用微信模板消息接口无响应")
+            return false
+        }
         var errcode = runCatching {
             J.parseToJsonElement(body).jsonObject["errcode"]?.jsonPrimitive?.intOrNull
         }.getOrNull() ?: -1
@@ -465,9 +489,9 @@ object WeChatService {
         if (templateId.isBlank()) return "no_template"
         val page = if (taskId != null) "pages/task/task?id=$taskId" else "pages/index/index"
         val data = linkedMapOf(
-            "thing1" to title,
-            "thing2" to content,
-            "time3" to java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+            "thing4" to title,
+            "thing5" to content,
+            "time9" to java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
                 .withZone(java.time.ZoneId.systemDefault())
                 .format(java.time.Instant.now())
         )
@@ -487,7 +511,10 @@ object Notifier {
         )
         if (userId != null) {
             try {
-                WeChatService.notify(userId, event ?: type, title, content, taskId)
+                val result = WeChatService.notify(userId, event ?: type, title, content, taskId)
+                if (result != "sent") {
+                    log.warn("服务号推送未送达: userId={} event={} result={}", userId, event ?: type, result)
+                }
             } catch (e: Exception) {
                 log.warn("服务号推送异常: {}", e.message)
             }

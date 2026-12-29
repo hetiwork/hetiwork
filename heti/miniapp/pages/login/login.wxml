@@ -32,10 +32,20 @@
     </view>
 
     <button class="login-btn" bindtap="onLogin" loading="{{loading}}" disabled="{{loading}}">{{(!smsEnabled && mode === 'password') ? '登录并绑定微信' : '登录'}}</button>
-    <view class="dev-code-hint" wx:if="{{!smsEnabled}}">短信通道未启用，请使用账号密码登录；首次登录会自动绑定当前微信。</view>
 
   </view>
-  <view class="footer-note">
-    <text>登录即表示同意服务协议与隐私政策</text>
+  <view class="consent-row">
+    <checkbox-group class="consent-check" bindchange="onConsentChange">
+      <label class="consent-label">
+        <checkbox class="consent-box" value="agree" checked="{{agreed}}" color="#07C160" />
+      </label>
+    </checkbox-group>
+    <view class="consent-text-wrap">
+      <text class="consent-text">我已阅读并同意</text>
+      <text class="consent-link" catchtap="openAgreement" data-type="user">《用户服务协议》</text>
+      <text class="consent-text">和</text>
+      <text class="consent-link" catchtap="openAgreement" data-type="privacy">《隐私政策》</text>
+    </view>
   </view>
+  <view class="consent-hint">手机号用于登录验证与账号识别；微信标识仅在您授权后用于快捷登录与任务通知。未勾选同意前不会收集上述信息。</view>
 </view>

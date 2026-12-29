@@ -25,11 +25,6 @@
       </view>
       <view class="divider"></view>
       <view class="info-row">
-        <text class="label">任务描述</text>
-        <text class="value desc">{{task.prompt || '暂无任务描述'}}</text>
-      </view>
-      <view class="divider"></view>
-      <view class="info-row">
         <text class="label">最近更新</text>
         <text class="value">{{task.updatedDisplay || '-'}}</text>
       </view>
@@ -38,14 +33,6 @@
         <text class="label">任务 ID</text>
         <text class="value id">{{task.id || '-'}}<text class="copy-hint">复制</text></text>
       </view>
-    </view>
-
-    <view class="section-title">交付物（{{artifacts.length}}）</view>
-    <view wx:if="{{artifacts.length === 0}}" class="card empty-card">
-      <text class="muted">当前任务暂无交付物</text>
-    </view>
-    <view wx:else class="card artifacts-card">
-      <artifact-card wx:for="{{artifacts}}" wx:for-item="art" wx:key="id" artifact="{{art}}" />
     </view>
 
     <view class="actions safe-bottom">

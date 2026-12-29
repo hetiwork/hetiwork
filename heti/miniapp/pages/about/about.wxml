@@ -19,25 +19,7 @@
     <view class="divider"></view>
     <view class="row">
       <text class="label">构建类型</text>
-      <text class="value">微信小程序（原生）</text>
-    </view>
-  </view>
-
-  <view class="section-title">开源与许可</view>
-  <view class="card">
-    <view class="para">
-      <text>本产品基于 </text>
-      <text class="strong">OpenCode</text>
-      <text> 构建。OpenCode 采用 MIT License 开源许可。</text>
-    </view>
-    <view class="para muted">
-      Copyright (c) OpenCode contributors.
-    </view>
-    <view class="para muted">
-      Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software...
-    </view>
-    <view class="link-row" bindtap="copyLicense">
-      <text class="link-text">复制 MIT 声明摘要</text>
+      <text class="value">微信小程序</text>
     </view>
   </view>
 

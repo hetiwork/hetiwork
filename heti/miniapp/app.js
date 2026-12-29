@@ -13,13 +13,14 @@ App({
   onLaunch(options) {
     this.globalData.user = auth.getUser();
     this._launchOptions = options || {};
-    // 已绑定微信的用户：启动即静默登录（服务号模板消息跳转小程序时无需再次登录）
-    if (!auth.isLoggedIn() && !auth.isLogoutMarked()) {
+    // 已绑定微信且用户已阅读并同意协议：启动即静默登录（服务号模板消息跳转小程序时无需再次登录）
+    if (!auth.isLoggedIn() && !auth.isLogoutMarked() && auth.hasConsent()) {
       this.silentLogin();
     }
   },
 
   silentLogin() {
+    if (!auth.hasConsent()) return;
     if (this._silentTried) return;
     this._silentTried = true;
     wx.login({

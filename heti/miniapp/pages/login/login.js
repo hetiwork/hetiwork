@@ -12,7 +12,8 @@ Page({
     countdown: 0,
     loading: false,
     wxLoading: false,
-    devCode: ''
+    devCode: '',
+    agreed: false
   },
 
   onShow() {
@@ -20,9 +21,10 @@ Page({
       wx.switchTab ? wx.switchTab({ url: '/pages/index/index' }) : wx.redirectTo({ url: '/pages/index/index' });
       return;
     }
+    this.setData({ agreed: auth.hasConsent() });
     this.loadAuthConfig();
-    // 已绑定微信：静默登录，无需手机号/验证码（主动退出后不自动登录）
-    if (!auth.isLogoutMarked()) this.trySilentLogin();
+    // 已绑定微信且已授权同意：静默登录，无需手机号/验证码（主动退出后不自动登录）
+    if (!auth.isLogoutMarked() && auth.hasConsent()) this.trySilentLogin();
   },
 
   loadAuthConfig() {
@@ -36,6 +38,7 @@ Page({
   },
 
   trySilentLogin() {
+    if (!auth.hasConsent()) return;
     if (this._wxTried) return;
     this._wxTried = true;
     wx.login({
@@ -58,6 +61,39 @@ Page({
     this.clearTimer();
   },
 
+  onConsentChange(e) {
+    const values = (e.detail && e.detail.value) || [];
+    const agreed = values.indexOf('agree') >= 0;
+    if (agreed) {
+      auth.setConsent('login');
+    } else {
+      auth.clearConsent();
+    }
+    this.setData({ agreed });
+  },
+
+  openAgreement(e) {
+    const type = (e.currentTarget.dataset.type === 'user') ? 'user' : 'privacy';
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=' + type });
+  },
+
+  ensureConsent() {
+    if (this.data.agreed && auth.hasConsent()) return true;
+    wx.showModal({
+      title: '请先阅读并同意协议',
+      content: '请先阅读《用户服务协议》和《隐私政策》，主动勾选同意后再进行登录或获取验证码。',
+      confirmText: '查看协议',
+      cancelText: '取消',
+      confirmColor: '#07C160',
+      success: (res) => {
+        if (res.confirm) {
+          wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' });
+        }
+      }
+    });
+    return false;
+  },
+
   switchMode(e) {
     const mode = e.currentTarget.dataset.mode;
     if (mode === 'code' && !this.data.smsEnabled) return;
@@ -78,6 +114,7 @@ Page({
   },
 
   onSendCode() {
+    if (!this.ensureConsent()) return;
     if (this.data.countdown > 0) return;
     const phone = this.validatePhone();
     if (!phone) return;
@@ -159,6 +196,7 @@ Page({
   },
 
   onLogin() {
+    if (!this.ensureConsent()) return;
     const phone = this.validatePhone();
     if (!phone) return;
     const mode = this.data.mode;
@@ -194,6 +232,7 @@ Page({
   },
 
   onWechatLogin() {
+    if (!this.ensureConsent()) return;
     const phone = (this.data.phone || '').trim();
     // 微信一键登录绑定手机号：优先用已输入的手机号+验证码；未输入则引导填写
     if (!/^1\d{10}$/.test(phone)) {

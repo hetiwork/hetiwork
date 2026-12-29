@@ -140,6 +140,49 @@
   line-height: 1.6;
 }
 
+.consent-row {
+  margin-top: 32rpx;
+  padding: 0 12rpx;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.consent-check {
+  flex-shrink: 0;
+  margin-right: 6rpx;
+}
+.consent-label {
+  display: flex;
+  align-items: center;
+  padding-top: 2rpx;
+}
+.consent-box {
+  transform: scale(0.78);
+  transform-origin: center;
+}
+.consent-text-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  line-height: 1.7;
+}
+.consent-text {
+  font-size: 24rpx;
+  color: #888888;
+}
+.consent-link {
+  font-size: 24rpx;
+  color: #07C160;
+  font-weight: 500;
+}
+.consent-hint {
+  margin-top: 12rpx;
+  padding: 0 28rpx;
+  text-align: center;
+  font-size: 21rpx;
+  color: #B2B2B2;
+  line-height: 1.6;
+}
 .footer-note {
   margin-top: 36rpx;
   text-align: center;

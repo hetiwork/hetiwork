@@ -2,6 +2,8 @@ const TOKEN_KEY = 'heti_token';
 const REFRESH_KEY = 'heti_refresh_token';
 const USER_KEY = 'heti_user';
 const LOGOUT_KEY = 'heti_logout_marked';
+const CONSENT_KEY = 'heti_consent';
+const CONSENT_VERSION = '1.0.0';
 
 function getToken() {
   return wx.getStorageSync(TOKEN_KEY) || '';
@@ -57,6 +59,34 @@ function isLogoutMarked() {
   return !!wx.getStorageSync(LOGOUT_KEY);
 }
 
+// 用户主动阅读并勾选《用户服务协议》《隐私政策》后记录的授权同意
+function getConsent() {
+  try {
+    const value = wx.getStorageSync(CONSENT_KEY);
+    return value && typeof value === 'object' ? value : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function hasConsent() {
+  const consent = getConsent();
+  return !!(consent && consent.agreed === true && consent.version === CONSENT_VERSION);
+}
+
+function setConsent(type) {
+  wx.setStorageSync(CONSENT_KEY, {
+    agreed: true,
+    version: CONSENT_VERSION,
+    agreedAt: Date.now(),
+    scene: type || 'login'
+  });
+}
+
+function clearConsent() {
+  wx.removeStorageSync(CONSENT_KEY);
+}
+
 function isLoggedIn() {
   return !!getToken();
 }
@@ -86,6 +116,10 @@ module.exports = {
   markLogout,
   clearLogoutMark,
   isLogoutMarked,
+  getConsent,
+  hasConsent,
+  setConsent,
+  clearConsent,
   isLoggedIn,
   requireLogin,
   maskPhone

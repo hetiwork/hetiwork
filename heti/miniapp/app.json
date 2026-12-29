@@ -6,7 +6,8 @@
     "pages/devices/devices",
     "pages/notify/notify",
     "pages/account/account",
-    "pages/about/about"
+    "pages/about/about",
+    "pages/agreement/agreement"
   ],
   "window": {
     "navigationBarBackgroundColor": "#FFFFFF",

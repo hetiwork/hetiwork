@@ -205,6 +205,15 @@
                   <el-input v-model="wechatForm.templateFailed" placeholder="模板 ID" />
                 </el-form-item>
               </el-col>
+              <el-col :xs="24" :md="24">
+                <el-form-item label="发送测试消息">
+                  <div class="test-row">
+                    <el-input v-model="wechatTestPhone" placeholder="接收人手机号" style="width: 200px" />
+                    <el-button type="primary" :loading="wechatTesting" @click="sendWechatTest">发送测试</el-button>
+                  </div>
+                  <div class="field-hint">使用「任务完成模板」向该手机号绑定的用户发送一条测试模板消息，可验证 AppID/Secret、模板 ID 与绑定关系。</div>
+                </el-form-item>
+              </el-col>
             </el-row>
           </el-form>
         </div>
@@ -335,6 +344,8 @@ async function save() {
 // wechat config
 const wechatLoading = ref(false)
 const wechatSaving = ref(false)
+const wechatTesting = ref(false)
+const wechatTestPhone = ref('')
 const wechatFormRef = ref<FormInstance>()
 const wechatForm = reactive<WeChatConfig>({
   enabled: true,
@@ -423,6 +434,26 @@ async function saveWechat() {
   }
 }
 
+async function sendWechatTest() {
+  const phone = wechatTestPhone.value.trim()
+  if (!phone) {
+    ElMessage.warning('请输入接收人手机号')
+    return
+  }
+  wechatTesting.value = true
+  try {
+    const res = await wechatApi.test({ phone })
+    const result = res?.result
+    if (result === 'sent') {
+      ElMessage.success(res?.message || '测试消息已发送')
+    } else {
+      ElMessage.warning(`测试未发送（${result || '未知'}）：${res?.message || ''}`)
+    }
+  } finally {
+    wechatTesting.value = false
+  }
+}
+
 // password
 const pwdLoading = ref(false)
 const pwdFormRef = ref<FormInstance>()
@@ -487,6 +518,7 @@ onMounted(() => {
 .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .field-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; }
 .mock-alert { margin-top: 8px; }
+.test-row { display: flex; gap: 10px; align-items: center; }
 .pwd-form { margin-top: 8px; }
 .about-card { margin-top: 16px; }
 .about-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }

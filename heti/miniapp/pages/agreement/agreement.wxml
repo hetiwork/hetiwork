@@ -1,0 +1,16 @@
+<view class="page">
+  <view class="doc-head">
+    <view class="doc-title">{{title}}</view>
+    <view class="doc-updated">{{updated}}</view>
+  </view>
+  <view class="doc-card">
+    <view class="doc-intro">{{intro}}</view>
+    <view class="doc-section" wx:for="{{sections}}" wx:key="heading">
+      <view class="doc-heading">{{item.heading}}</view>
+      <view class="doc-para" wx:for="{{item.paras}}" wx:for-item="para" wx:key="*this">{{para}}</view>
+    </view>
+  </view>
+  <view class="doc-foot safe-bottom">
+    <view>© 2026 核体 - HeTi</view>
+  </view>
+</view>
