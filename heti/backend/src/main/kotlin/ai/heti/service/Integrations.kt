@@ -4,6 +4,7 @@ import ai.heti.Cfg
 import ai.heti.db.Db
 import ai.heti.util.J
 import ai.heti.util.str
+import ai.heti.util.plainTextSummary
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 import java.net.URI
@@ -427,7 +428,7 @@ object WeChatService {
             }
             put("data", buildJsonObject {
                 data.forEach { (k, v) ->
-                    put(k, buildJsonObject { put("value", v.take(200)) })
+                    put(k, buildJsonObject { put("value", v.take(500)) })
                 }
             })
         }
@@ -476,21 +477,30 @@ object WeChatService {
      * 任务事件通知（站内已另行写入数据库，这里负责服务号推送）。
      * 返回状态：sent / no_mp_openid / no_template / disabled / failed
      */
-    fun notify(userId: String, event: String, title: String, content: String, taskId: String? = null): String {
-        if (!enabled()) return "wechat_disabled"
-        if (!notifyEnabled(userId, event)) return "disabled"
-        val openid = mpOpenidOf(userId) ?: return "no_mp_openid"
-        val templateId = when (event) {
+    /** 统一模板：优先取场景对应模板 ID，未配置时复用任意已配置的模板（标题/内容/日期三个字段）。 */
+    private fun resolveTemplateId(event: String): String {
+        val preferred = when (event) {
             "task_done" -> cfg("wechat.templateTaskDone", "")
             "approval" -> cfg("wechat.templateApproval", "")
             "task_failed" -> cfg("wechat.templateFailed", "")
             else -> ""
         }
+        if (preferred.isNotBlank()) return preferred
+        return listOf("wechat.templateTaskDone", "wechat.templateApproval", "wechat.templateFailed")
+            .map { cfg(it, "") }
+            .firstOrNull { it.isNotBlank() }.orEmpty()
+    }
+
+    fun notify(userId: String, event: String, title: String, content: String, taskId: String? = null): String {
+        if (!enabled()) return "wechat_disabled"
+        if (!notifyEnabled(userId, event)) return "disabled"
+        val openid = mpOpenidOf(userId) ?: return "no_mp_openid"
+        val templateId = resolveTemplateId(event)
         if (templateId.isBlank()) return "no_template"
         val page = if (taskId != null) "pages/task/task?id=$taskId" else "pages/index/index"
         val data = linkedMapOf(
-            "thing4" to title,
-            "thing5" to content,
+            "thing4" to plainTextSummary(title, 20),
+            "thing5" to plainTextSummary(content, 20),
             "time9" to java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
                 .withZone(java.time.ZoneId.systemDefault())
                 .format(java.time.Instant.now())
@@ -502,6 +512,27 @@ object WeChatService {
 }
 
 // ------------------------------------------------------------------ 站内通知
+/** 提取交付物名称列表。 */
+fun deliverableNames(artifactsJson: String?): List<String> =
+    try {
+        val arr = J.parseToJsonElement(artifactsJson ?: "[]") as? JsonArray ?: return emptyList()
+        arr.mapNotNull { el ->
+            (el as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    } catch (_: Exception) { emptyList() }
+
+/** 根据最近一条对话消息刷新任务摘要（≤500 字，去除 Markdown 格式字符）。 */
+fun refreshTaskSummary(taskId: String): String {
+    val latest = Db.one(
+        "SELECT content FROM message WHERE task_id=? AND TRIM(COALESCE(content,''))<>'' ORDER BY created_at DESC LIMIT 1",
+        taskId
+    ) { plainTextSummary(it.getString(1), 500) }
+    val prompt = Db.one("SELECT prompt FROM task WHERE id=?", taskId) { plainTextSummary(it.getString(1), 500) }.orEmpty()
+    val summary = latest?.takeIf { it.isNotBlank() } ?: prompt
+    Db.exec("UPDATE task SET summary=? WHERE id=?", summary, taskId)
+    return summary
+}
+
 object Notifier {
     fun create(userId: String?, title: String, content: String, type: String, event: String? = null, taskId: String? = null): String {
         val id = Db.uuid()

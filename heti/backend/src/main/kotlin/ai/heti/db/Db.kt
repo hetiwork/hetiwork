@@ -81,7 +81,8 @@ object Db {
             "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS version VARCHAR(32) NOT NULL DEFAULT 'v1.0'",
             "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'published'",
             "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS published_at BIGINT",
-            "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS reviewed_at BIGINT"
+            "ALTER TABLE model_ontology ADD COLUMN IF NOT EXISTS reviewed_at BIGINT",
+            "ALTER TABLE task ADD COLUMN IF NOT EXISTS summary TEXT"
         )
         ds.connection.use { c ->
             c.createStatement().use { st ->

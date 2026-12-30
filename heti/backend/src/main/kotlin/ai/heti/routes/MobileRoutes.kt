@@ -15,6 +15,8 @@ import ai.heti.service.Notifier
 import ai.heti.service.SmsService
 import ai.heti.service.WeChatQrService
 import ai.heti.service.WeChatService
+import ai.heti.service.deliverableNames
+import ai.heti.service.refreshTaskSummary
 import ai.heti.util.*
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -569,15 +571,17 @@ fun Route.mobileRoutes() {
             if (deviceId.isNotBlank()) { where.append(" AND t.device_id=?"); args.add(deviceId) }
             val total = Db.count("SELECT COUNT(*) FROM task t$where", *args.toTypedArray())
             val rows = Db.list(
-                "SELECT t.id,t.title,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.device_id,d.name" +
+                "SELECT t.id,t.title,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.device_id,d.name,t.summary,t.prompt" +
                     " FROM task t LEFT JOIN device d ON d.device_id=t.device_id$where" +
                     " ORDER BY t.updated_at DESC LIMIT ? OFFSET ?",
                 *args.toTypedArray(), size, (page - 1) * size
             ) {
                 val arts = artifactsOf(it.getString(6))
+                val summary = plainTextSummary(it.getString(11)?.takeIf { v -> v.isNotBlank() } ?: it.getString(12), 500)
                 obj(
                     "id" to it.getString(1), "title" to it.getString(2), "status" to it.getString(3),
                     "model" to it.getString(4), "pinned" to it.getBoolean(5),
+                    "summary" to summary,
                     "artifacts" to arts, "artifactTags" to tags(arts),
                     "createdAt" to it.getLong(7), "updatedAt" to it.getLong(8),
                     "deviceId" to it.getString(9), "deviceName" to (it.getString(10) ?: "未绑定设备")
@@ -607,8 +611,8 @@ fun Route.mobileRoutes() {
             val id = Db.uuid()
             val model = b.str("model")
             Db.exec(
-                "INSERT INTO task(id,user_id,device_id,title,prompt,status,model,pinned,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,FALSE,?,?,?)",
-                id, uid, deviceId, title, prompt, "Pending", model, "mobile", Db.now(), Db.now()
+                "INSERT INTO task(id,user_id,device_id,title,prompt,summary,status,model,pinned,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,FALSE,?,?,?)",
+                id, uid, deviceId, title, prompt, plainTextSummary(prompt, 500), "Pending", model, "mobile", Db.now(), Db.now()
             )
             Db.exec(
                 "INSERT INTO message(id,task_id,role,content,created_at) VALUES(?,?,?,?,?)",
@@ -633,20 +637,23 @@ fun Route.mobileRoutes() {
             val uid = call.requireUser() ?: return@get
             val id = call.parameters["id"] ?: return@get call.badRequest("缺少任务 ID")
             val task = Db.one(
-                "SELECT t.id,t.title,t.prompt,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.device_id,d.name" +
+                "SELECT t.id,t.title,t.prompt,t.status,t.model,t.pinned,t.artifacts_json,t.created_at,t.updated_at,t.device_id,d.name,t.summary" +
                     " FROM task t LEFT JOIN device d ON d.device_id=t.device_id WHERE t.id=? AND t.user_id=?",
                 id, uid
             ) {
                 val arts = artifactsOf(it.getString(7))
+                val summary = plainTextSummary(it.getString(12)?.takeIf { v -> v.isNotBlank() } ?: it.getString(3), 500)
                 obj(
                     "id" to it.getString(1), "title" to it.getString(2), "prompt" to it.getString(3),
+                    "summary" to summary,
                     "status" to it.getString(4), "model" to it.getString(5), "pinned" to it.getBoolean(6),
                     "artifacts" to arts, "artifactTags" to tags(arts),
                     "createdAt" to it.getLong(8), "updatedAt" to it.getLong(9),
                     "deviceId" to it.getString(10), "deviceName" to (it.getString(11) ?: "未绑定设备")
                 )
             } ?: return@get call.notFound("任务不存在")
-            val messages = Db.list(
+            val showMessages = Db.setting("wechat.miniProgramShowMessages", "false") == "true"
+            val messages = if (!showMessages) emptyList() else Db.list(
                 "SELECT id,role,content,tools_json,created_at FROM message WHERE task_id=? ORDER BY created_at ASC", id
             ) {
                 obj(
@@ -655,7 +662,7 @@ fun Route.mobileRoutes() {
                     "createdAt" to it.getLong(5)
                 )
             }
-            call.respond(obj("task" to task, "messages" to arr(messages)))
+            call.respond(obj("task" to task, "messages" to arr(messages), "showMessages" to showMessages))
         }
 
         post("/tasks/{id}/messages") {
@@ -686,6 +693,7 @@ fun Route.mobileRoutes() {
             Db.exec("INSERT INTO message(id,task_id,role,content,tools_json,created_at) VALUES(?,?,?,?,?,?)",
                 Db.uuid(), id, "user", content, toolsJson, Db.now())
             Db.exec("UPDATE task SET updated_at=? WHERE id=?", Db.now(), id)
+            refreshTaskSummary(id)
             AuditLog.record(uid, task.first, id, "instruction", "发送指令", task.third, content, createdAt = Db.now())
             val online = task.first != null && GatewayHub.enqueue(task.first!!, uid, id, buildJsonObject {
                 put("type", "command")
@@ -991,8 +999,8 @@ fun Route.mobileRoutes() {
             }
             if (existing == null) {
                 Db.exec(
-                    "INSERT INTO task(id,user_id,device_id,title,prompt,status,model,pinned,artifacts_json,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,FALSE,?,?,?,?)",
-                    id, userId, deviceId, title, prompt, status, model, artifactsJson, "desktop", createdAt, updatedAt
+                    "INSERT INTO task(id,user_id,device_id,title,prompt,summary,status,model,pinned,artifacts_json,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,FALSE,?,?,?,?)",
+                    id, userId, deviceId, title, prompt, plainTextSummary(prompt, 500), status, model, artifactsJson, "desktop", createdAt, updatedAt
                 )
                 AuditLog.record(userId, deviceId, id, "task", "创建任务", title, prompt.take(500), model, createdAt = now)
             } else {
@@ -1009,9 +1017,11 @@ fun Route.mobileRoutes() {
                     AuditLog.record(userId, deviceId, id, "task", action, title, "状态：$status", model, createdAt = now)
                     // 站内通知 + 服务号模板消息（任务完成/失败/待审批）
                     when (status) {
-                        "Completed" -> Notifier.create(
-                            userId, "任务完成：$title", "任务已完成，可查看交付物。", "task_done", "task_done", id
-                        )
+                        "Completed" -> run {
+                            val names = deliverableNames(artifactsJson)
+                            val content = if (names.isEmpty()) "任务已完成，可查看交付物。" else "交付物：" + names.joinToString("、")
+                            Notifier.create(userId, "任务完成：$title", content, "task_done", "task_done", id)
+                        }
                         "Failed" -> Notifier.create(
                             userId, "任务失败：$title", "任务执行异常，请打开客户端查看详情。", "task_failed", "task_failed", id
                         )
@@ -1024,6 +1034,7 @@ fun Route.mobileRoutes() {
                     AuditLog.record(userId, deviceId, id, "artifact", "同步交付物", title, artifactsJson.take(300), model, createdAt = now)
                 }
             }
+            refreshTaskSummary(id)
             call.ok("id" to id, "status" to status)
         }
 
@@ -1124,6 +1135,7 @@ fun Route.mobileRoutes() {
                     ps.setLong(1, Db.now()); ps.setString(2, taskId); ps.executeUpdate()
                 }
             }
+            refreshTaskSummary(taskId)
             call.ok("count" to count)
         }
 

@@ -262,6 +262,7 @@ export interface WeChatConfig {
   enabled?: boolean
   miniProgramAppId?: string
   miniProgramSecret?: string
+  miniProgramShowMessages?: boolean
   serviceAppId?: string
   serviceAppSecret?: string
   serviceToken?: string

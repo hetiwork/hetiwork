@@ -14,6 +14,8 @@ Page({
     taskId: '',
     task: {},
     artifacts: [],
+    messages: [],
+    showMessages: false,
     loading: false
   },
 
@@ -68,6 +70,9 @@ Page({
       const task = (res && (res.task || res.data || res)) || {};
       const rawArtifacts = normalizeList(task.artifacts || (res && res.artifacts));
       const artifacts = rawArtifacts.map((a, idx) => this.normalizeArtifact(a, idx));
+      const showMessages = !!(res && res.showMessages);
+      const rawMessages = showMessages && Array.isArray(res.messages) ? res.messages : [];
+      const messages = rawMessages.map((m, idx) => this.normalizeMessage(m, idx));
       const statusRaw = task.status || 'Pending';
       const statusKey = String(statusRaw).toLowerCase();
       const createdAt = task.createdAt || task.created_at || '';
@@ -76,6 +81,7 @@ Page({
         id: task.id || this.data.taskId,
         title: task.title || task.name || '',
         prompt: task.prompt || '',
+        summary: task.summary || task.prompt || '',
         status: statusRaw,
         statusText: statusLabel(statusKey),
         canStop: ['running', 'pending', 'waitingapproval', 'waiting'].indexOf(statusKey) >= 0,
@@ -88,11 +94,25 @@ Page({
       this.setData({
         task: mappedTask,
         artifacts: artifacts,
+        messages: messages,
+        showMessages: showMessages,
         loading: false
       });
     }).catch(() => {
       this.setData({ loading: false });
     });
+  },
+
+  normalizeMessage(m, idx) {
+    const roleRaw = String((m && m.role) || 'assistant').toLowerCase();
+    const roleMap = { user: '我', assistant: '智能体', system: '系统' };
+    return {
+      id: (m && m.id) || ('msg-' + idx),
+      role: roleRaw,
+      roleLabel: roleMap[roleRaw] || '智能体',
+      content: (m && m.content) || '',
+      time: formatTime(m && m.createdAt)
+    };
   },
 
   normalizeArtifact(a, idx) {

@@ -206,3 +206,21 @@ fun extractApiDataSnapshot(rawBody: String, rootPath: String? = null): JsonObjec
         "error" to ""
     )
 }
+
+/** 去除 Markdown/HTML 格式字符并按字符数截断（默认 500 字），用于模板消息内容与任务摘要。 */
+fun plainTextSummary(text: String?, limit: Int = 500): String {
+    if (text.isNullOrBlank()) return ""
+    var s = text
+    s = s.replace(Regex("```[A-Za-z0-9_+-]*"), " ")
+    s = s.replace(Regex("!\\[([^\\]]*)]\\([^)]*\\)")) { it.groupValues[1] }
+    s = s.replace(Regex("\\[([^\\]]*)]\\([^)]*\\)")) { it.groupValues[1] }
+    s = s.replace(Regex("<[^>]+>"), " ")
+    s = s.replace(Regex("(?m)^\\s{0,3}#{1,6}\\s*"), "")
+    s = s.replace(Regex("(?m)^\\s{0,3}>\\s*"), "")
+    s = s.replace(Regex("(?m)^\\s{0,3}([-*+]|\\d+[.)])\\s+"), "")
+    s = s.replace(Regex("(?m)^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$"), "")
+    s = s.replace(Regex("(?m)^\\s*([-*_]\\s*){3,}$"), "")
+    s = s.replace(Regex("[`*_~|]+"), " ")
+    s = s.replace(Regex("\\s+"), " ").trim()
+    return if (s.length <= limit) s else s.take(limit)
+}

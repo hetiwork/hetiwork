@@ -211,7 +211,7 @@ Page({
       title: t.title || t.name || '',
       prompt: t.prompt || '',
       status: t.status || 'pending',
-      summary: t.prompt || '暂无任务描述',
+      summary: t.summary || t.prompt || '暂无任务描述',
       artifactTags: Array.isArray(t.artifactTags) ? t.artifactTags : [],
       deviceName: t.deviceName || t.device_name || (t.device && (t.device.name || t.device.deviceName)) || '',
       model: t.model || t.modelName || '',

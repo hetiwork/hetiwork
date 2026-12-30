@@ -230,7 +230,7 @@ export const wechatApi = {
   save(payload: WeChatConfig) {
     return http.put('/api/admin/settings/wechat', payload).then((r) => r.data)
   },
-  test(payload: { phone?: string; userId?: string }) {
+  test(payload: { phone?: string; userId?: string; event?: 'task_done' | 'approval' | 'task_failed' }) {
     return http.post('/api/admin/settings/wechat/test', payload).then((r) => r.data)
   },
 }

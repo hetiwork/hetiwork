@@ -122,3 +122,50 @@
   line-height: 1.6;
   text-align: center;
 }
+
+.chat-card {
+  padding: 8rpx 18rpx;
+}
+
+.chat-item {
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid #F0F0F0;
+}
+
+.chat-item:last-child {
+  border-bottom: none;
+}
+
+.chat-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10rpx;
+}
+
+.chat-role {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #576B95;
+}
+
+.chat-item.assistant .chat-role {
+  color: #07C160;
+}
+
+.chat-item.system .chat-role {
+  color: #888888;
+}
+
+.chat-time {
+  font-size: 22rpx;
+  color: #999999;
+}
+
+.chat-content {
+  font-size: 26rpx;
+  color: #333333;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

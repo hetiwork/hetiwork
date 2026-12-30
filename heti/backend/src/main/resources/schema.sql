@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS task (
   device_id      VARCHAR(64),
   title          VARCHAR(300) NOT NULL,
   prompt         TEXT,
+  summary        TEXT,
   status         VARCHAR(24) NOT NULL DEFAULT 'Pending',
   model          VARCHAR(128),
   pinned         BOOLEAN NOT NULL DEFAULT FALSE,

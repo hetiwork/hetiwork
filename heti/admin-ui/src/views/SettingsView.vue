@@ -104,6 +104,12 @@
             <el-divider content-position="left">小程序</el-divider>
             <el-row :gutter="20">
               <el-col :xs="24" :md="24">
+                <el-form-item label="任务详情展示交互消息">
+                  <el-switch v-model="wechatForm.miniProgramShowMessages" active-text="开启" inactive-text="关闭" />
+                  <div class="field-hint">开启后，小程序任务详情页可查看任务的历史交互信息（只读）；关闭时仅展示任务状态、任务信息与交付物，与旧版本一致。</div>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="24">
                 <el-form-item label="小程序 AppID">
                   <el-input v-model="wechatForm.miniProgramAppId" placeholder="wx..." />
                 </el-form-item>
@@ -206,9 +212,11 @@
                 <el-form-item label="发送测试消息">
                   <div class="test-row">
                     <el-input v-model="wechatTestPhone" placeholder="接收人手机号" style="width: 200px" />
-                    <el-button type="primary" :loading="wechatTesting" @click="sendWechatTest">发送测试</el-button>
+                    <el-button type="primary" :loading="wechatTesting === 'task_done'" @click="sendWechatTest('task_done')">任务完成测试</el-button>
+                    <el-button type="primary" plain :loading="wechatTesting === 'approval'" @click="sendWechatTest('approval')">审批提醒测试</el-button>
+                    <el-button type="warning" plain :loading="wechatTesting === 'task_failed'" @click="sendWechatTest('task_failed')">异常告警测试</el-button>
                   </div>
-                  <div class="field-hint">使用「任务完成模板」向该手机号绑定的用户发送一条测试模板消息，可验证 AppID/Secret、模板 ID 与绑定关系。</div>
+                  <div class="field-hint">向该手机号绑定的用户发送对应场景的测试模板消息（标题、内容、日期三个字段）；三项模板可填写同一个统一模板 ID，未填写的场景会自动复用已配置的模板。</div>
                 </el-form-item>
               </el-col>
             </el-row>
@@ -341,13 +349,14 @@ async function save() {
 // wechat config
 const wechatLoading = ref(false)
 const wechatSaving = ref(false)
-const wechatTesting = ref(false)
+const wechatTesting = ref<string | null>(null)
 const wechatTestPhone = ref('')
 const wechatFormRef = ref<FormInstance>()
 const wechatForm = reactive<WeChatConfig>({
   enabled: true,
   miniProgramAppId: '',
   miniProgramSecret: '',
+  miniProgramShowMessages: false,
   serviceAppId: '',
   serviceAppSecret: '',
   serviceToken: '',
@@ -371,6 +380,7 @@ async function loadWechat() {
     wechatForm.enabled = data.enabled !== false
     wechatForm.miniProgramAppId = data.miniProgramAppId || ''
     wechatForm.miniProgramSecret = data.miniProgramSecret || ''
+    wechatForm.miniProgramShowMessages = data.miniProgramShowMessages === true
     wechatForm.serviceAppId = data.serviceAppId || ''
     wechatForm.serviceAppSecret = data.serviceAppSecret || ''
     wechatForm.serviceToken = data.serviceToken || ''
@@ -402,6 +412,7 @@ async function saveWechat() {
     const payload: WeChatConfig = {
       enabled: wechatForm.enabled,
       miniProgramAppId: wechatForm.miniProgramAppId?.trim(),
+      miniProgramShowMessages: wechatForm.miniProgramShowMessages,
       serviceAppId: wechatForm.serviceAppId?.trim(),
       templateTaskDone: wechatForm.templateTaskDone?.trim(),
       templateApproval: wechatForm.templateApproval?.trim(),
@@ -431,15 +442,15 @@ async function saveWechat() {
   }
 }
 
-async function sendWechatTest() {
+async function sendWechatTest(event: 'task_done' | 'approval' | 'task_failed' = 'task_done') {
   const phone = wechatTestPhone.value.trim()
   if (!phone) {
     ElMessage.warning('请输入接收人手机号')
     return
   }
-  wechatTesting.value = true
+  wechatTesting.value = event
   try {
-    const res = await wechatApi.test({ phone })
+    const res = await wechatApi.test({ phone, event })
     const result = res?.result
     if (result === 'sent') {
       ElMessage.success(res?.message || '测试消息已发送')
@@ -447,7 +458,7 @@ async function sendWechatTest() {
       ElMessage.warning(`测试未发送（${result || '未知'}）：${res?.message || ''}`)
     }
   } finally {
-    wechatTesting.value = false
+    wechatTesting.value = null
   }
 }
 

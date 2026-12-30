@@ -35,11 +35,24 @@
       </view>
     </view>
 
+    <view wx:if="{{showMessages}}" class="section-title">历史交互信息</view>
+    <view wx:if="{{showMessages}}" class="card chat-card">
+      <view wx:if="{{messages.length === 0}}" class="empty-card">暂无交互消息</view>
+      <view wx:for="{{messages}}" wx:key="id" class="chat-item {{item.role}}">
+        <view class="chat-meta">
+          <text class="chat-role">{{item.roleLabel}}</text>
+          <text class="chat-time">{{item.time}}</text>
+        </view>
+        <view class="chat-content">{{item.content}}</view>
+      </view>
+    </view>
+
     <view class="actions safe-bottom">
       <view class="action-btn" bindtap="onRefresh">刷新状态</view>
       <view class="action-btn" bindtap="onRenameTask">重命名</view>
       <view wx:if="{{task.canStop}}" class="action-btn warn" bindtap="onStopTask">停止任务</view>
     </view>
-    <view class="detail-tip">仅展示任务状态、任务信息与交付物，不展示交互消息；如需继续对话请在电脑端客户端操作。</view>
+    <view wx:if="{{!showMessages}}" class="detail-tip">仅展示任务状态、任务信息与交付物，不展示交互消息；如需继续对话请在电脑端客户端操作。</view>
+    <view wx:else class="detail-tip">以上为任务历史交互记录（只读）；如需继续对话请在电脑端客户端操作。</view>
   </block>
 </view>

@@ -5,6 +5,7 @@ import ai.heti.util.J
 import kotlinx.serialization.json.JsonArray
 import ai.heti.util.int
 import ai.heti.util.str
+import ai.heti.util.plainTextSummary
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.send
@@ -47,6 +48,19 @@ object GatewayHub {
         if (conns.remove(deviceId) != null) {
             Db.exec("UPDATE device SET status = 'offline', last_seen = ? WHERE device_id = ?", Db.now(), deviceId)
             log.info("智能体客户端离线: {}（当前在线 {}）", deviceId, conns.size)
+            runCatching {
+                val owner = Db.one("SELECT user_id, name FROM device WHERE device_id = ?", deviceId) {
+                    it.getString(1) to (it.getString(2) ?: "智能体客户端")
+                }
+                if (owner?.first != null) {
+                    Notifier.create(
+                        owner.first,
+                        "智能体客户端离线：${owner.second}",
+                        "您的智能体客户端「${owner.second}」已离线，请检查网络或客户端状态。",
+                        "offline", "offline"
+                    )
+                }
+            }.onFailure { log.warn("离线通知发送失败: {}", it.message) }
         }
     }
 
@@ -70,26 +84,28 @@ object GatewayHub {
         val taskId = p.str("taskId") ?: return
         val status = p.str("status") ?: return
         if (status !in setOf("Pending", "Running", "WaitingApproval", "Completed", "Failed", "Cancelled")) return
-        val task = Db.one("SELECT user_id, title, device_id FROM task WHERE id = ?", taskId) {
-            Triple(it.getString(1), it.getString(2), it.getString(3))
+        val task = Db.one("SELECT user_id, title, device_id, artifacts_json FROM task WHERE id = ?", taskId) {
+            listOf(it.getString(1), it.getString(2), it.getString(3), it.getString(4))
         } ?: return
         Db.exec("UPDATE task SET status = ?, updated_at = ? WHERE id = ?", status, Db.now(), taskId)
         if (status in setOf("Completed", "Failed", "Cancelled")) {
             AuditLog.record(
-                task.first, task.third, taskId, "task",
+                task[0], task[2], taskId, "task",
                 if (status == "Completed") "任务完成" else if (status == "Failed") "任务失败" else "任务取消",
-                task.second, "状态：$status", createdAt = Db.now()
+                task[1], "状态：$status", createdAt = Db.now()
             )
         }
         when (status) {
-            "Completed" -> Notifier.create(
-                task.first, "任务完成：${task.second}", "任务已完成，可查看交付物。", "task_done", "task_done", taskId
-            )
+            "Completed" -> run {
+                val names = deliverableNames(task[3])
+                val content = if (names.isEmpty()) "任务已完成，可查看交付物。" else "交付物：" + names.joinToString("、")
+                Notifier.create(task[0], "任务完成：${task[1]}", content, "task_done", "task_done", taskId)
+            }
             "Failed" -> Notifier.create(
-                task.first, "任务失败：${task.second}", p.str("error") ?: "任务执行异常，请查看详情。", "task_failed", "task_failed", taskId
+                task[0], "任务失败：${task[1]}", p.str("error") ?: "任务执行异常，请查看详情。", "task_failed", "task_failed", taskId
             )
             "WaitingApproval" -> Notifier.create(
-                task.first, "需要审批：${task.second}", p.str("detail") ?: "智能体请求权限，请确认。", "approval", "approval", taskId
+                task[0], "需要审批：${task[1]}", p.str("detail") ?: "智能体请求权限，请确认。", "approval", "approval", taskId
             )
             else -> {}
         }
@@ -105,6 +121,7 @@ object GatewayHub {
             Db.uuid(), taskId, role, content, Db.now()
         )
         Db.exec("UPDATE task SET updated_at = ? WHERE id = ?", Db.now(), taskId)
+        refreshTaskSummary(taskId)
     }
 
     private fun handleArtifacts(p: JsonObject) {

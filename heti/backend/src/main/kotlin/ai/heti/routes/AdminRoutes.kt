@@ -1306,7 +1306,8 @@ fun Route.adminRoutes() {
                 "wechat.serviceAppId", "wechat.serviceAppSecret", "wechat.serviceToken",
                 "wechat.templateTaskDone", "wechat.templateApproval", "wechat.templateFailed",
                 "wechat.enabled", "wechat.openAppId", "wechat.openAppSecret",
-                "wechat.qrLoginEnabled", "wechat.qrRedirectUri"
+                "wechat.qrLoginEnabled", "wechat.qrRedirectUri",
+                "wechat.miniProgramShowMessages"
             )
             val secretKeys = setOf(
                 "aliyunSmsKeySecret", "wechat.miniProgramSecret", "wechat.serviceAppSecret",
@@ -1341,6 +1342,7 @@ fun Route.adminRoutes() {
                     "openAppId" to Db.setting("wechat.openAppId"),
                     "openAppSecret" to maskSecret(Db.setting("wechat.openAppSecret")),
                     "qrLoginEnabled" to (Db.setting("wechat.qrLoginEnabled", "true") != "false"),
+                    "miniProgramShowMessages" to (Db.setting("wechat.miniProgramShowMessages", "false") == "true"),
                     "qrRedirectUri" to Db.setting("wechat.qrRedirectUri"),
                     "qrCallbackUrl" to WeChatService.qrRedirectUri(),
                     "mpCallbackUrl" to WeChatService.mpCallbackUrl(),
@@ -1380,6 +1382,8 @@ fun Route.adminRoutes() {
             if (enabled != null) Db.putSetting("wechat.enabled", enabled.toString())
             val qrEnabled = b.bool("qrLoginEnabled") ?: b.str("qrLoginEnabled")?.toBooleanStrictOrNull()
             if (qrEnabled != null) Db.putSetting("wechat.qrLoginEnabled", qrEnabled.toString())
+            val showMessages = b.bool("miniProgramShowMessages") ?: b.str("miniProgramShowMessages")?.toBooleanStrictOrNull()
+            if (showMessages != null) Db.putSetting("wechat.miniProgramShowMessages", showMessages.toString())
             call.ok("message" to "微信生态配置已保存")
         }
 
@@ -1394,17 +1398,26 @@ fun Route.adminRoutes() {
                 phone.isNotBlank() -> Db.one("SELECT id FROM app_user WHERE phone=?", phone) { it.getString(1) }
                 else -> null
             } ?: return@post call.notFound("用户不存在")
+            val event = when (b.str("event")?.trim()?.lowercase()) {
+                "approval", "审批", "审批提醒" -> "approval"
+                "task_failed", "failed", "alert", "异常", "异常告警" -> "task_failed"
+                else -> "task_done"
+            }
+            val (title, content) = when (event) {
+                "approval" -> "审批提醒：季度销售报告" to "智能体请求执行敏感操作（读取客户订单数据），请打开小程序确认授权。"
+                "task_failed" -> "异常告警：定价策略分析" to "任务执行异常：数据源连接超时，请打开客户端查看详情。"
+                else -> "任务完成：季度销售报告" to "交付物：Q3销售分析报告.docx、q3-sales.csv"
+            }
             val result = WeChatService.notify(
-                uid, "task_done", "核体 - HeTi 通知测试",
-                "收到这条消息说明服务号模板消息配置成功。", null
+                uid, event, "核体 - HeTi 通知测试 · $title", "测试消息｜$content", null
             )
             val mpOpenid = WeChatService.mpOpenidOf(uid)
             val hint = when (result) {
-                "sent" -> "测试消息已发送"
+                "sent" -> "测试消息已发送（${title.substringBefore("：")}）"
                 "wechat_disabled" -> "微信生态总开关已关闭，服务号消息不会推送"
                 "no_mp_openid" -> "该用户尚未绑定服务号（请打开绑定链接完成绑定）"
-                "no_template" -> "未配置任务完成模板 ID"
-                "disabled" -> "该用户已关闭任务完成通知"
+                "no_template" -> "未配置消息模板 ID（三项模板可填同一个统一模板）"
+                "disabled" -> "该用户已关闭对应场景的通知开关"
                 else -> "发送失败，请检查服务号 AppID/Secret 与模板 ID"
             }
             call.ok(
